@@ -26,6 +26,11 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
  * depth buffer so overlapping pipes separate, then scaled up by a whole-number
  * factor with nearest-neighbour sampling.
  *
+ * The lattice is a 16-cell cube. A 540² buffer at 2× (rather than 360² at 3×)
+ * keeps the on-screen cell size the same either way but gives each pipe about
+ * 7 buffer pixels across instead of 4, so the dithered shading ramp and the
+ * fatter ball joints still read at this density.
+ *
  * Loop: grow (0 → GROW), hold (→ HOLD), then a top-down Bayer-threshold
  * dissolve in the low-resolution buffer, so playhead 0 is an empty ground again.
  */
@@ -37,20 +42,32 @@ const fgHex = naleePalette.slice(0, -1);
 
 const SIZE = 1080;
 /** Canvas pixels per buffer pixel. */
-const PIXEL = 3;
+const PIXEL = 2;
 const BUFFER = SIZE / PIXEL;
 /** Lattice cells along x, y and z. */
-const CELLS: [number, number, number] = [11, 11, 9];
-/** Buffer pixels per lattice cell. */
-const CELL_SCALE = 19;
+const CELLS: [number, number, number] = [16, 16, 16];
+/**
+ * Buffer pixels per lattice cell. The cube projects to about 21.8 × 24.1 cells
+ * (joints included), so 17 leaves a ~12% margin top and bottom in 540, as before.
+ */
+const CELL_SCALE = 17;
 const PIPE_RADIUS = 0.2;
 const JOINT_RADIUS = 0.27;
 /**
  * Walkers that start at once. Fill is the whole lattice: when every walker is
  * boxed in, one respawns on a free cell, so pockets the first wave sealed off
- * still get a pipe (a lone cell is a single ball).
+ * still get a pipe (a lone cell is a single ball). Scaled with the cell count:
+ * 40 per 1089 cells before, so ~150 for 4096.
  */
-const WALKERS = 40;
+const WALKERS = 150;
+
+/**
+ * Growth clock: how much weight the step count gets against the amount of pipe
+ * laid. A full lattice lays ~90% of its pipe in the first tenth of the steps,
+ * then refills sealed pockets one walker at a time; a pure step clock rushes
+ * the burst and stalls on the tail, a pure pipe clock hides the tail entirely.
+ */
+const STEP_WEIGHT = 0.5;
 
 /** Loop phases as fractions of the playhead. */
 const GROW = 0.62;
@@ -108,6 +125,28 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const pipes = system.walkers.map((w) => toPipe(w, system.lattice, rng.pick(colors)));
   const totalSteps = system.totalSteps;
 
+  /**
+   * `clock[s]` (0–1) is the growth fraction at which step s is complete: a mix of
+   * s / totalSteps and the share of path entries laid by step s.
+   */
+  const laid = new Array<number>(totalSteps + 1).fill(0);
+  for (const w of system.walkers) for (const s of w.steps) laid[s]++;
+  const entries = laid.reduce((a, b) => a + b, 0);
+  const clock = new Array<number>(totalSteps + 1);
+  for (let s = 0, acc = 0; s <= totalSteps; s++) {
+    acc += laid[s];
+    clock[s] = s === 0 ? 0 : STEP_WEIGHT * (s / totalSteps) + (1 - STEP_WEIGHT) * (acc / entries);
+  }
+
+  /** Inverts `clock`: the fractional step reached at growth fraction g. */
+  function stepAt(g: number): number {
+    if (g <= 0) return 0;
+    if (g >= 1) return totalSteps;
+    let s = 0;
+    while (clock[s + 1] < g) s++;
+    return s + (g - clock[s]) / (clock[s + 1] - clock[s]);
+  }
+
   const bgColor = hexColor(bgHex);
   const bg = rgb(bgColor[0], bgColor[1], bgColor[2]);
   const buffer = document.createElement('canvas');
@@ -163,13 +202,22 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     }
   }
 
+  /** The finished, edge-shaded lattice, cached on the first frame that reaches it. */
+  let grown: Uint32Array | null = null;
+
   wrap.render = ({ width, height, playhead }: SketchProps) => {
     const t = frozenPlayhead ?? playhead;
     const growth = Math.min(1, t / GROW);
 
-    clear(target, bg);
-    drawPipes(growth * totalSteps);
-    shadeEdges(target);
+    if (growth < 1 || !grown) {
+      clear(target, bg);
+      drawPipes(stepAt(growth));
+      shadeEdges(target);
+      // the full lattice never changes again this run: keep it for hold and dissolve
+      if (growth === 1) grown = target.pix.slice();
+    } else {
+      target.pix.set(grown);
+    }
     if (t > HOLD) dissolve((t - HOLD) / (1 - HOLD));
     present(target);
 
