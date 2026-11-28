@@ -28,7 +28,7 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
  * sampling.
  *
  * The lattice is a 16-cell cube in a 360² buffer at 3×: each pipe is about
- * 9 buffer pixels across, so the shading ramp is coarse, but the chunky 3×3
+ * 7–8 buffer pixels across, so the shading ramp is coarse, but the chunky 3×3
  * pixels are the point.
  *
  * Loop: grow (0 → GROW), hold (→ HOLD), then a top-down Bayer-threshold
@@ -47,19 +47,18 @@ const BUFFER = SIZE / PIXEL;
 /** Lattice cells along x, y and z. */
 const CELLS: [number, number, number] = [16, 16, 16];
 /**
- * Buffer pixels per lattice cell. The cube projects to 21.9 × 24.3 cells
+ * Buffer pixels per lattice cell. The cube projects to 21.8 × 24.1 cells
  * (pipes included; 15√2 + 2r wide, 15(√2/4 + √3/2) + 2r tall), so 14 makes it
- * 306 × 340 px in 360: ~2.8% margin top and bottom, ~15% at the sides. A whole
+ * 305 × 338 px in 360: ~3% margin top and bottom, ~7.5% at the sides. A whole
  * number keeps the lattice spacing even at this coarse resolution.
  */
 const CELL_SCALE = 14;
 /**
- * Fat enough that the filled cube reads as solid. Parallel neighbours stacked in
- * z sit 0.78 cells apart on screen (~1.5 buffer px of ground between them at
- * this radius and scale); the closest pair (0.63 cells) just touch, and the
- * depth-edge shading draws the dark line that keeps them apart.
+ * Thin enough that every pipe keeps a dark gap round it. Parallel neighbours
+ * stacked in z sit 0.78 cells apart on screen (~3 buffer px of ground between
+ * them); even the closest pair (0.63 cells apart) keeps ~1 px.
  */
-const PIPE_RADIUS = 0.33;
+const PIPE_RADIUS = 0.27;
 /** Joints, start caps and lone balls match the pipe: elbows round off, no bulge. */
 const JOINT_RADIUS = PIPE_RADIUS;
 /**
