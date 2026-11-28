@@ -7,7 +7,6 @@ import { palettes as albersPalettes } from '../../../colors/auto-albers';
 import { clrs } from '../../../colors/clrs';
 import { palettes as mindfulPalettes } from '../../../colors/mindful-palettes';
 import {
-  bayerAt,
   clear,
   COS,
   createTarget,
@@ -49,9 +48,8 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * buffer shown at 3× with nearest-neighbour sampling; the depth buffer hides
  * pipes behind nearer hills.
  *
- * Loop: grow (0 → GROW), hold (→ HOLD), then a top-down Bayer-threshold
- * dissolve, so playhead 0 is an empty ground again. Nothing moves once grown,
- * so the finished frame is cached for hold and dissolve.
+ * A still image: every stroke is drawn fully grown, once. A reload picks a new
+ * seed, so a new terrain, set of strokes and palette.
  */
 
 /** Every palette `randomPalette()` draws from: clrs, auto-albers and mindful. */
@@ -144,26 +142,6 @@ const STEER = {
   hold: 1.3,
 };
 
-
-/**
- * Growth clock: how much weight the step count gets against the amount of pipe
- * laid. A pure step clock rushes the opening burst and stalls on the refill
- * tail; a pure pipe clock hides the tail entirely.
- */
-const STEP_WEIGHT = 0.5;
-
-/** Loop phases as fractions of the playhead. */
-const GROW = 0.62;
-const HOLD = 0.76;
-
-/**
- * Render-only override: `VITE_PIPES_PLAYHEAD=0.7 npm run cloud:render -- …`
- * freezes the loop at that playhead so a specific phase can be exported.
- */
-const frozenPlayhead: number | null = import.meta.env.VITE_PIPES_PLAYHEAD
-  ? Number(import.meta.env.VITE_PIPES_PLAYHEAD)
-  : null;
-
 /**
  * Render-only override: `VITE_PIPES_SEED=<seed>` pins the seed (terrain, pipes
  * and palette), so renders can compare the same landscape.
@@ -186,8 +164,6 @@ type Pipe = {
   color: Color;
   /** Lattice cells in world space, centred on the origin. */
   points: Vec3[];
-  /** Global step each point was laid at. */
-  steps: number[];
 };
 
 /** One primitive to draw: a cylinder from a to b, or a ball at a (b === a). */
@@ -219,30 +195,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const layer = terrain.dominant[start.x + GRID * start.y];
     return toPipe(w, lattice, colors[layer % colors.length]);
   });
-  const totalSteps = Math.max(0, ...walkers.map((w) => w.steps[w.steps.length - 1]));
   console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
-
-  /**
-   * `clock[s]` (0–1) is the growth fraction at which step s is complete: a mix of
-   * s / totalSteps and the share of path entries laid by step s.
-   */
-  const laid = new Array<number>(totalSteps + 1).fill(0);
-  for (const w of walkers) for (const s of w.steps) laid[s]++;
-  const entries = laid.reduce((a, b) => a + b, 0);
-  const clock = new Array<number>(totalSteps + 1);
-  for (let s = 0, acc = 0; s <= totalSteps; s++) {
-    acc += laid[s];
-    clock[s] = s === 0 ? 0 : STEP_WEIGHT * (s / totalSteps) + (1 - STEP_WEIGHT) * (acc / entries);
-  }
-
-  /** Inverts `clock`: the fractional step reached at growth fraction g. */
-  function stepAt(g: number): number {
-    if (g <= 0) return 0;
-    if (g >= 1) return totalSteps;
-    let s = 0;
-    while (clock[s + 1] < g) s++;
-    return s + (g - clock[s]) / (clock[s + 1] - clock[s]);
-  }
 
   const frame = viewFrame(terrain);
   const bgColor = hexColor(bgHex);
@@ -259,24 +212,19 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   canvas.style.imageRendering = 'pixelated';
 
   /**
-   * Strokes laid by fractional global step `upTo`; the newest segment grows in.
-   * Collinear segments merge into one cylinder per straight run; balls go where
-   * a run starts or ends (the pipe's start, each turn, the tip), so a lone cell
-   * is just its ball.
+   * Every pipe as primitives. Collinear segments merge into one cylinder per
+   * straight run; balls go where a run starts or ends (the pipe's start, each
+   * turn, the end), so a lone cell is just its ball.
    */
-  function strokes(upTo: number): Stroke[] {
+  function strokes(): Stroke[] {
     const out: Stroke[] = [];
     const add = (a: Vec3, b: Vec3, color: Color, ball: boolean) =>
       out.push({ a, b, color, ball, depth: project(target, ...a).d + project(target, ...b).d });
-    for (const { points, steps, color } of pipes) {
-      if (steps[0] >= upTo) continue;
+    for (const { points, color } of pipes) {
       let runStart = points[0];
       add(runStart, runStart, color, true);
       let end = runStart;
       for (let i = 1; i < points.length; i++) {
-        // segment i is laid during step steps[i], i.e. over (steps[i] - 1, steps[i]]
-        const grown = Math.min(1, upTo - (steps[i] - 1));
-        if (grown <= 0) break;
         const p = points[i - 1];
         const q = points[i];
         // a turn at p: close the run there with a cylinder and an elbow ball
@@ -292,11 +240,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
             runStart = end;
           }
         }
-        end = [
-          p[0] + (q[0] - p[0]) * grown,
-          p[1] + (q[1] - p[1]) * grown,
-          p[2] + (q[2] - p[2]) * grown,
-        ];
+        end = q;
       }
       if (end !== runStart) {
         add(runStart, end, color, false);
@@ -329,8 +273,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   }
 
   /** Draws the strokes nearest first, so the depth buffer can cull hidden ones. */
-  function drawPipes(upTo: number) {
-    const list = strokes(upTo).sort((p, q) => q.depth - p.depth);
+  function drawPipes() {
+    const list = strokes().sort((p, q) => q.depth - p.depth);
     for (const stroke of list) {
       if (hidden(stroke)) continue;
       if (stroke.ball) sphere(target, ...stroke.a, PIPE_RADIUS, stroke.color);
@@ -338,42 +282,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     }
   }
 
-  /**
-   * Bayer-threshold dissolve, swept top-down: a pixel goes back to the ground
-   * once `amount` (0–1), less a lag that grows with its row, passes its Bayer
-   * threshold. At 0 nothing is cleared; at 1 every pixel is.
-   */
-  function dissolve(amount: number) {
-    const { width: W, height: H, pix } = target;
-    for (let iy = 0; iy < H; iy++) {
-      const k = amount * 1.4 - 0.4 * (iy / H);
-      if (k <= 0) continue;
-      for (let ix = 0; ix < W; ix++) {
-        if (bayerAt(ix, iy) < k) pix[iy * W + ix] = bg;
-      }
-    }
-  }
-
-  /** The finished landscape, edge-shaded, kept for hold and dissolve. */
-  let grown: Uint32Array | null = null;
-
-  wrap.render = ({ width, height, playhead }: SketchProps) => {
-    const t = frozenPlayhead ?? playhead;
-
-    if (t < GROW) {
-      clear(target, bg);
-      drawPipes(stepAt(t / GROW));
-      shadeEdges(target);
-    } else {
-      if (!grown) {
-        clear(target, bg);
-        drawPipes(totalSteps);
-        shadeEdges(target);
-        grown = target.pix.slice();
-      }
-      target.pix.set(grown);
-      if (t > HOLD) dissolve((t - HOLD) / (1 - HOLD));
-    }
+  wrap.render = ({ width, height }: SketchProps) => {
+    clear(target, bg);
+    drawPipes();
+    shadeEdges(target);
     present(target);
 
     context.imageSmoothingEnabled = false;
@@ -633,7 +545,7 @@ const toWorld = (n: Node3): Vec3 => [
 
 function toPipe(walker: Walker3, lattice: Lattice, color: Color): Pipe {
   const points = walker.path.map((i) => toWorld(lattice.nodes[i]));
-  return { color, points, steps: walker.steps };
+  return { color, points };
 }
 
 /**
@@ -744,11 +656,7 @@ export const settings: SketchSettings = {
   dimensions: [SIZE, SIZE],
   // 1:1 so each buffer pixel is exactly PIXEL × PIXEL canvas pixels
   pixelRatio: 1,
-  animate: true,
-  duration: 12000,
-  framesFormat: ['mp4'],
-  playFps: 60,
-  exportFps: 60,
+  animate: false,
 };
 
 ssam(sketch as Sketch<'2d'>, settings);
