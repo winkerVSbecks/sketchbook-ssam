@@ -28,9 +28,9 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
  * buffer so overlapping pipes separate, then scaled up by a whole-number factor
  * with nearest-neighbour sampling.
  *
- * The lattice is a 16-cell cube in a 360² buffer at 3×, cropped in so the cube
- * fills the frame: each pipe is about 13 buffer pixels across, and the chunky
- * 3×3 pixels are the point.
+ * The lattice is a 16-cell cube in a 360² buffer at 3×: each pipe is about
+ * 7–8 buffer pixels across, so the shading ramp is coarse, but the chunky 3×3
+ * pixels are the point.
  *
  * Loop: grow (0 → GROW), hold (→ HOLD), then a top-down Bayer-threshold
  * dissolve in the low-resolution buffer, so playhead 0 is an empty ground again.
@@ -49,19 +49,17 @@ const BUFFER = SIZE / PIXEL;
 /** Lattice cells along x, y and z. */
 const CELLS: [number, number, number] = [16, 16, 16];
 /**
- * Buffer pixels per lattice cell: cropped in so the cube covers the canvas.
- * The silhouette of the lattice (cell centres, ±7.5 cells round the middle)
- * contains a centred square of half-side 7.32 cells at its worst angle, 57.7°
- * off the lattice axes (convex hull of the eight projected corners, swept
- * over every angle), so 180 / 7.32 = 24.6 is the smallest scale at which no
- * ground shows beyond the cube at any point of the spin. The cube's outer
- * parts are cut off by the canvas edge.
+ * Buffer pixels per lattice cell. Across the whole spin the cube reaches at
+ * most 24.1 cells tall (pipes included; at the start angle, where a diagonal
+ * faces the camera, 15(√2/4 + √3/2) + 2r) and 21.8 wide (15√2 + 2r, a
+ * diagonal across the screen), so 14 keeps it whole at every angle: ≥ 3.1%
+ * margin top and bottom, ≥ 7.7% at the sides.
  */
-const CELL_SCALE = 24.6;
+const CELL_SCALE = 14;
 /**
  * Thin enough that every pipe keeps a dark gap round it. Parallel neighbours
- * stacked in z sit 0.78 cells apart on screen (~6 buffer px of ground between
- * them); even the closest pair (0.63 cells apart) keeps ~2 px.
+ * stacked in z sit 0.78 cells apart on screen (~3 buffer px of ground between
+ * them); even the closest pair (0.63 cells apart) keeps ~1 px.
  */
 const PIPE_RADIUS = 0.27;
 /**
