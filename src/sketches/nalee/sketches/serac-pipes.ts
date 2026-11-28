@@ -55,9 +55,10 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * Only columns in or near the frame join the lattice and the ground. The pixel
  * engine draws cylinders and ball joints into a 540² depth-buffered buffer
  * shown at 2× with nearest-neighbour sampling. The ground itself is
- * solid: one box per column (lit top, two shaded sides) drawn first in PICO-8
- * dark-grey, mid-dark enough that its three faces read as three tones and the
- * pipes stay the figure; a hill hides the pipes and ground behind it.
+ * solid: one box per column (lit top, two shaded sides) drawn first in a
+ * deeper shade of the darkest band (see `GROUND_SHADE`), dark enough that the
+ * basin pipes stand out, light enough that its three faces read as three
+ * tones; a hill hides the pipes and ground behind it.
  * Pipes rest on the box tops, and riser pipes run down the step faces.
  *
  * A still image: every stroke is drawn fully grown, once. A reload picks a new
@@ -65,13 +66,33 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  */
 
 /**
- * The solid ground's base: PICO-8 dark-grey (index 5, #5F574F). Near-black
- * crushed the box's lit top and two shaded sides into one tone; at mid-dark
- * the engine's ramp (top ×1–1.1, sides ×0.84 and ×0.62) gives three clearly
- * different tones, and the hued bands still sit off it in hue or lightness.
- * It has almost no chroma, so the hue sweep never picks it as a band.
+ * The solid ground's base: a deeper shade of the seed's darkest band (band 0),
+ * same OKLCH hue and chroma, `darken` lower in L, so the basin pipes stand out
+ * on it and it changes with the palette.
+ *
+ * The engine ramp shades a box's top ×1–1.1 (warm) and its sides ×0.84 and
+ * ×0.62 pulled toward a navy cool tone; below about L 0.3 the sides merge
+ * with each other and with that navy, the same crush as the old near-black
+ * ground. So L never goes under `minL`, except to stay `minDrop` under band 0
+ * when band 0 is itself darker than `minL` + `minDrop` (dark-blue, L 0.30, the
+ * darkest band in about half the seeds): there the ground is band 0 minus
+ * `minDrop`, the darkest it can go and keep three face tones.
  */
-const TERRAIN_HEX = pico8[5];
+const GROUND_SHADE = {
+  /** OKLCH lightness taken off band 0. */
+  darken: 0.12,
+  /** Lightness floor that keeps the box's three faces apart. */
+  minL: 0.3,
+  /** The ground always sits at least this far under band 0. */
+  minDrop: 0.03,
+};
+
+function terrainOf(darkestHex: string): string {
+  const c = oklch(darkestHex)!;
+  const { darken, minL, minDrop } = GROUND_SHADE;
+  const l = Math.max(c.l - darken, Math.min(minL, c.l - minDrop));
+  return formatHex(clampRgb({ ...c, l }));
+}
 
 /**
  * The empty background behind the terrain: pale (L 0.93) behind a dark
@@ -115,14 +136,15 @@ const hueGap = (a: number, b: number): number => {
  * The PICO-8 bands: the hue sweep picks the nearest unused hued colour per
  * target, then the picks are sorted by OKLCH lightness, ascending (ties by
  * PICO-8 index), so band 0, the basins, is the darkest and the peaks the
- * lightest: dark low, light high, always. The terrain colour is never a band.
+ * lightest: dark low, light high, always. The terrain is a deeper shade of
+ * band 0 (see `GROUND_SHADE`).
  */
-function pico8Palette(rng: typeof Random): { bandHex: string[] } {
+function pico8Palette(rng: typeof Random): { bandHex: string[]; terrainHex: string } {
   const start = rng.range(0, 360);
   const step = rng.pick(SWEEP.steps) * rng.sign();
   const hued = pico8
     .map((hex, index) => ({ hex, index, c: oklch(hex)! }))
-    .filter((p) => p.hex !== TERRAIN_HEX && p.c.c >= SWEEP.minChroma);
+    .filter((p) => p.c.c >= SWEEP.minChroma);
   const taken = new Set<number>();
   const targets: number[] = [];
   const picks = Array.from({ length: SWEEP.bands }, (_, i) => {
@@ -150,8 +172,10 @@ function pico8Palette(rng: typeof Random): { bandHex: string[] } {
     'serac-pipes bands, basins → peaks, by OKLCH L:',
     bands.map((p) => `${p.index} ${PICO8_NAMES[p.index]} (L ${p.c.l.toFixed(3)})`).join(', '),
   );
-  logColors([TERRAIN_HEX, ...bandHex]);
-  return { bandHex };
+  const terrainHex = terrainOf(bandHex[0]);
+  console.log('serac-pipes terrain', terrainHex, `L ${oklch(terrainHex)!.l.toFixed(3)}`);
+  logColors([terrainHex, ...bandHex]);
+  return { bandHex, terrainHex };
 }
 
 const SIZE = 1080;
@@ -273,7 +297,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const { frame, visible } = viewFrame(terrain);
   const { lattice, walkers } = growStrokes(terrain, visible, rng, seed);
   // drawn after the strokes so each seed keeps its landscape
-  const { bandHex } = pico8Palette(rng);
+  const { bandHex, terrainHex } = pico8Palette(rng);
 
   const bandOf = heightBands(terrain, visible, bandHex.length);
   const lit = hillshade(terrain);
@@ -292,8 +316,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const pipes = walkers.map((w) => toPipe(w, lattice, terrain, colorOf));
   console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
 
-  const groundColor = hexColor(TERRAIN_HEX);
-  const backColor = hexColor(backTone(TERRAIN_HEX));
+  const groundColor = hexColor(terrainHex);
+  const backColor = hexColor(backTone(terrainHex));
   const bg = rgb(backColor[0], backColor[1], backColor[2]);
   const buffer = document.createElement('canvas');
   const target = createTarget({
