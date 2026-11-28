@@ -73,24 +73,21 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * The engine ramp shades a box's top ×1–1.1 (warm) and its sides ×0.84 and
  * ×0.62 pulled toward a navy cool tone; below about L 0.3 the sides merge
  * with each other and with that navy, the same crush as the old near-black
- * ground. So L never goes under `minL`, except to stay `minDrop` under band 0
- * when band 0 is itself darker than `minL` + `minDrop` (dark-blue, L 0.30, the
- * darkest band in about half the seeds): there the ground is band 0 minus
- * `minDrop`, the darkest it can go and keep three face tones.
+ * ground. So L never goes under `minL`. The darkest colour the sweep can pick
+ * is dark-purple (L 0.42; dark-blue, L 0.30, is left out, see `SWEEP`), so the
+ * floor always leaves the ground well under band 0.
  */
 const GROUND_SHADE = {
   /** OKLCH lightness taken off band 0. */
   darken: 0.12,
   /** Lightness floor that keeps the box's three faces apart. */
   minL: 0.3,
-  /** The ground always sits at least this far under band 0. */
-  minDrop: 0.03,
 };
 
 function terrainOf(darkestHex: string): string {
   const c = oklch(darkestHex)!;
-  const { darken, minL, minDrop } = GROUND_SHADE;
-  const l = Math.max(c.l - darken, Math.min(minL, c.l - minDrop));
+  const { darken, minL } = GROUND_SHADE;
+  const l = Math.max(c.l - darken, minL);
   return formatHex(clampRgb({ ...c, l }));
 }
 
@@ -123,6 +120,11 @@ const SWEEP = {
   steps: [30, 45, 60, 72],
   /** OKLCH chroma below which a colour's hue means nothing: black, the greys, white. */
   minChroma: 0.04,
+  /**
+   * PICO-8 indices never picked, though hued: dark-blue (1, L 0.30) is so dark
+   * that, as band 0, no deeper shade of it keeps the ground's three faces apart.
+   */
+  exclude: [1],
   /** A band pushed further than this from its target by the no-duplicates rule is logged. */
   warnDegrees: 40,
 };
@@ -144,7 +146,7 @@ function pico8Palette(rng: typeof Random): { bandHex: string[]; terrainHex: stri
   const step = rng.pick(SWEEP.steps) * rng.sign();
   const hued = pico8
     .map((hex, index) => ({ hex, index, c: oklch(hex)! }))
-    .filter((p) => p.c.c >= SWEEP.minChroma);
+    .filter((p) => p.c.c >= SWEEP.minChroma && !SWEEP.exclude.includes(p.index));
   const taken = new Set<number>();
   const targets: number[] = [];
   const picks = Array.from({ length: SWEEP.bands }, (_, i) => {
