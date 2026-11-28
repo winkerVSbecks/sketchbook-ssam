@@ -47,8 +47,11 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * way its hill's slope faces the engine's light, so hills get a lit side and a
  * shaded side without losing their bands.
  *
- * Fixed isometric view of the whole footprint, fitted to the buffer with a
- * small margin so the landscape's outline shows on the background. The pixel
+ * Fixed isometric view, cropped like a landscape photograph: the footprint is
+ * larger than the frame, so the terrain runs off the left, right and bottom
+ * edges, and the view is placed on the skyline's highest point near the back,
+ * so ridges and peaks stand against empty sky in the upper part (see `SKY`).
+ * Only columns in or near the frame join the lattice and the ground. The pixel
  * engine draws cylinders and ball joints into a 540² depth-buffered buffer
  * shown at 2× with nearest-neighbour sampling. The ground itself is
  * solid: one box per column (lit top, two shaded sides) drawn first in a quiet
@@ -146,19 +149,23 @@ const SIZE = 1080;
 const PIXEL = 2;
 const BUFFER = SIZE / PIXEL;
 /**
- * Columns along x and y of the ground plane. The broad hills repeat about
- * every 22 cells, so 40 columns hold three to five hills and valleys (plus a
- * few peaks); the whole footprint is in frame, which sets the zoom (~8.6
- * buffer px per cell in a 540 buffer).
+ * Columns along x and y of the ground plane. Larger than the frame: at `CELL`
+ * zoom the frame is ~47 cells wide, and the footprint must reach past its
+ * left, right and bottom edges wherever the skyline anchor lands.
  */
-const GRID = 40;
+const GRID = 80;
+/** Buffer px per cell: 23 canvas px, pipes ~5 buffer px across. */
+const CELL = 11.5;
+/**
+ * Where the skyline's highest point sits in the frame, as shares of the buffer
+ * from the left and from the top. The rest of the skyline falls away from it.
+ */
+const SKY = { peakX: 0.65, peakY: 0.35 };
 /** Height levels: the lattice is GRID × GRID × LEVELS. */
 const LEVELS = 16;
 /** The ground's far-edge skirt runs down to this level, so the block reads as solid. */
 const BASE = -1.5;
-/** Buffer margin around the fitted landscape, as a share of the buffer. */
-const MARGIN = 0.04;
-/** ~4 buffer px across at the fitted zoom. */
+/** ~5 buffer px across at `CELL` zoom. */
 const PIPE_RADIUS = 0.22;
 
 /** One octave of the height field; its term is `amp × n(x·freq, y·freq)`, n in [-1, 1]. */
@@ -253,11 +260,12 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   rng.value();
 
   const terrain = buildTerrain(rng);
-  const { lattice, walkers } = growStrokes(terrain, rng, seed);
+  const { frame, visible } = viewFrame(terrain);
+  const { lattice, walkers } = growStrokes(terrain, visible, rng, seed);
   // drawn after the strokes so each seed keeps its landscape
   const { bgHex, bandHex } = pico8Palette(rng);
 
-  const bandOf = heightBands(terrain, bandHex.length);
+  const bandOf = heightBands(terrain, visible, bandHex.length);
   const lit = hillshade(terrain);
   const shaded = new Map<string, Color>();
   const colorOf = (n: Node3): Color => {
@@ -274,7 +282,6 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const pipes = walkers.map((w) => toPipe(w, lattice, terrain, colorOf));
   console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
 
-  const frame = viewFrame(terrain);
   const { terrainHex, backHex } = groundTones(bgHex);
   const groundColor = hexColor(terrainHex);
   const backColor = hexColor(backHex);
@@ -369,7 +376,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   wrap.render = ({ width, height }: SketchProps) => {
     const t0 = performance.now();
     clear(target, bg);
-    drawGround(target, terrain, groundColor);
+    drawGround(target, terrain, visible, groundColor);
     drawPipes();
     shadeEdges(target);
     present(target);
@@ -480,6 +487,7 @@ type StrokePlan = {
  */
 function growStrokes(
   terrain: Terrain,
+  visible: Uint8Array,
   rng: typeof Random,
   seed: string | number,
 ): { lattice: Lattice; walkers: Walker3[] } {
@@ -487,7 +495,7 @@ function growStrokes(
     GRID,
     GRID,
     LEVELS,
-    (x, y, z) => onSkin(terrain, x, y, z),
+    (x, y, z) => visible[x + GRID * y] === 1 && onSkin(terrain, x, y, z),
   );
   const topAt = (x: number, y: number): number =>
     x < 0 || y < 0 || x >= GRID || y >= GRID ? -1 : terrain.top[x + GRID * y];
@@ -623,12 +631,17 @@ const toWorld = (n: Node3): Vec3 => [
 ];
 
 /**
- * Height bands for `count` colours: band edges at the column heights'
- * quantiles, so each band covers about the same share of the ground. Returns
+ * Height bands for `count` colours: band edges at the quantiles of the
+ * visible columns' heights, so each band covers about the same share of the
+ * ground in frame. Returns
  * a level → band index (0 = the basins).
  */
-function heightBands(terrain: Terrain, count: number): (level: number) => number {
-  const sorted = Int32Array.from(terrain.top).sort();
+function heightBands(
+  terrain: Terrain,
+  visible: Uint8Array,
+  count: number,
+): (level: number) => number {
+  const sorted = Int32Array.from(terrain.top.filter((_, c) => visible[c] === 1)).sort();
   const edges = Array.from(
     { length: count - 1 },
     (_, i) => sorted[Math.floor(((i + 1) / count) * sorted.length)],
@@ -770,14 +783,12 @@ function toPipe(
  * sees (+x, +y) matter, and only down to the lower of those two neighbours'
  * tops; a column on the far edge of the grid runs down to the base.
  */
-function drawGround(t: PixelTarget, terrain: Terrain, color: Color) {
-  const base = BASE;
+function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color: Color) {
   for (let y = 0; y < GRID; y++) {
     for (let x = 0; x < GRID; x++) {
+      if (!visible[x + GRID * y]) continue;
       const top = terrain.top[x + GRID * y];
-      const ex = topOf(terrain, x + 1, y);
-      const ey = topOf(terrain, x, y + 1);
-      const foot = Math.min(top, ex < 0 ? base : ex, ey < 0 ? base : ey);
+      const foot = footOf(terrain, x, y);
       const [wx, wy, wz] = toWorld({ x, y, z: top, index: -1 });
       const z1 = wz - PIPE_RADIUS;
       const z0 = z1 - (top - foot);
@@ -786,50 +797,79 @@ function drawGround(t: PixelTarget, terrain: Terrain, color: Color) {
   }
 }
 
-/**
- * The view: every column's box (top corners up to a pipe's height above the
- * top, far-edge skirt down to BASE) projected at unit scale, then scaled and
- * centred to fill the buffer less MARGIN on each side, so the whole footprint
- * is in frame and nothing is cut off.
- */
-function viewFrame(terrain: Terrain): Frame {
-  let x0 = Infinity;
-  let x1 = -Infinity;
-  let y0 = Infinity;
-  let y1 = -Infinity;
-  const corner = (wx: number, wy: number, wz: number) => {
-    const sx = (wx - wy) / R2;
-    const sy = ((wx + wy) / R2) * SIN - wz * COS;
-    x0 = Math.min(x0, sx);
-    x1 = Math.max(x1, sx);
-    y0 = Math.min(y0, sy);
-    y1 = Math.max(y1, sy);
-  };
-  const lowest = toWorld({ x: 0, y: 0, z: BASE, index: -1 })[2] - PIPE_RADIUS;
-  for (let y = 0; y < GRID; y++) {
-    for (let x = 0; x < GRID; x++) {
-      const [wx, wy, wz] = toWorld({ x, y, z: terrain.top[x + GRID * y], index: -1 });
-      for (const [dx, dy] of CORNERS) {
-        corner(wx + dx, wy + dy, wz + PIPE_RADIUS);
-        corner(wx + dx, wy + dy, lowest);
-      }
-    }
-  }
-  const room = BUFFER * (1 - 2 * MARGIN);
-  const scale = Math.min(room / (x1 - x0), room / (y1 - y0));
-  return {
-    scale,
-    originX: BUFFER / 2 - ((x0 + x1) / 2) * scale,
-    originY: BUFFER / 2 - ((y0 + y1) / 2) * scale,
-  };
+/** The level a column's box runs down to: its lower +x/+y neighbour's top, or BASE at the near edges. */
+function footOf(terrain: Terrain, x: number, y: number): number {
+  const ex = topOf(terrain, x + 1, y);
+  const ey = topOf(terrain, x, y + 1);
+  return Math.min(terrain.top[x + GRID * y], ex < 0 ? BASE : ex, ey < 0 ? BASE : ey);
 }
 
-const CORNERS = [
-  [-0.5, -0.5],
-  [0.5, -0.5],
-  [-0.5, 0.5],
-  [0.5, 0.5],
-];
+/**
+ * The view, at a fixed `CELL` zoom. In unit screen coordinates (u across, s
+ * down) each column's top is projected; for each candidate frame position
+ * across the footprint, the skyline's highest point inside the frame is
+ * found, and the frame is placed so that point lands at `SKY`. Candidates are
+ * kept only if the near edges' column tops all fall below the frame's bottom,
+ * so no near edge or base slab shows (the left and right edges are covered
+ * by keeping the frame inside the footprint); of those, the one whose peak
+ * lands nearest `SKY.peakX` wins. `visible` marks the columns whose box
+ * reaches within 1.5 cells of the frame.
+ */
+function viewFrame(terrain: Terrain): { frame: Frame; visible: Uint8Array } {
+  const n = GRID * GRID;
+  const u = new Float32Array(n);
+  const s = new Float32Array(n);
+  const sFoot = new Float32Array(n);
+  const near: number[] = [];
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      const c = x + GRID * y;
+      const [wx, wy, wz] = toWorld({ x, y, z: terrain.top[c], index: -1 });
+      const v = (wx + wy) / R2;
+      u[c] = (wx - wy) / R2;
+      s[c] = v * SIN - (wz + PIPE_RADIUS) * COS;
+      sFoot[c] = v * SIN - (wz - PIPE_RADIUS - (terrain.top[c] - footOf(terrain, x, y))) * COS;
+      if (x === GRID - 1 || y === GRID - 1) near.push(c);
+    }
+  }
+  const span = BUFFER / CELL;
+  const half = span / 2;
+  const reach = (GRID - 1) / R2 - half - 1;
+  type Pick = { cx: number; peak: number; score: number; covered: boolean };
+  let best: Pick | undefined;
+  for (let cx = -reach; cx <= reach; cx += 0.25) {
+    let peak = -1;
+    for (let c = 0; c < n; c++) {
+      if (Math.abs(u[c] - cx) <= half - 0.5 && (peak < 0 || s[c] < s[peak])) peak = c;
+    }
+    if (peak < 0) continue;
+    const bottom = s[peak] + (1 - SKY.peakY) * span;
+    // a near-edge top's upper corner sits ~0.36 above its centre
+    const covered = near.every((c) => Math.abs(u[c] - cx) > half + 1 || s[c] - 0.4 > bottom);
+    const score = Math.abs((u[peak] - cx + half) / span - SKY.peakX) + Math.abs(cx) * 1e-4;
+    const pick = { cx, peak, score, covered };
+    if (!best || (pick.covered && !best.covered) || (pick.covered === best.covered && score < best.score)) {
+      best = pick;
+    }
+  }
+  if (!best) throw new Error('serac-pipes: no frame fits the footprint');
+  if (!best.covered) console.warn('serac-pipes: the near edge shows at the bottom of the frame');
+  const top = s[best.peak] - SKY.peakY * span;
+  const visible = new Uint8Array(n);
+  for (let c = 0; c < n; c++) {
+    const inX = Math.abs(u[c] - best.cx) <= half + 1.5;
+    const inY = s[c] - 0.5 <= top + span + 1.5 && sFoot[c] + 0.5 >= top - 1.5;
+    if (inX && inY) visible[c] = 1;
+  }
+  return {
+    frame: {
+      scale: CELL,
+      originX: BUFFER / 2 - best.cx * CELL,
+      originY: -top * CELL,
+    },
+    visible,
+  };
+}
 
 const NEIGHBOURS = [
   [1, 0],
