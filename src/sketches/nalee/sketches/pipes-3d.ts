@@ -45,6 +45,12 @@ const CELLS: [number, number, number] = [11, 11, 9];
 const CELL_SCALE = 19;
 const PIPE_RADIUS = 0.2;
 const JOINT_RADIUS = 0.27;
+/**
+ * Walkers that start at once. Fill is the whole lattice: when every walker is
+ * boxed in, one respawns on a free cell, so pockets the first wave sealed off
+ * still get a pipe (a lone cell is a single ball).
+ */
+const WALKERS = 40;
 
 /** Loop phases as fractions of the playhead. */
 const GROW = 0.62;
@@ -97,7 +103,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   console.log('pipes-3d seed', seed);
   const rng = Random.createRandom(seed);
 
-  const system = simulateNalee3d(CELLS, { seed, fill: 0.28, walkerCount: 7 });
+  const system = simulateNalee3d(CELLS, { seed, fill: 1, walkerCount: WALKERS });
   const colors = fgHex.map(hexColor);
   const pipes = system.walkers.map((w) => toPipe(w, system.lattice, rng.pick(colors)));
   const totalSteps = system.totalSteps;
