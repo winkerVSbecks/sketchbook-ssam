@@ -2,6 +2,7 @@ import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { clampRgb, formatHex, oklch } from 'culori';
+import { Pane } from 'tweakpane';
 import { logColors } from '../../../colors';
 import { pico8 } from '../../../colors/found';
 import {
@@ -310,6 +311,23 @@ function pico8Palette(draws: ColourDraws): Palette {
  */
 const frozenSeed: string | undefined = import.meta.env.VITE_PIPES_SEED || undefined;
 
+/**
+ * Render-only override: `VITE_PIPES_CONFIG='{"colour":{"bands":7}}'` merges
+ * into `config` at load (objects key by key, arrays by index), so `cloud:render`
+ * can show pane settings without the pane.
+ */
+function mergeInto(into: Record<string, unknown>, from: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(from)) {
+    const here = into[key];
+    if (value && typeof value === 'object' && here && typeof here === 'object') {
+      mergeInto(here as Record<string, unknown>, value as Record<string, unknown>);
+    } else if (key in into) {
+      into[key] = value;
+    }
+  }
+}
+if (import.meta.env.VITE_PIPES_CONFIG) mergeInto(config, JSON.parse(import.meta.env.VITE_PIPES_CONFIG));
+
 type Terrain = {
   /** Columns per side and height levels it was built at. */
   grid: number;
@@ -336,13 +354,20 @@ type Stroke = { a: Vec3; b: Vec3; color: Color; depth: number; ball: boolean };
 type Frame = { scale: number; originX: number; originY: number };
 
 export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
+  const pane = new Pane({ title: 'serac-pipes' }) as any;
+  pane.element.parentElement.style.zIndex = '1';
   if (import.meta.hot) {
-    import.meta.hot.dispose(() => wrap.dispose());
+    import.meta.hot.dispose(() => {
+      pane.dispose();
+      wrap.dispose();
+    });
     import.meta.hot.accept(() => wrap.hotReload());
   }
   import.meta.hot?.on('mcp:export', () => { props.exportFrame(); });
 
   config.seed = frozenSeed ?? Random.getRandomSeed();
+  /** What the pane shows read-only. */
+  const info = { bands: '', terrain: '', drawMs: 0 };
   canvas.style.imageRendering = 'pixelated';
 
   // Each stage's output; a change rebuilds from its stage on (see `rebuild`).
@@ -408,6 +433,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
       }
       return c;
     };
+    info.bands = palette.bandNames.join('\n');
+    info.terrain = terrainHex;
     pipes = walkers.map((w) => toPipe(w, lattice, terrain, colorOf));
     console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
     groundColor = hexColor(terrainHex);
@@ -500,14 +527,106 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     }
   }
 
+  // ─── Pane ────────────────────────────────────────────────────────────────────
+
+  // React to the editable inputs only, once a drag settles: the read-only
+  // monitors poll, and a pane-wide 'change' listener would hear them too.
+  const onInput = (binding: any, from: Stage) =>
+    binding.on('change', (ev: { last?: boolean }) => {
+      if (ev.last === false) return;
+      if (!config.seed.trim()) {
+        config.seed = Random.getRandomSeed();
+        pane.refresh();
+      }
+      rebuild(from);
+      props.render();
+    });
+  type Options = Record<string, unknown>;
+  const bind = (folder: any, obj: object, key: string, from: Stage, opts: Options = {}) =>
+    onInput(folder.addBinding(obj, key, opts), from);
+
+  const seedFolder = pane.addFolder({ title: 'Seed' });
+  bind(seedFolder, config, 'seed', 'terrain');
+  seedFolder.addButton({ title: 'New seed' }).on('click', () => {
+    config.seed = Random.getRandomSeed();
+    pane.refresh();
+    rebuild('terrain');
+    props.render();
+  });
+
+  // Sizes are clamped here: grid 160 at the smallest zoom puts every column in
+  // frame (~25k boxes, ~50k skin cells), about as far as a redraw stays under a few seconds.
+  const terrainFolder = pane.addFolder({ title: 'Terrain', expanded: false });
+  const t = config.terrain;
+  bind(terrainFolder, t, 'grid', 'terrain', { min: 24, max: 160, step: 1, label: 'footprint' });
+  bind(terrainFolder, t, 'levels', 'terrain', { min: 2, max: 48, step: 1, label: 'height levels' });
+  bind(terrainFolder, t, 'base', 'view', { min: -8, max: 0, step: 0.5, label: 'skirt base' });
+  for (const layer of t.layers) {
+    const f = terrainFolder.addFolder({ title: layer.name });
+    bind(f, layer, 'freq', 'terrain', { min: 0.005, max: 0.5, step: 0.005, label: 'scale (cyc/cell)' });
+    bind(f, layer, 'amp', 'terrain', { min: 0, max: 2, step: 0.01, label: 'strength' });
+    bind(f, layer, 'ridged', 'terrain');
+  }
+  const peaksFolder = terrainFolder.addFolder({ title: 'peaks' });
+  bind(peaksFolder, t.peaks, 'count', 'terrain', { min: 0, max: 100, step: 1 });
+  bind(peaksFolder, t.peaks, 'radius', 'terrain', { min: 0.5, max: 12, step: 0.1, label: 'radius (cells)' });
+  bind(peaksFolder, t.peaks, 'amp', 'terrain', { min: 0, max: 3, step: 0.05, label: 'strength' });
+  bind(peaksFolder, t.peaks, 'inset', 'terrain', { min: 0, max: 20, step: 1, label: 'edge inset' });
+
+  const strokeFolder = pane.addFolder({ title: 'Strokes', expanded: false });
+  const st = config.strokes;
+  bind(strokeFolder, st, 'walkers', 'strokes', { min: 1, max: 16, step: 1, label: 'start walkers' });
+  bind(strokeFolder, st, 'respawn', 'strokes', { min: 1, max: 16, step: 1 });
+  bind(strokeFolder, st, 'fill', 'strokes', { min: 0.05, max: 1, step: 0.01 });
+  bind(strokeFolder, st, 'flat', 'strokes', { min: 0.01, max: 2, step: 0.01, label: 'slope takes over' });
+  bind(strokeFolder, st, 'flowFreq', 'strokes', { min: 0.005, max: 0.3, step: 0.005, label: 'flow scale' });
+  bind(strokeFolder, st, 'hold', 'strokes', { min: 1, max: 4, step: 0.05, label: 'heading hold' });
+  // the frame search and the riser faces use the radius, so it rebuilds the view
+  bind(strokeFolder, st, 'pipeRadius', 'view', { min: 0.05, max: 0.5, step: 0.01, label: 'pipe radius' });
+
+  const colourFolder = pane.addFolder({ title: 'Colour', expanded: false });
+  const c = config.colour;
+  bind(colourFolder, c, 'bands', 'colour', { min: 1, max: 12, step: 1 });
+  bind(colourFolder, c, 'seededHue', 'colour', { label: 'hue per seed' });
+  bind(colourFolder, c, 'startHue', 'colour', { min: 0, max: 360, step: 1, label: 'start hue' });
+  bind(colourFolder, c, 'seededStep', 'colour', { label: 'step per seed' });
+  bind(colourFolder, c, 'step', 'colour', { min: -180, max: 180, step: 1, label: 'pinned step' });
+  bind(colourFolder, c, 'steps', 'colour', { label: 'seed steps' });
+  bind(colourFolder, c, 'minChroma', 'colour', { min: 0, max: 0.2, step: 0.005, label: 'chroma cut-off' });
+  const excludeFolder = colourFolder.addFolder({ title: 'exclude', expanded: false });
+  PICO8_NAMES.forEach((name, i) => bind(excludeFolder, c.exclude, name, 'colour', { label: `${i} ${name}` }));
+  bind(colourFolder, c, 'darken', 'colour', { min: 0, max: 0.5, step: 0.01, label: 'terrain darken' });
+  bind(colourFolder, c, 'minL', 'colour', { min: 0, max: 0.9, step: 0.01, label: 'terrain floor L' });
+  bind(colourFolder, c, 'shadeSteps', 'colour', { min: 0, max: 6, step: 1, label: 'shade steps' });
+  bind(colourFolder, c, 'shadeStep', 'colour', { min: 0, max: 0.08, step: 0.005, label: 'shade per step' });
+  bind(colourFolder, c, 'shadeFull', 'colour', { min: 0.05, max: 2, step: 0.05, label: 'full-shade slope' });
+  bind(colourFolder, c, 'shadeReach', 'colour', { min: 1, max: 8, step: 1, label: 'shade reach' });
+  bind(colourFolder, c, 'ground', 'draw');
+
+  const viewFolder = pane.addFolder({ title: 'View', expanded: false });
+  const v = config.view;
+  bind(viewFolder, v, 'cell', 'view', { min: 4, max: 40, step: 0.5, label: 'px per cell' });
+  bind(viewFolder, v, 'peakX', 'view', { min: 0, max: 1, step: 0.01, label: 'peak across' });
+  bind(viewFolder, v, 'peakY', 'view', { min: 0, max: 1, step: 0.01, label: 'peak down' });
+  bind(viewFolder, v, 'pixel', 'view', {
+    label: 'buffer scale',
+    options: { '1×': 1, '2×': 2, '3×': 3, '4×': 4, '5×': 5, '6×': 6 },
+  });
+
+  const readout = pane.addFolder({ title: 'Readout' });
+  readout.addBinding(info, 'bands', { readonly: true, multiline: true, rows: 6, label: 'bands low→high' });
+  readout.addBinding(info, 'terrain', { readonly: true });
+  readout.addBinding(info, 'drawMs', { readonly: true, label: 'draw ms', format: (x: number) => x.toFixed(0) });
+
   wrap.render = ({ width, height }: SketchProps) => {
     const t0 = performance.now();
     clear(target, bg);
-    drawGround(target, terrain, visible, groundColor);
+    if (config.colour.ground) drawGround(target, terrain, visible, groundColor);
     drawPipes();
     shadeEdges(target);
     present(target);
-    console.log('serac-pipes draw ms', Math.round(performance.now() - t0));
+    info.drawMs = Math.round(performance.now() - t0);
+    console.log('serac-pipes draw ms', info.drawMs);
 
     context.imageSmoothingEnabled = false;
     context.drawImage(buffer, 0, 0, width, height);
