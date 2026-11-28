@@ -38,10 +38,11 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * first; once no long one fits, short stubs and lone balls fill every cell left.
  *
  * Colour is elevation, in the PICO-8 palette: five of its hued colours, picked
- * per seed by a hue sweep (see `SWEEP`), take height bands in sweep order from
- * the basins to the peaks (bands split at
- * quantiles of the column heights, so each colour covers a like share of the
- * ground). Colour is set per cell, so a stroke changes colour as it climbs
+ * per seed by a hue sweep (see `SWEEP`), take height bands by lightness: dark
+ * low, light high, always. The sweep only chooses which colours a seed gets;
+ * they are sorted by OKLCH lightness, darkest in the basins and lightest on the
+ * peaks (bands split at quantiles of the column heights, so each colour covers
+ * a like share of the ground). Colour is set per cell, so a stroke changes colour as it climbs
  * through a band edge, halfway between the two cells. Over that, a hillshade:
  * each cell's colour is lifted or dropped a little in OKLCH lightness by which
  * way its hill's slope faces the engine's light, so hills get a lit side and a
@@ -92,7 +93,8 @@ const PICO8_NAMES = [
 /**
  * The height bands' colours come off a hue sweep, like `slashes.ts`: a seeded
  * start hue stepped round the wheel by a fixed offset per band, each target
- * matched to the nearest PICO-8 colour by OKLCH hue. Band 0 is the basins.
+ * matched to the nearest PICO-8 colour by OKLCH hue. The sweep picks the set;
+ * the band order is by lightness (see `pico8Palette`). Band 0 is the basins.
  */
 const SWEEP = {
   bands: 5,
@@ -110,9 +112,10 @@ const hueGap = (a: number, b: number): number => {
 };
 
 /**
- * The PICO-8 bands, picked by the hue sweep, nearest unused hued colour per
- * target, in sweep order (not re-sorted by lightness). The terrain colour is
- * never a band.
+ * The PICO-8 bands: the hue sweep picks the nearest unused hued colour per
+ * target, then the picks are sorted by OKLCH lightness, ascending (ties by
+ * PICO-8 index), so band 0, the basins, is the darkest and the peaks the
+ * lightest: dark low, light high, always. The terrain colour is never a band.
  */
 function pico8Palette(rng: typeof Random): { bandHex: string[] } {
   const start = rng.range(0, 360);
@@ -135,11 +138,17 @@ function pico8Palette(rng: typeof Random): { bandHex: string[] } {
     }
     return pick;
   });
-  const bandHex = picks.map((p) => p.hex);
+  // dark low, light high: band order is lightness, never sweep order
+  const bands = [...picks].sort((a, b) => a.c.l - b.c.l || a.index - b.index);
+  const bandHex = bands.map((p) => p.hex);
   console.log(
     'serac-pipes hue sweep: start', start.toFixed(1), 'step', step,
     'targets', targets.map((t) => t.toFixed(0)).join(' '),
-    'bands', picks.map((p) => `${p.index} ${PICO8_NAMES[p.index]}`).join(', '),
+    'picks', picks.map((p) => `${p.index} ${PICO8_NAMES[p.index]}`).join(', '),
+  );
+  console.log(
+    'serac-pipes bands, basins → peaks, by OKLCH L:',
+    bands.map((p) => `${p.index} ${PICO8_NAMES[p.index]} (L ${p.c.l.toFixed(3)})`).join(', '),
   );
   logColors([TERRAIN_HEX, ...bandHex]);
   return { bandHex };
