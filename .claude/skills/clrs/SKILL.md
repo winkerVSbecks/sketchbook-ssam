@@ -52,7 +52,7 @@ const [frame, jali, ...rest] = colors;
 
 ### B. Single named palette (`string[]`) — use directly
 
-- `colors/found.ts` → `carmen`, `bless`, `ellsworthKelly`, `warm`, `bilbao`, `figma`, `kaleidoscopic`
+- `colors/found.ts` → `carmen`, `bless`, `ellsworthKelly`, `warm`, `bilbao`, `figma`, `kaleidoscopic`, `pico8`
 
 ```ts
 import { carmen } from '../../colors/found';

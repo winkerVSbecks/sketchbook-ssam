@@ -78,3 +78,23 @@ export const kaleidoscopic = [
   '#F4BCD6',
   '#F58EED',
 ];
+
+/** The PICO-8 fantasy console's fixed 16-colour palette, in its index order (0–15). */
+export const pico8 = [
+  '#000000',
+  '#1D2B53',
+  '#7E2553',
+  '#008751',
+  '#AB5236',
+  '#5F574F',
+  '#C2C3C7',
+  '#FFF1E8',
+  '#FF004D',
+  '#FFA300',
+  '#FFEC27',
+  '#00E436',
+  '#29ADFF',
+  '#83769C',
+  '#FF77A8',
+  '#FFCCAA',
+];
