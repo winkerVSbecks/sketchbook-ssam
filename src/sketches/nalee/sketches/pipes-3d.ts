@@ -8,14 +8,15 @@ import { clrs } from '../../../colors/clrs';
 import { palettes as mindfulPalettes } from '../../../colors/mindful-palettes';
 import {
   bayerAt,
-  capsule,
   clear,
   createTarget,
+  cylinder,
   hexColor,
   present,
   project,
   rgb,
   shadeEdges,
+  sphere,
 } from '../../../pixel-engine';
 import type { Color, Vec3 } from '../../../pixel-engine';
 import { simulateNalee3d } from '../nalee-3d';
@@ -24,9 +25,10 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
 /**
  * 3D Nalee walkers drawn as pipes, after the Windows "3D Pipes" screensaver.
  *
- * Each walker is one pipe in one colour: straight runs are capsules stamped
- * from balls the same radius as the pipe, so every turn reads as a smooth
- * rounded elbow. The cube turns slowly about its vertical axis under the
+ * Each walker is one pipe in one colour: each straight run is one analytic
+ * cylinder, with a ball the same radius as the pipe at every turn, at the
+ * start, at the growing tip and on lone cells, so every turn reads as a smooth
+ * rounded elbow and every end is rounded. The cube turns slowly about its vertical axis under the
  * engine's fixed isometric camera and light. Everything is rasterised by the
  * pixel engine into a small depth-buffered buffer, edge-shaded from the depth
  * buffer so overlapping pipes separate, then scaled up by a whole-number factor
@@ -118,6 +120,12 @@ const frozenPlayhead: number | null = import.meta.env.VITE_PIPES_PLAYHEAD
   ? Number(import.meta.env.VITE_PIPES_PLAYHEAD)
   : null;
 
+/**
+ * Render-only override: `VITE_PIPES_SEED=<seed>` pins the seed (pipes and
+ * palette), so before/after renders can compare the same cube.
+ */
+const frozenSeed: string | undefined = import.meta.env.VITE_PIPES_SEED || undefined;
+
 type Pipe = {
   color: Color;
   /** Lattice cells in world space, centred on the origin. */
@@ -126,8 +134,11 @@ type Pipe = {
   steps: number[];
 };
 
-/** One capsule to draw this frame, in rotated world space. A ball when a === b. */
-type Stroke = { a: Vec3; b: Vec3; color: Color; depth: number };
+/**
+ * One primitive to draw this frame, in rotated world space: a cylinder from a
+ * to b, or a ball at a (b === a).
+ */
+type Stroke = { a: Vec3; b: Vec3; color: Color; depth: number; ball: boolean };
 
 const toWorld = (n: Node3): Vec3 => [
   n.x - (CELLS[0] - 1) / 2,
@@ -147,7 +158,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   }
   import.meta.hot?.on('mcp:export', () => { props.exportFrame(); });
 
-  const seed = Random.getRandomSeed();
+  const seed = frozenSeed ?? Random.getRandomSeed();
   console.log('pipes-3d seed', seed);
   const rng = Random.createRandom(seed);
   const { bgHex, fgHex } = pickPalette(rng);
@@ -194,34 +205,52 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
 
   /**
    * Strokes laid by fractional global step `upTo`, rotated by `angle` about the
-   * vertical axis; the newest segment grows in. Every capsule stamps a ball at
-   * both ends, so turns get their rounded elbow without a separate joint.
+   * vertical axis; the newest segment grows in. Collinear segments merge into
+   * one cylinder per straight run; balls go where a run starts or ends (the
+   * pipe's start, each turn, the tip), so a lone cell is just its ball.
    */
   function strokes(upTo: number, angle: number): Stroke[] {
     const c = Math.cos(angle);
     const s = Math.sin(angle);
     const rotate = (p: Vec3): Vec3 => [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
     const out: Stroke[] = [];
-    const add = (a: Vec3, b: Vec3, color: Color) =>
-      out.push({ a, b, color, depth: project(target, ...a).d + project(target, ...b).d });
+    const add = (a: Vec3, b: Vec3, color: Color, ball: boolean) =>
+      out.push({ a, b, color, ball, depth: project(target, ...a).d + project(target, ...b).d });
     for (const { points, steps, color } of pipes) {
       if (steps[0] >= upTo) continue;
       // a ball where the pipe starts, like the screensaver's
-      let a = rotate(points[0]);
-      add(a, a, color);
+      let runStart = rotate(points[0]);
+      add(runStart, runStart, color, true);
+      let end = runStart;
       for (let i = 1; i < points.length; i++) {
         // segment i is laid during step steps[i], i.e. over (steps[i] - 1, steps[i]]
         const grown = Math.min(1, upTo - (steps[i] - 1));
         if (grown <= 0) break;
         const p = points[i - 1];
         const q = points[i];
-        const b = rotate([
+        // a turn at p: close the run there with a cylinder and an elbow ball
+        if (i > 1) {
+          const o = points[i - 2];
+          const turn =
+            q[0] - p[0] !== p[0] - o[0] ||
+            q[1] - p[1] !== p[1] - o[1] ||
+            q[2] - p[2] !== p[2] - o[2];
+          if (turn) {
+            add(runStart, end, color, false);
+            add(end, end, color, true);
+            runStart = end;
+          }
+        }
+        end = rotate([
           p[0] + (q[0] - p[0]) * grown,
           p[1] + (q[1] - p[1]) * grown,
           p[2] + (q[2] - p[2]) * grown,
         ]);
-        add(a, b, color);
-        a = b;
+      }
+      // the last run, and a ball on the tip (or the finished pipe's end)
+      if (end !== runStart) {
+        add(runStart, end, color, false);
+        add(end, end, color, true);
       }
     }
     return out;
@@ -231,8 +260,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
    * Occlusion cull: true when every depth-buffer pixel under the stroke's
    * screen box is already nearer than the stroke's nearest point, or the box
    * is off the buffer. Exact (the frame is byte-identical with or without it)
-   * because the box covers every pixel `capsule` could touch. Drawn
-   * front to back, about 60% of a full cube's strokes are skipped.
+   * because the box covers every pixel `cylinder` or `sphere` could touch.
+   * Still worth it with cylinders: drawn front to back, a hold frame takes
+   * ~11 ms in headless Chromium with the cull and ~18 ms without.
    */
   function hidden({ a, b }: Stroke): boolean {
     const { width: W, height: H, zb } = target;
@@ -255,7 +285,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const list = strokes(upTo, angle).sort((p, q) => q.depth - p.depth);
     for (const stroke of list) {
       if (hidden(stroke)) continue;
-      capsule(target, stroke.a, stroke.b, PIPE_RADIUS, PIPE_RADIUS, stroke.color);
+      if (stroke.ball) sphere(target, ...stroke.a, PIPE_RADIUS, stroke.color);
+      else cylinder(target, stroke.a, stroke.b, PIPE_RADIUS, stroke.color);
     }
   }
 
