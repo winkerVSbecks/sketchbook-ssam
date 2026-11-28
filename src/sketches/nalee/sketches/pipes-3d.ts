@@ -27,8 +27,8 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
  * separate, then scaled up by a whole-number factor with nearest-neighbour
  * sampling.
  *
- * The lattice is a 16-cell cube in a 360² buffer at 3×: each pipe is only about
- * 4 buffer pixels across, so the shading ramp is coarse, but the chunky 3×3
+ * The lattice is a 16-cell cube in a 360² buffer at 3×: each pipe is about
+ * 7 buffer pixels across, so the shading ramp is coarse, but the chunky 3×3
  * pixels are the point.
  *
  * Loop: grow (0 → GROW), hold (→ HOLD), then a top-down Bayer-threshold
@@ -47,12 +47,18 @@ const BUFFER = SIZE / PIXEL;
 /** Lattice cells along x, y and z. */
 const CELLS: [number, number, number] = [16, 16, 16];
 /**
- * Buffer pixels per lattice cell. The cube projects to about 21.8 × 24.1 cells
- * (joints included), so 11 leaves a ~13% margin top and bottom in 360. A whole
+ * Buffer pixels per lattice cell. The cube projects to about 22 × 24.2 cells
+ * (pipes included), so 11 leaves a ~13% margin top and bottom in 360. A whole
  * number keeps the lattice spacing even at this coarse resolution.
  */
 const CELL_SCALE = 11;
-const PIPE_RADIUS = 0.2;
+/**
+ * Fat enough that the filled cube reads as solid. Parallel neighbours stacked in
+ * z sit 0.78 cells apart on screen (~1 buffer px of ground between them at this
+ * radius); the closest pair (0.63 cells) just touch, and the depth-edge shading
+ * draws the dark line that keeps them apart.
+ */
+const PIPE_RADIUS = 0.33;
 /** Joints, start caps and lone balls match the pipe: elbows round off, no bulge. */
 const JOINT_RADIUS = PIPE_RADIUS;
 /**
