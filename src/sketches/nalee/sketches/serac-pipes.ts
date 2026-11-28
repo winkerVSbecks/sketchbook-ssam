@@ -707,9 +707,12 @@ const SHADE = {
   reach: 2,
   /** Slope (levels per cell) toward or away from the light that gets the full shift. */
   full: 0.5,
-  /** Steps either side of flat, and the OKLCH lightness of one step. */
+  /**
+   * Steps either side of flat, and the OKLCH lightness of one step: ±0.06 L in
+   * all, gentle enough that most band edges keep dark below light.
+   */
   steps: 3,
-  step: 0.04,
+  step: 0.02,
 };
 
 /**
