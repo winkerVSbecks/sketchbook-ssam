@@ -39,9 +39,11 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * risers on its way, and stops rather than turns. Strokes are laid longest
  * first; once no long one fits, short stubs and lone balls fill every cell left.
  *
- * Each pipe takes the colour of the noise layer that dominates the height where
- * it starts: the layer whose signed term in the height sum has the largest
- * magnitude there.
+ * Colour is elevation, like a relief map: the palette's pipe colours, darkest
+ * to lightest, take height bands from the basins to the peaks (bands split at
+ * quantiles of the column heights, so each colour covers a like share of the
+ * ground). Colour is set per cell, so a stroke changes colour as it climbs
+ * through a band edge, halfway between the two cells.
  *
  * Fixed isometric view of the whole footprint, fitted to the buffer with a
  * small margin so the landscape's outline shows on the background. The pixel
@@ -137,8 +139,7 @@ type PeakLayer = {
 
 /**
  * The terrain recipe. The layers are summed in height units, then the total is
- * stretched to the LEVELS lattice levels. Layer order is colour order: layer i
- * takes pipe colour i (wrapping when the palette has fewer).
+ * stretched to the LEVELS lattice levels.
  */
 const TERRAIN: { layers: NoiseLayer[]; peaks: PeakLayer } = {
   layers: [
@@ -175,17 +176,16 @@ type Terrain = {
   height: Float32Array;
   /** Quantised top level per column. */
   top: Int32Array;
-  /** Index into [...layers, peaks] of the term with the largest |term|, per column. */
-  dominant: Uint8Array;
   /** Height gradient in levels per cell, per column. */
   gx: Float32Array;
   gy: Float32Array;
 };
 
 type Pipe = {
-  color: Color;
-  /** Lattice cells in world space, centred on the origin. */
+  /** Drawn points in world space, centred on the origin. */
   points: Vec3[];
+  /** Colour of each point. */
+  colors: Color[];
 };
 
 /** One primitive to draw: a cylinder from a to b, or a ball at a (b === a). */
@@ -208,15 +208,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const terrain = buildTerrain(rng);
   const { lattice, walkers } = growStrokes(terrain, rng, seed);
 
-  const colors = fgHex.map(hexColor);
-  const layerCount = TERRAIN.layers.length + 1;
-  if (colors.length < layerCount)
-    console.warn(`serac-pipes: ${colors.length} pipe colours for ${layerCount} layers, reused`);
-  const pipes = walkers.map((w) => {
-    const start = lattice.nodes[w.path[0]];
-    const layer = terrain.dominant[start.x + GRID * start.y];
-    return toPipe(w, lattice, terrain, colors[layer % colors.length]);
-  });
+  const colors = [...fgHex].sort((a, b) => lightness(a) - lightness(b)).map(hexColor);
+  const bandOf = heightBands(terrain, colors.length);
+  const pipes = walkers.map((w) => toPipe(w, lattice, terrain, (n) => colors[bandOf(n.z)]));
   console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
 
   const frame = viewFrame(terrain);
@@ -236,40 +230,45 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   canvas.style.imageRendering = 'pixelated';
 
   /**
-   * Every pipe as primitives. Collinear segments merge into one cylinder per
-   * straight run; balls go where a run starts or ends (the pipe's start, each
-   * turn, the end), so a lone cell is just its ball.
+   * Every pipe as primitives. Each step between cells is one piece, split in
+   * half where its two cells differ in colour; consecutive pieces on the same
+   * axis and in the same colour merge into one cylinder. Balls go at the
+   * pipe's start, each turn and the end, so a lone cell is just its ball; a
+   * colour change on a straight run needs none, since the flat ends meet.
    */
   function strokes(): Stroke[] {
     const out: Stroke[] = [];
     const add = (a: Vec3, b: Vec3, color: Color, ball: boolean) =>
       out.push({ a, b, color, ball, depth: project(target, ...a).d + project(target, ...b).d });
-    for (const { points, color } of pipes) {
-      let runStart = points[0];
-      add(runStart, runStart, color, true);
-      let end = runStart;
+    const axis = (a: Vec3, b: Vec3) =>
+      `${Math.sign(b[0] - a[0])},${Math.sign(b[1] - a[1])},${Math.sign(b[2] - a[2])}`;
+    for (const { points, colors } of pipes) {
+      add(points[0], points[0], colors[0], true);
+      const pieces: { a: Vec3; b: Vec3; color: Color }[] = [];
       for (let i = 1; i < points.length; i++) {
-        const p = points[i - 1];
-        const q = points[i];
-        // a turn at p: close the run there with a cylinder and an elbow ball
-        if (i > 1) {
-          const o = points[i - 2];
-          const turn =
-            q[0] - p[0] !== p[0] - o[0] ||
-            q[1] - p[1] !== p[1] - o[1] ||
-            q[2] - p[2] !== p[2] - o[2];
-          if (turn) {
-            add(runStart, end, color, false);
-            add(end, end, color, true);
-            runStart = end;
-          }
+        const [p, q, cp, cq] = [points[i - 1], points[i], colors[i - 1], colors[i]];
+        if (cp === cq) {
+          pieces.push({ a: p, b: q, color: cp });
+          continue;
         }
-        end = q;
+        const m: Vec3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
+        pieces.push({ a: p, b: m, color: cp }, { a: m, b: q, color: cq });
       }
-      if (end !== runStart) {
-        add(runStart, end, color, false);
-        add(end, end, color, true);
+      if (pieces.length === 0) continue;
+      let run = { ...pieces[0] };
+      for (let i = 1; i < pieces.length; i++) {
+        const next = pieces[i];
+        const turn = axis(run.a, run.b) !== axis(next.a, next.b);
+        if (!turn && next.color === run.color) {
+          run.b = next.b;
+          continue;
+        }
+        add(run.a, run.b, run.color, false);
+        if (turn) add(run.b, run.b, next.color, true);
+        run = { ...next };
       }
+      add(run.a, run.b, run.color, false);
+      add(run.b, run.b, run.color, true);
     }
     return out;
   }
@@ -327,8 +326,8 @@ const smoothstep = (a: number, b: number, x: number): number => {
 
 /**
  * The height field: each noise layer's term and the peaks' term per column,
- * summed and stretched to [0, LEVELS − 1]; `dominant` records the term with the
- * largest magnitude, the gradient is a central difference on the stretched field.
+ * summed and stretched to [0, LEVELS − 1]; the gradient is a central
+ * difference on the stretched field.
  */
 function buildTerrain(rng: typeof Random): Terrain {
   const { layers, peaks } = TERRAIN;
@@ -339,7 +338,6 @@ function buildTerrain(rng: typeof Random): Terrain {
     peaks.inset + rng.value() * span,
   ]);
   const raw = new Float32Array(n);
-  const dominant = new Uint8Array(n);
   for (let y = 0; y < GRID; y++) {
     for (let x = 0; x < GRID; x++) {
       const terms = layers.map((l) => {
@@ -350,12 +348,7 @@ function buildTerrain(rng: typeof Random): Terrain {
       for (const [px, py] of peakAt)
         bump += Math.exp(-((x - px) ** 2 + (y - py) ** 2) / (2 * peaks.radius ** 2));
       terms.push(peaks.amp * bump);
-      let best = 0;
-      for (let i = 1; i < terms.length; i++)
-        if (Math.abs(terms[i]) > Math.abs(terms[best])) best = i;
-      const c = x + GRID * y;
-      raw[c] = terms.reduce((a, b) => a + b, 0);
-      dominant[c] = best;
+      raw[x + GRID * y] = terms.reduce((a, b) => a + b, 0);
     }
   }
   let lo = Infinity;
@@ -376,7 +369,7 @@ function buildTerrain(rng: typeof Random): Terrain {
       gy[x + GRID * y] = (at(x, y + 1) - at(x, y - 1)) / 2;
     }
   }
-  return { height, top, dominant, gx, gy };
+  return { height, top, gx, gy };
 }
 
 /**
@@ -568,6 +561,24 @@ const toWorld = (n: Node3): Vec3 => [
   n.z - (LEVELS - 1) / 2,
 ];
 
+/**
+ * Height bands for `count` colours: band edges at the column heights'
+ * quantiles, so each band covers about the same share of the ground. Returns
+ * a level → band index (0 = the basins).
+ */
+function heightBands(terrain: Terrain, count: number): (level: number) => number {
+  const sorted = Int32Array.from(terrain.top).sort();
+  const edges = Array.from(
+    { length: count - 1 },
+    (_, i) => sorted[Math.floor(((i + 1) / count) * sorted.length)],
+  );
+  return (level) => {
+    let band = 0;
+    while (band < edges.length && level >= edges[band]) band++;
+    return band;
+  };
+}
+
 /** Top level of a column, or −1 off the grid. */
 const topOf = (terrain: Terrain, x: number, y: number): number =>
   x < 0 || y < 0 || x >= GRID || y >= GRID ? -1 : terrain.top[x + GRID * y];
@@ -608,7 +619,12 @@ function displayPoint(terrain: Terrain, n: Node3, heading: [number, number] | nu
  * the pipe runs level at the higher point's height out to the face, then
  * drops (or climbs) down it.
  */
-function toPipe(walker: Walker3, lattice: Lattice, terrain: Terrain, color: Color): Pipe {
+function toPipe(
+  walker: Walker3,
+  lattice: Lattice,
+  terrain: Terrain,
+  colorOf: (n: Node3) => Color,
+): Pipe {
   const nodes = walker.path.map((i) => lattice.nodes[i]);
   let heading: [number, number] | null = null;
   for (let i = 1; i < nodes.length && !heading; i++) {
@@ -618,17 +634,21 @@ function toPipe(walker: Walker3, lattice: Lattice, terrain: Terrain, color: Colo
   }
   const shown = nodes.map((n) => displayPoint(terrain, n, heading));
   const points: Vec3[] = [shown[0]];
+  const colors: Color[] = [colorOf(nodes[0])];
   for (let i = 1; i < shown.length; i++) {
     const p = shown[i - 1];
     const q = shown[i];
     const flat = p[0] !== q[0] || p[1] !== q[1];
     if (flat && p[2] !== q[2]) {
-      const [lo, hi] = p[2] < q[2] ? [p, q] : [q, p];
+      // the corner is level with the higher cell, and takes its colour
+      const [lo, hi, hiNode] = p[2] < q[2] ? [p, q, nodes[i]] : [q, p, nodes[i - 1]];
       points.push([lo[0], lo[1], hi[2]]);
+      colors.push(colorOf(hiNode));
     }
     points.push(q);
+    colors.push(colorOf(nodes[i]));
   }
-  return { color, points };
+  return { points, colors };
 }
 
 /**
