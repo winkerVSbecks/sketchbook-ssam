@@ -89,7 +89,7 @@ const GRID = 72;
 const LEVELS = 24;
 /** Buffer pixels per lattice cell: the fixed zoom, cropped by the canvas edge. */
 const CELL = 20;
-const PIPE_RADIUS = 0.27;
+const PIPE_RADIUS = 0.18;
 
 /** One octave of the height field; its term is `amp × n(x·freq, y·freq)`, n in [-1, 1]. */
 type NoiseLayer = {
