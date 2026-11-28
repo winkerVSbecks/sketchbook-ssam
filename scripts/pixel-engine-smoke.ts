@@ -12,6 +12,7 @@ import {
   castShadow,
   clear,
   createTarget,
+  cylinder,
   FAR,
   hash,
   noise,
@@ -24,6 +25,7 @@ import {
   unproject,
   type Color,
   type PixelTarget,
+  type Vec3,
 } from '../src/pixel-engine';
 
 let passed = 0;
@@ -162,6 +164,188 @@ test('a capsule colour function is called per stamp with its height', () => {
   assert.equal(seen[0], 0);
   assert.equal(seen[seen.length - 1], 3);
   assert.ok(rampOf(BLUE).includes(t.pix[pixelAt(t, 0, 0, 3)]));
+});
+
+console.log('cylinder');
+
+const AXES: [string, Vec3, Vec3][] = [
+  ['x', [-3, 0, 0.5], [3, 0, 0.5]],
+  ['y', [0.5, -3, 0], [0.5, 3, 0]],
+  ['z', [0, 0, -3], [0, 0, 3]],
+  ['diagonal', [-2, 1.5, -2.5], [2, -1.5, 2.5]],
+];
+
+/** Screen distance from pixel (ix, iy) to the projected segment a–b. */
+function axisDistance(t: PixelTarget, a: Vec3, b: Vec3, ix: number, iy: number) {
+  const pa = project(t, ...a);
+  const pb = project(t, ...b);
+  const ex = pb.sx - pa.sx;
+  const ey = pb.sy - pa.sy;
+  const qx = ix + 0.5 - pa.sx;
+  const qy = iy + 0.5 - pa.sy;
+  const l2 = ex * ex + ey * ey;
+  const s = l2 > 0 ? Math.max(0, Math.min(1, (qx * ex + qy * ey) / l2)) : 0;
+  return { dist: Math.hypot(qx - s * ex, qy - s * ey), s };
+}
+
+test('a cylinder writes pixels and depth', () => {
+  const t = createTarget();
+  clear(t, BG);
+  cylinder(t, [-2, 0, 1], [2, 0, 1], 0.5, RED);
+  const i = pixelAt(t, 0, 0, 1);
+  assert.ok(t.zb[i] > project(t, 0, 0, 1).d, 'axis depth is behind the front surface');
+  assert.ok(rampOf(RED).includes(t.pix[i]));
+  assert.ok(drawnCount(t) > 300);
+});
+
+test('a cylinder and a sphere depth-sort in both draw orders', () => {
+  const tube: [Vec3, Vec3] = [
+    [-3, 0, 1],
+    [3, 0, 1],
+  ];
+  const near: Vec3 = [0, 1.5, 1];
+  // straight behind the tube's middle along the view direction (cos30/√2, cos30/√2, sin30)
+  const f = Math.sqrt(3) / 2 / Math.SQRT2;
+  const behind: Vec3 = [-1.5 * f, -1.5 * f, 1 - 0.75];
+  for (const sphereFirst of [true, false]) {
+    const t = createTarget();
+    const drawTube = () => cylinder(t, ...tube, 0.5, RED);
+    const drawBalls = () => {
+      sphere(t, ...near, 0.8, BLUE);
+      sphere(t, ...behind, 0.8, BLUE);
+    };
+    if (sphereFirst) {
+      drawBalls();
+      drawTube();
+    } else {
+      drawTube();
+      drawBalls();
+    }
+    assert.ok(rampOf(BLUE).includes(t.pix[pixelAt(t, ...near)]), 'near ball in front of the tube');
+    const p = project(t, ...behind);
+    // the tube crosses the far ball's disc on screen; there the tube is nearer
+    let tubeWins = 0;
+    for (let iy = Math.floor(p.sy - 4); iy <= p.sy + 4; iy++) {
+      for (let ix = Math.floor(p.sx - 4); ix <= p.sx + 4; ix++) {
+        if (axisDistance(t, ...tube, ix, iy).dist < 3) {
+          assert.ok(
+            rampOf(RED).includes(t.pix[iy * t.width + ix]),
+            `ball shows through at ${ix},${iy}`,
+          );
+          tubeWins++;
+        }
+      }
+    }
+    assert.ok(tubeWins > 0, 'the tube crosses the far ball on screen');
+  }
+});
+
+test('a cylinder covers the pixels between its endpoints along x, y, z and a diagonal', () => {
+  for (const [name, a, b] of AXES) {
+    const t = createTarget({ width: 200, height: 200, scale: 14 });
+    cylinder(t, a, b, 0.3, RED);
+    for (let k = 0; k <= 40; k++) {
+      const s = k / 40;
+      const i = pixelAt(
+        t,
+        a[0] + (b[0] - a[0]) * s,
+        a[1] + (b[1] - a[1]) * s,
+        a[2] + (b[2] - a[2]) * s,
+      );
+      assert.ok(t.zb[i] > FAR, `${name}: gap at t=${s}`);
+    }
+  }
+});
+
+/*
+ * Against the sphere-chain `capsule` along the body (pixels more than rp + 2 from either projected
+ * end). Tolerances: every capsule pixel is covered; the cylinder adds pixels only on its rim, within
+ * 1 px of the silhouette, where the chain's scalloped outline dips in; within 0.7 rp of the axis the
+ * cylinder is never behind the chain and at most 0.15 r in front of it (the chain's scallop).
+ */
+test('a cylinder agrees with capsule along the body in coverage and depth', () => {
+  const r = 0.4;
+  const S = 14;
+  for (const [name, a, b] of AXES) {
+    const c = createTarget({ width: 220, height: 220, scale: S });
+    const k = createTarget({ width: 220, height: 220, scale: S });
+    cylinder(c, a, b, r, RED);
+    capsule(k, a, b, r, r, RED);
+    const rp = r * S;
+    const pa = project(c, ...a);
+    const pb = project(c, ...b);
+    let core = 0;
+    for (let iy = 0; iy < c.height; iy++) {
+      for (let ix = 0; ix < c.width; ix++) {
+        const nearEnd = [pa, pb].some((p) => Math.hypot(ix + 0.5 - p.sx, iy + 0.5 - p.sy) < rp + 2);
+        if (nearEnd) continue;
+        const i = iy * c.width + ix;
+        const inCyl = c.zb[i] > FAR;
+        const inCap = k.zb[i] > FAR;
+        const { dist } = axisDistance(c, a, b, ix, iy);
+        if (inCap) assert.ok(inCyl, `${name}: capsule pixel ${ix},${iy} not covered`);
+        if (inCyl && !inCap)
+          assert.ok(dist > rp - 1, `${name}: extra pixel ${ix},${iy} off the rim`);
+        if (inCyl && inCap && dist < 0.7 * rp) {
+          core++;
+          const dz = c.zb[i] - k.zb[i];
+          assert.ok(
+            dz > -1e-4 && dz <= 0.15 * r,
+            `${name}: depth off by ${dz / r} r at ${ix},${iy}`,
+          );
+        }
+      }
+    }
+    assert.ok(core > 50, `${name}: ${core} core pixels compared`);
+  }
+});
+
+test('a cylinder shades like the sphere chain, so it meets end spheres without a seam', () => {
+  const t = createTarget({ width: 220, height: 220, scale: 14 });
+  const k = createTarget({ width: 220, height: 220, scale: 14 });
+  const a: Vec3 = [-3, 0, 0.5];
+  const b: Vec3 = [3, 0, 0.5];
+  cylinder(t, a, b, 0.4, RED);
+  sphere(t, ...a, 0.4, RED);
+  sphere(t, ...b, 0.4, RED);
+  capsule(k, a, b, 0.4, 0.4, RED);
+  let same = 0;
+  let both = 0;
+  for (let i = 0; i < t.pix.length; i++) {
+    if (k.zb[i] <= FAR) continue;
+    assert.ok(t.zb[i] > FAR, 'cylinder + end spheres cover the capsule');
+    both++;
+    if (t.pix[i] === k.pix[i]) same++;
+  }
+  // the rest differ by one dither step where the chain's scalloped normals wobble
+  assert.ok(same / both > 0.8, `${same} of ${both} pixels share the capsule's tone`);
+});
+
+test('a cylinder pointing at the camera draws its cap disc without gaps', () => {
+  const t = createTarget({ width: 120, height: 120, scale: 10 });
+  // the view direction in world space is (cos30/√2, cos30/√2, sin30)
+  const f: Vec3 = [Math.sqrt(3) / 2 / Math.SQRT2, Math.sqrt(3) / 2 / Math.SQRT2, 0.5];
+  for (const lean of [0, 1e-7, 0.02]) {
+    clear(t, BG);
+    cylinder(t, [0, 0, 0], [2 * f[0] + lean, 2 * f[1], 2 * f[2]], 0.6, RED);
+    const n = drawnCount(t);
+    // a 6 px radius disc
+    assert.ok(n > Math.PI * 5 * 5 && n < Math.PI * 8 * 8, `lean ${lean}: ${n} px`);
+    assert.ok(t.zb.every((d) => !Number.isNaN(d)));
+    assert.ok(rampOf(RED).includes(t.pix[pixelAt(t, 0, 0, 0)]));
+  }
+});
+
+test('degenerate cylinders do not throw: zero length, tiny radius, off-screen, NaN', () => {
+  const t = createTarget({ width: 80, height: 80, scale: 5 });
+  cylinder(t, [0, 0, 0], [0, 0, 0], 1, RED);
+  const ball = drawnCount(t);
+  assert.ok(ball > Math.PI * 4 * 4, 'zero length draws a sphere');
+  cylinder(t, [1, 0, 0], [1, 1e-12, 0], 0, RED);
+  cylinder(t, [500, 500, 0], [600, 500, 0], 1, RED);
+  cylinder(t, [NaN, 0, 0], [1, 0, 0], 1, RED);
+  cylinder(t, [0, 0, 0], [1, 0, 0], NaN, RED);
+  assert.ok(t.zb.every((d) => !Number.isNaN(d)));
 });
 
 test('capture records sphere pixels without drawing', () => {

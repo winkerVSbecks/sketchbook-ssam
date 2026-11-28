@@ -287,7 +287,7 @@ export function sphere(
   c: Color,
   mode: ShadeMode = 'dither',
 ): void {
-  const { width: W, height: H, zb, pix } = t;
+  const { width: W, height: H, zb } = t;
   const ramp = rampOf(c);
   const p = project(t, x, y, z);
   const rp = Math.max(r * t.scale, 0.75);
@@ -305,20 +305,153 @@ export function sphere(
       const d = p.d + r * nz;
       const i = iy * W + ix;
       if (d <= zb[i]) continue;
-      // key light from the upper left, toward the viewer
-      let l = clamp(-0.55 * dx - 0.6 * dy + 0.58 * nz, 0, 1);
-      if (mode === 'rough') l += (hash(ix, iy) - 0.5) * 0.55;
-      if (dy > 0.35) l = Math.max(l, 0.12 + dy * 0.24); // warm light bouncing off the ground
-      const dithered = ramp[clamp(Math.floor(l * 4.4 + 0.2 + (bayerAt(ix, iy) - 0.5) * 0.7), 0, 4)];
-      if (t.capture) {
-        t.capture.push(ix, iy, d, dithered);
-        continue;
+      shadePixel(t, ix, iy, d, dx, dy, nz, ramp, mode);
+    }
+  }
+}
+
+/**
+ * Lights and writes one surface pixel that has passed the depth test. The normal `(nx, ny, nz)` is
+ * unit length in camera space: x right, y down the screen, z toward the viewer. `sphere` and
+ * `cylinder` both shade through here, so equal normals give equal tones and the two meet seamlessly.
+ */
+function shadePixel(
+  t: PixelTarget,
+  ix: number,
+  iy: number,
+  d: number,
+  nx: number,
+  ny: number,
+  nz: number,
+  ramp: Ramp,
+  mode: ShadeMode,
+): void {
+  // key light from the upper left, toward the viewer
+  let l = clamp(-0.55 * nx - 0.6 * ny + 0.58 * nz, 0, 1);
+  if (mode === 'rough') l += (hash(ix, iy) - 0.5) * 0.55;
+  if (ny > 0.35) l = Math.max(l, 0.12 + ny * 0.24); // warm light bouncing off the ground
+  const dithered = ramp[clamp(Math.floor(l * 4.4 + 0.2 + (bayerAt(ix, iy) - 0.5) * 0.7), 0, 4)];
+  if (t.capture) {
+    t.capture.push(ix, iy, d, dithered);
+    return;
+  }
+  const i = iy * t.width + ix;
+  t.zb[i] = d;
+  if (mode === 'gloss' && l > 0.9) t.pix[i] = rgb(255, 250, 232);
+  // flat bands with no dither read as sharp shapes against a textured ground
+  else if (mode === 'solid') t.pix[i] = ramp[clamp(Math.floor(l * 4.4 + 0.2), 1, 4)];
+  else t.pix[i] = dithered;
+}
+
+/**
+ * A lit, depth-tested solid cylinder of world radius `r` from `a` to `b`, with flat end caps,
+ * rasterised analytically in one pass: each pixel's view ray is intersected with the cylinder under
+ * the orthographic camera, giving an exact surface depth and normal, then shaded exactly like
+ * `sphere`. Unlike `capsule` it stamps no spheres, so its ends are flat discs; put a `sphere` of the
+ * same radius on an end to round it. A zero-length cylinder draws as a sphere. Honours `capture`.
+ *
+ * An addition to the pixel-plays original, which has no cylinder.
+ */
+export function cylinder(
+  t: PixelTarget,
+  a: Vec3,
+  b: Vec3,
+  r: number,
+  c: Color,
+  mode: ShadeMode = 'dither',
+): void {
+  const { width: W, height: H, zb, scale: S } = t;
+  const pa = project(t, a[0], a[1], a[2]);
+  const pb = project(t, b[0], b[1], b[2]);
+  // camera space in pixel units: x right, y down, z toward the viewer (depth × scale); orthonormal,
+  // because project's screen and depth axes are an orthonormal basis of world space
+  const az = pa.d * S;
+  const ex = pb.sx - pa.sx;
+  const ey = pb.sy - pa.sy;
+  const ez = pb.d * S - az;
+  const L = Math.hypot(ex, ey, ez);
+  if (!(L > 1e-6)) {
+    sphere(t, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, r, c, mode);
+    return;
+  }
+  const ramp = rampOf(c);
+  const rp = Math.max(r * S, 0.75);
+  const rr = rp * rp;
+  // unit axis
+  const wx = ex / L;
+  const wy = ey / L;
+  const wz = ez / L;
+  // the side is visible unless the axis points (almost) straight at the camera, where it is edge-on
+  const sideA = 1 - wz * wz;
+  const hasSide = sideA > 1e-9;
+  const hasCaps = Math.abs(wz) > 1e-9;
+  // the screen silhouette lies inside the 2D stadium of radius rp round the projected axis
+  const sl2 = ex * ex + ey * ey;
+  const y0 = Math.max(0, Math.floor(Math.min(pa.sy, pb.sy) - rp));
+  const y1 = Math.min(H - 1, Math.ceil(Math.max(pa.sy, pb.sy) + rp));
+  const x0 = Math.max(0, Math.floor(Math.min(pa.sx, pb.sx) - rp));
+  const x1 = Math.min(W - 1, Math.ceil(Math.max(pa.sx, pb.sx) + rp));
+  for (let iy = y0; iy <= y1; iy++) {
+    const qy = iy + 0.5 - pa.sy;
+    for (let ix = x0; ix <= x1; ix++) {
+      const qx = ix + 0.5 - pa.sx;
+      // cheap reject: distance from the pixel to the projected axis segment
+      const s2 = sl2 > 0 ? clamp((qx * ex + qy * ey) / sl2, 0, 1) : 0;
+      const ox = qx - s2 * ex;
+      const oy = qy - s2 * ey;
+      if (ox * ox + oy * oy > rr) continue;
+      // the pixel's ray minus a, as a function of camera depth z: (qx, qy, qz + z)
+      const qz = -az;
+      const qw = qx * wx + qy * wy + qz * wz;
+      let best = -Infinity;
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      if (hasSide) {
+        // |p + z e⊥|² = rp² with p = q⊥ and e⊥ = ẑ − wz·w, so |e⊥|² = sideA and p·e⊥ = pz
+        const px = qx - qw * wx;
+        const py = qy - qw * wy;
+        const pz = qz - qw * wz;
+        const halfB = pz;
+        const cc = px * px + py * py + pz * pz - rr;
+        const disc = halfB * halfB - sideA * cc;
+        if (disc >= 0) {
+          // the nearer root
+          const z = (-halfB + Math.sqrt(disc)) / sideA;
+          const along = qw + z * wz;
+          if (along >= 0 && along <= L) {
+            best = z;
+            const hx = qx - along * wx;
+            const hy = qy - along * wy;
+            const hz = qz + z - along * wz;
+            nx = hx / rp;
+            ny = hy / rp;
+            nz = hz / rp;
+          }
+        }
       }
-      zb[i] = d;
-      if (mode === 'gloss' && l > 0.9) pix[i] = rgb(255, 250, 232);
-      // flat bands with no dither read as sharp shapes against a textured ground
-      else if (mode === 'solid') pix[i] = ramp[clamp(Math.floor(l * 4.4 + 0.2), 1, 4)];
-      else pix[i] = dithered;
+      if (hasCaps) {
+        // the cap facing the viewer: at b when the axis leans toward the camera, else at a
+        const front = wz > 0 ? L : 0;
+        const z = (front - qw) / wz;
+        if (z > best) {
+          const hx = qx - front * wx;
+          const hy = qy - front * wy;
+          const hz = qz + z - front * wz;
+          if (hx * hx + hy * hy + hz * hz <= rr) {
+            best = z;
+            const sign = wz > 0 ? 1 : -1;
+            nx = sign * wx;
+            ny = sign * wy;
+            nz = sign * wz;
+          }
+        }
+      }
+      if (best === -Infinity) continue;
+      const d = best / S;
+      const i = iy * W + ix;
+      if (d <= zb[i]) continue;
+      shadePixel(t, ix, iy, d, nx, ny, nz, ramp, mode);
     }
   }
 }
