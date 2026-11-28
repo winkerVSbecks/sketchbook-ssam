@@ -1,11 +1,9 @@
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
-import { clampRgb, formatHex, oklch, parse } from 'culori';
+import { clampRgb, formatHex, oklch } from 'culori';
 import { logColors } from '../../../colors';
-import { palettes as albersPalettes } from '../../../colors/auto-albers';
-import { clrs } from '../../../colors/clrs';
-import { palettes as mindfulPalettes } from '../../../colors/mindful-palettes';
+import { pico8 } from '../../../colors/found';
 import {
   box,
   clear,
@@ -39,8 +37,9 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * risers on its way, and stops rather than turns. Strokes are laid longest
  * first; once no long one fits, short stubs and lone balls fill every cell left.
  *
- * Colour is elevation, like a relief map: the palette's pipe colours, darkest
- * to lightest, take height bands from the basins to the peaks (bands split at
+ * Colour is elevation, like a relief map, in the PICO-8 palette: seven of its
+ * colours in a relief-map order (water, greens, yellow, orange, peach, snow)
+ * take height bands from the basins to the peaks (bands split at
  * quantiles of the column heights, so each colour covers a like share of the
  * ground). Colour is set per cell, so a stroke changes colour as it climbs
  * through a band edge, halfway between the two cells. Over that, a hillshade:
@@ -57,17 +56,9 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * Pipes rest on the box tops, and riser pipes run down the step faces.
  *
  * A still image: every stroke is drawn fully grown, once. A reload picks a new
- * seed, so a new terrain, set of strokes and palette.
+ * seed, so a new terrain and set of strokes; the palette is always PICO-8.
  */
 
-/** Every palette `randomPalette()` draws from: clrs, auto-albers and mindful. */
-const PALETTES = [...clrs, ...albersPalettes, ...mindfulPalettes];
-
-/**
- * The palettes mix hex, `rgb()`, `oklab()` and `oklch()`; the pixel engine
- * reads hex only, so each entry is parsed and clamped into sRGB.
- */
-const toHex = (css: string): string => formatHex(clampRgb(parse(css)!));
 const lightness = (hex: string): number => oklch(hex)!.l;
 
 /**
@@ -87,15 +78,19 @@ function groundTones(bgHex: string): { terrainHex: string; backHex: string } {
   return { terrainHex, backHex };
 }
 
-/** A palette picked with the seeded stream; the darkest entry (OKLCH L) is the ground. */
-function pickPalette(rng: typeof Random): { bgHex: string; fgHex: string[] } {
-  const palette: string[] = rng.pick(PALETTES);
-  const hexes = palette.map(toHex);
-  const bgHex = [...hexes].sort((a, b) => lightness(a) - lightness(b))[0];
-  const bgIndex = hexes.indexOf(bgHex);
-  const fgHex = hexes.filter((_, i) => i !== bgIndex);
-  logColors([bgHex, ...fgHex]);
-  return { bgHex, fgHex };
+/**
+ * The elevation bands, basins to peaks, picked from PICO-8 in a relief-map
+ * order: water, lowland greens, yellow and orange uplands, peach, snow. All
+ * fifteen pipe colours sorted by lightness jump between unrelated hues and
+ * read as confetti, not height.
+ */
+const BANDS = [12, 3, 11, 10, 9, 15, 7].map((i) => pico8[i]);
+
+/** The PICO-8 palette: its darkest entry (OKLCH L, #000000) is the ground; `BANDS` colour the pipes. */
+function pico8Palette(): { bgHex: string; bandHex: string[] } {
+  const bgHex = [...pico8].sort((a, b) => lightness(a) - lightness(b))[0];
+  logColors([bgHex, ...BANDS]);
+  return { bgHex, bandHex: BANDS };
 }
 
 const SIZE = 1080;
@@ -169,8 +164,8 @@ const STEER = {
 };
 
 /**
- * Render-only override: `VITE_PIPES_SEED=<seed>` pins the seed (terrain, pipes
- * and palette), so renders can compare the same landscape.
+ * Render-only override: `VITE_PIPES_SEED=<seed>` pins the seed (terrain and
+ * pipes), so renders can compare the same landscape.
  */
 const frozenSeed: string | undefined = import.meta.env.VITE_PIPES_SEED || undefined;
 
@@ -206,12 +201,13 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const seed = frozenSeed ?? Random.getRandomSeed();
   console.log('serac-pipes seed', seed);
   const rng = Random.createRandom(seed);
-  const { bgHex, fgHex } = pickPalette(rng);
+  // the draw that once picked the palette, kept so each seed keeps its landscape
+  rng.value();
+  const { bgHex, bandHex } = pico8Palette();
 
   const terrain = buildTerrain(rng);
   const { lattice, walkers } = growStrokes(terrain, rng, seed);
 
-  const bandHex = [...fgHex].sort((a, b) => lightness(a) - lightness(b));
   const bandOf = heightBands(terrain, bandHex.length);
   const lit = hillshade(terrain);
   const shaded = new Map<string, Color>();
