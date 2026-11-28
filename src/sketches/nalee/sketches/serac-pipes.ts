@@ -43,10 +43,10 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * it starts: the layer whose signed term in the height sum has the largest
  * magnitude there.
  *
- * Fixed isometric view zoomed in to CELL buffer pixels per cell: the landscape
- * covers the whole canvas and its outer parts are cut off by the canvas edge.
- * The pixel engine draws cylinders and ball joints into a 360² depth-buffered
- * buffer shown at 3× with nearest-neighbour sampling. The ground itself is
+ * Fixed isometric view of the whole footprint, fitted to the buffer with a
+ * small margin so the landscape's outline shows on the background. The pixel
+ * engine draws cylinders and ball joints into a 540² depth-buffered buffer
+ * shown at 2× with nearest-neighbour sampling. The ground itself is
  * solid: one box per column (lit top, two shaded sides) drawn first in a quiet
  * tone near the palette ground, so a hill hides the pipes and ground behind it.
  * Pipes rest on the box tops, and riser pipes run down the step faces.
@@ -95,21 +95,23 @@ function pickPalette(rng: typeof Random): { bgHex: string; fgHex: string[] } {
 
 const SIZE = 1080;
 /** Canvas pixels per buffer pixel. */
-const PIXEL = 3;
+const PIXEL = 2;
 const BUFFER = SIZE / PIXEL;
 /**
- * Columns along x and y of the ground plane. Far more than the view shows: at
- * CELL zoom the canvas spans ~18 cells, and the footprint must still reach
- * every canvas corner when the ground there sits at the lowest or highest
- * level (each level lifts the image 0.87 cells). Only the columns that can
- * reach the buffer join the lattice (see `inView`).
+ * Columns along x and y of the ground plane. The broad hills repeat about
+ * every 22 cells, so 40 columns hold three to five hills and valleys (plus a
+ * few peaks); the whole footprint is in frame, which sets the zoom (~8.6
+ * buffer px per cell in a 540 buffer).
  */
-const GRID = 72;
+const GRID = 40;
 /** Height levels: the lattice is GRID × GRID × LEVELS. */
-const LEVELS = 24;
-/** Buffer pixels per lattice cell: the fixed zoom, cropped by the canvas edge. */
-const CELL = 20;
-const PIPE_RADIUS = 0.18;
+const LEVELS = 16;
+/** The ground's far-edge skirt runs down to this level, so the block reads as solid. */
+const BASE = -1.5;
+/** Buffer margin around the fitted landscape, as a share of the buffer. */
+const MARGIN = 0.04;
+/** ~4 buffer px across at the fitted zoom. */
+const PIPE_RADIUS = 0.22;
 
 /** One octave of the height field; its term is `amp × n(x·freq, y·freq)`, n in [-1, 1]. */
 type NoiseLayer = {
@@ -204,7 +206,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const { bgHex, fgHex } = pickPalette(rng);
 
   const terrain = buildTerrain(rng);
-  const { lattice, walkers, visible } = growStrokes(terrain, rng, seed);
+  const { lattice, walkers } = growStrokes(terrain, rng, seed);
 
   const colors = fgHex.map(hexColor);
   const layerCount = TERRAIN.layers.length + 1;
@@ -307,7 +309,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   wrap.render = ({ width, height }: SketchProps) => {
     const t0 = performance.now();
     clear(target, bg);
-    drawGround(target, terrain, visible, groundColor);
+    drawGround(target, terrain, groundColor);
     drawPipes();
     shadeEdges(target);
     present(target);
@@ -426,14 +428,12 @@ function growStrokes(
   terrain: Terrain,
   rng: typeof Random,
   seed: string | number,
-): { lattice: Lattice; walkers: Walker3[]; visible: Uint8Array } {
-  const frame = viewFrame(terrain);
-  const visible = inView(terrain, frame);
+): { lattice: Lattice; walkers: Walker3[] } {
   const lattice = createLattice(
     GRID,
     GRID,
     LEVELS,
-    (x, y, z) => visible[x + GRID * y] === 1 && onSkin(terrain, x, y, z),
+    (x, y, z) => onSkin(terrain, x, y, z),
   );
   const topAt = (x: number, y: number): number =>
     x < 0 || y < 0 || x >= GRID || y >= GRID ? -1 : terrain.top[x + GRID * y];
@@ -559,7 +559,7 @@ function growStrokes(
       if (!next(tip, plans[w.id], (i) => isFree(lattice, i))) w.state = 'dead';
     }
   }
-  return { lattice, walkers: system.walkers, visible };
+  return { lattice, walkers: system.walkers };
 }
 
 const toWorld = (n: Node3): Vec3 => [
@@ -637,11 +637,10 @@ function toPipe(walker: Walker3, lattice: Lattice, terrain: Terrain, color: Colo
  * sees (+x, +y) matter, and only down to the lower of those two neighbours'
  * tops; a column on the far edge of the grid runs down to the base.
  */
-function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color: Color) {
-  const base = -1.5;
+function drawGround(t: PixelTarget, terrain: Terrain, color: Color) {
+  const base = BASE;
   for (let y = 0; y < GRID; y++) {
     for (let x = 0; x < GRID; x++) {
-      if (!visible[x + GRID * y]) continue;
       const top = terrain.top[x + GRID * y];
       const ex = topOf(terrain, x + 1, y);
       const ey = topOf(terrain, x, y + 1);
@@ -655,57 +654,49 @@ function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color
 }
 
 /**
- * The fixed zoom: CELL buffer pixels per cell, centred on the middle of the
- * footprint at the mean height of the columns within 9 cells of it, so the
- * view sits on the ground there rather than on an arbitrary level.
+ * The view: every column's box (top corners up to a pipe's height above the
+ * top, far-edge skirt down to BASE) projected at unit scale, then scaled and
+ * centred to fill the buffer less MARGIN on each side, so the whole footprint
+ * is in frame and nothing is cut off.
  */
 function viewFrame(terrain: Terrain): Frame {
-  const mid = (GRID - 1) / 2;
-  let sum = 0;
-  let n = 0;
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  const corner = (wx: number, wy: number, wz: number) => {
+    const sx = (wx - wy) / R2;
+    const sy = ((wx + wy) / R2) * SIN - wz * COS;
+    x0 = Math.min(x0, sx);
+    x1 = Math.max(x1, sx);
+    y0 = Math.min(y0, sy);
+    y1 = Math.max(y1, sy);
+  };
+  const lowest = toWorld({ x: 0, y: 0, z: BASE, index: -1 })[2] - PIPE_RADIUS;
   for (let y = 0; y < GRID; y++) {
     for (let x = 0; x < GRID; x++) {
-      if (Math.hypot(x - mid, y - mid) > 9) continue;
-      sum += terrain.top[x + GRID * y];
-      n++;
+      const [wx, wy, wz] = toWorld({ x, y, z: terrain.top[x + GRID * y], index: -1 });
+      for (const [dx, dy] of CORNERS) {
+        corner(wx + dx, wy + dy, wz + PIPE_RADIUS);
+        corner(wx + dx, wy + dy, lowest);
+      }
     }
   }
-  const z = sum / n - (LEVELS - 1) / 2;
-  return { scale: CELL, originX: BUFFER / 2, originY: BUFFER / 2 + z * COS * CELL };
+  const room = BUFFER * (1 - 2 * MARGIN);
+  const scale = Math.min(room / (x1 - x0), room / (y1 - y0));
+  return {
+    scale,
+    originX: BUFFER / 2 - ((x0 + x1) / 2) * scale,
+    originY: BUFFER / 2 - ((y0 + y1) / 2) * scale,
+  };
 }
 
-/**
- * Per column, 1 when some cell of its skin (top down to its riser's foot)
- * projects within a cell of the buffer. Only these join the lattice: the
- * rest could never be seen, and leaving them out keeps the walk the size of
- * the view.
- */
-function inView(terrain: Terrain, frame: Frame): Uint8Array {
-  const out = new Uint8Array(GRID * GRID);
-  const pad = 1.5 * frame.scale;
-  for (let y = 0; y < GRID; y++) {
-    for (let x = 0; x < GRID; x++) {
-      const c = x + GRID * y;
-      const top = terrain.top[c];
-      let low = top;
-      for (const [dx, dy] of NEIGHBOURS) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx >= 0 && ny >= 0 && nx < GRID && ny < GRID)
-          low = Math.min(low, terrain.top[nx + GRID * ny]);
-      }
-      const [wx, wy, wTop] = toWorld({ x, y, z: top, index: -1 });
-      const wLow = wTop - (top - low);
-      const sx = frame.originX + ((wx - wy) / R2) * frame.scale;
-      const base = frame.originY + ((wx + wy) / R2) * SIN * frame.scale;
-      const syTop = base - wTop * COS * frame.scale;
-      const syLow = base - wLow * COS * frame.scale;
-      if (sx < -pad || sx > BUFFER + pad || syLow < -pad || syTop > BUFFER + pad) continue;
-      out[c] = 1;
-    }
-  }
-  return out;
-}
+const CORNERS = [
+  [-0.5, -0.5],
+  [0.5, -0.5],
+  [-0.5, 0.5],
+  [0.5, 0.5],
+];
 
 const NEIGHBOURS = [
   [1, 0],
