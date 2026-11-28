@@ -1,7 +1,11 @@
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
-import { palettes } from '../../../colors/mindful-palettes';
+import { clampRgb, formatHex, oklch, parse } from 'culori';
+import { logColors } from '../../../colors';
+import { palettes as albersPalettes } from '../../../colors/auto-albers';
+import { clrs } from '../../../colors/clrs';
+import { palettes as mindfulPalettes } from '../../../colors/mindful-palettes';
 import {
   bayerAt,
   capsule,
@@ -37,10 +41,26 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
  * The spin runs through all three.
  */
 
-// The Nalee default set (#FFDE73 … #FFF5E0) with its ground #101019 last.
-const naleePalette = palettes[1];
-const bgHex = naleePalette[naleePalette.length - 1];
-const fgHex = naleePalette.slice(0, -1);
+/** Every palette `randomPalette()` draws from: clrs, auto-albers and mindful. */
+const PALETTES = [...clrs, ...albersPalettes, ...mindfulPalettes];
+
+/**
+ * The palettes mix hex, `rgb()`, `oklab()` and `oklch()`; the pixel engine
+ * reads hex only, so each entry is parsed and clamped into sRGB.
+ */
+const toHex = (css: string): string => formatHex(clampRgb(parse(css)!));
+const lightness = (hex: string): number => oklch(hex)!.l;
+
+/** A palette picked with the seeded stream; the darkest entry (OKLCH L) is the ground. */
+function pickPalette(rng: typeof Random): { bgHex: string; fgHex: string[] } {
+  const palette: string[] = rng.pick(PALETTES);
+  const hexes = palette.map(toHex);
+  const bgHex = [...hexes].sort((a, b) => lightness(a) - lightness(b))[0];
+  const bgIndex = hexes.indexOf(bgHex);
+  const fgHex = hexes.filter((_, i) => i !== bgIndex);
+  logColors([bgHex, ...fgHex]);
+  return { bgHex, fgHex };
+}
 
 const SIZE = 1080;
 /** Canvas pixels per buffer pixel. */
@@ -128,6 +148,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const seed = Random.getRandomSeed();
   console.log('pipes-3d seed', seed);
   const rng = Random.createRandom(seed);
+  const { bgHex, fgHex } = pickPalette(rng);
 
   const system = simulateNalee3d(CELLS, { seed, fill: 1, walkerCount: WALKERS });
   const colors = fgHex.map(hexColor);
