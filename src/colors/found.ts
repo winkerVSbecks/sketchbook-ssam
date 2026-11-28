@@ -81,20 +81,20 @@ export const kaleidoscopic = [
 
 /** The PICO-8 fantasy console's fixed 16-colour palette, in its index order (0–15). */
 export const pico8 = [
-  '#000000',
-  '#1D2B53',
-  '#7E2553',
-  '#008751',
-  '#AB5236',
-  '#5F574F',
-  '#C2C3C7',
-  '#FFF1E8',
-  '#FF004D',
-  '#FFA300',
-  '#FFEC27',
-  '#00E436',
-  '#29ADFF',
-  '#83769C',
-  '#FF77A8',
-  '#FFCCAA',
+  '#000000', // 0 black
+  '#1D2B53', // 1 dark-blue
+  '#7E2553', // 2 dark-purple
+  '#008751', // 3 dark-green
+  '#AB5236', // 4 brown
+  '#5F574F', // 5 dark-grey
+  '#C2C3C7', // 6 light-grey
+  '#FFF1E8', // 7 white
+  '#FF004D', // 8 red
+  '#FFA300', // 9 orange
+  '#FFEC27', // 10 yellow
+  '#00E436', // 11 green
+  '#29ADFF', // 12 blue
+  '#83769C', // 13 lavender
+  '#FF77A8', // 14 pink
+  '#FFCCAA', // 15 light-peach
 ];
