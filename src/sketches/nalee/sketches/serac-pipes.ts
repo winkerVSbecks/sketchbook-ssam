@@ -7,6 +7,7 @@ import { palettes as albersPalettes } from '../../../colors/auto-albers';
 import { clrs } from '../../../colors/clrs';
 import { palettes as mindfulPalettes } from '../../../colors/mindful-palettes';
 import {
+  box,
   clear,
   COS,
   createTarget,
@@ -20,7 +21,7 @@ import {
   SIN,
   sphere,
 } from '../../../pixel-engine';
-import type { Color, Vec3 } from '../../../pixel-engine';
+import type { Color, PixelTarget, Vec3 } from '../../../pixel-engine';
 import { createLattice, createNalee3dSystem, DIRECTIONS, indexAt, isFree } from '../nalee-3d';
 import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
 
@@ -45,8 +46,10 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * Fixed isometric view zoomed in to CELL buffer pixels per cell: the landscape
  * covers the whole canvas and its outer parts are cut off by the canvas edge.
  * The pixel engine draws cylinders and ball joints into a 360² depth-buffered
- * buffer shown at 3× with nearest-neighbour sampling; the depth buffer hides
- * pipes behind nearer hills.
+ * buffer shown at 3× with nearest-neighbour sampling. The ground itself is
+ * solid: one box per column (lit top, two shaded sides) drawn first in a quiet
+ * tone near the palette ground, so a hill hides the pipes and ground behind it.
+ * Pipes rest on the box tops, and riser pipes run down the step faces.
  *
  * A still image: every stroke is drawn fully grown, once. A reload picks a new
  * seed, so a new terrain, set of strokes and palette.
@@ -61,6 +64,23 @@ const PALETTES = [...clrs, ...albersPalettes, ...mindfulPalettes];
  */
 const toHex = (css: string): string => formatHex(clampRgb(parse(css)!));
 const lightness = (hex: string): number => oklch(hex)!.l;
+
+/**
+ * The solid ground's two tones, both from the palette ground's hue: the
+ * terrain stays near the ground's own value so the pipes remain the figure,
+ * and the empty background sits well away from it in lightness so the
+ * terrain's silhouette and ridge lines read against it.
+ */
+function groundTones(bgHex: string): { terrainHex: string; backHex: string } {
+  const g = oklch(bgHex)!;
+  const tone = (l: number, c: number) =>
+    formatHex(clampRgb({ mode: 'oklch' as const, l, c, h: g.h ?? 0 }));
+  // a dark ground lifts enough for its steps to shade; a lighter one barely moves
+  const terrainL = g.l < 0.4 ? g.l + 0.2 : Math.min(0.8, g.l + 0.06);
+  const terrainHex = tone(terrainL, Math.min(g.c, 0.06));
+  const backHex = terrainL < 0.5 ? tone(0.93, 0.012) : tone(0.16, 0.02);
+  return { terrainHex, backHex };
+}
 
 /** A palette picked with the seeded stream; the darkest entry (OKLCH L) is the ground. */
 function pickPalette(rng: typeof Random): { bgHex: string; fgHex: string[] } {
@@ -184,7 +204,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const { bgHex, fgHex } = pickPalette(rng);
 
   const terrain = buildTerrain(rng);
-  const { lattice, walkers } = growStrokes(terrain, rng, seed);
+  const { lattice, walkers, visible } = growStrokes(terrain, rng, seed);
 
   const colors = fgHex.map(hexColor);
   const layerCount = TERRAIN.layers.length + 1;
@@ -193,13 +213,15 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const pipes = walkers.map((w) => {
     const start = lattice.nodes[w.path[0]];
     const layer = terrain.dominant[start.x + GRID * start.y];
-    return toPipe(w, lattice, colors[layer % colors.length]);
+    return toPipe(w, lattice, terrain, colors[layer % colors.length]);
   });
   console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
 
   const frame = viewFrame(terrain);
-  const bgColor = hexColor(bgHex);
-  const bg = rgb(bgColor[0], bgColor[1], bgColor[2]);
+  const { terrainHex, backHex } = groundTones(bgHex);
+  const groundColor = hexColor(terrainHex);
+  const backColor = hexColor(backHex);
+  const bg = rgb(backColor[0], backColor[1], backColor[2]);
   const buffer = document.createElement('canvas');
   const target = createTarget({
     width: BUFFER,
@@ -283,10 +305,13 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   }
 
   wrap.render = ({ width, height }: SketchProps) => {
+    const t0 = performance.now();
     clear(target, bg);
+    drawGround(target, terrain, visible, groundColor);
     drawPipes();
     shadeEdges(target);
     present(target);
+    console.log('serac-pipes draw ms', Math.round(performance.now() - t0));
 
     context.imageSmoothingEnabled = false;
     context.drawImage(buffer, 0, 0, width, height);
@@ -401,7 +426,7 @@ function growStrokes(
   terrain: Terrain,
   rng: typeof Random,
   seed: string | number,
-): { lattice: Lattice; walkers: Walker3[] } {
+): { lattice: Lattice; walkers: Walker3[]; visible: Uint8Array } {
   const frame = viewFrame(terrain);
   const visible = inView(terrain, frame);
   const lattice = createLattice(
@@ -534,7 +559,7 @@ function growStrokes(
       if (!next(tip, plans[w.id], (i) => isFree(lattice, i))) w.state = 'dead';
     }
   }
-  return { lattice, walkers: system.walkers };
+  return { lattice, walkers: system.walkers, visible };
 }
 
 const toWorld = (n: Node3): Vec3 => [
@@ -543,9 +568,90 @@ const toWorld = (n: Node3): Vec3 => [
   n.z - (LEVELS - 1) / 2,
 ];
 
-function toPipe(walker: Walker3, lattice: Lattice, color: Color): Pipe {
-  const points = walker.path.map((i) => toWorld(lattice.nodes[i]));
+/** Top level of a column, or −1 off the grid. */
+const topOf = (terrain: Terrain, x: number, y: number): number =>
+  x < 0 || y < 0 || x >= GRID || y >= GRID ? -1 : terrain.top[x + GRID * y];
+
+/**
+ * Where a cell's pipe is drawn. A top cell sits on its column, centred. A riser
+ * cell (below its column's top) is inside the solid ground, so it moves out to
+ * the step face it climbs or drops: across to the neighbour whose top is at or
+ * below it (the stroke's own axis first, then any side, lowest first), with its
+ * centre one pipe radius off the face.
+ */
+function displayPoint(terrain: Terrain, n: Node3, heading: [number, number] | null): Vec3 {
+  const [wx, wy, wz] = toWorld(n);
+  if (n.z >= topOf(terrain, n.x, n.y)) return [wx, wy, wz];
+  const sides = heading
+    ? [heading, [-heading[0], -heading[1]]]
+    : NEIGHBOURS;
+  let face: number[] | null = null;
+  for (const pass of heading ? [sides, NEIGHBOURS] : [sides]) {
+    let low = Infinity;
+    for (const [dx, dy] of pass) {
+      const t = topOf(terrain, n.x + dx, n.y + dy);
+      if (t >= 0 && t <= n.z && t < low) {
+        low = t;
+        face = [dx, dy];
+      }
+    }
+    if (face) break;
+  }
+  if (!face) return [wx, wy, wz];
+  const out = 0.5 + PIPE_RADIUS;
+  return [wx + face[0] * out, wy + face[1] * out, wz];
+}
+
+/**
+ * A walker's path as drawn points. Risers sit on their step faces (see
+ * `displayPoint`), so where a stroke goes over a step's lip a corner is put in:
+ * the pipe runs level at the higher point's height out to the face, then
+ * drops (or climbs) down it.
+ */
+function toPipe(walker: Walker3, lattice: Lattice, terrain: Terrain, color: Color): Pipe {
+  const nodes = walker.path.map((i) => lattice.nodes[i]);
+  let heading: [number, number] | null = null;
+  for (let i = 1; i < nodes.length && !heading; i++) {
+    const dx = nodes[i].x - nodes[i - 1].x;
+    const dy = nodes[i].y - nodes[i - 1].y;
+    if (dx || dy) heading = [dx, dy];
+  }
+  const shown = nodes.map((n) => displayPoint(terrain, n, heading));
+  const points: Vec3[] = [shown[0]];
+  for (let i = 1; i < shown.length; i++) {
+    const p = shown[i - 1];
+    const q = shown[i];
+    const flat = p[0] !== q[0] || p[1] !== q[1];
+    if (flat && p[2] !== q[2]) {
+      const [lo, hi] = p[2] < q[2] ? [p, q] : [q, p];
+      points.push([lo[0], lo[1], hi[2]]);
+    }
+    points.push(q);
+  }
   return { color, points };
+}
+
+/**
+ * The solid ground: one box per column, its top a pipe radius under the
+ * column's cell centres so the pipes rest on it. Only the two faces the camera
+ * sees (+x, +y) matter, and only down to the lower of those two neighbours'
+ * tops; a column on the far edge of the grid runs down to the base.
+ */
+function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color: Color) {
+  const base = -1.5;
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      if (!visible[x + GRID * y]) continue;
+      const top = terrain.top[x + GRID * y];
+      const ex = topOf(terrain, x + 1, y);
+      const ey = topOf(terrain, x, y + 1);
+      const foot = Math.min(top, ex < 0 ? base : ex, ey < 0 ? base : ey);
+      const [wx, wy, wz] = toWorld({ x, y, z: top, index: -1 });
+      const z1 = wz - PIPE_RADIUS;
+      const z0 = z1 - (top - foot);
+      box(t, wx - 0.5, wy - 0.5, z0, wx + 0.5, wy + 0.5, z1, color, x * 7.31 + y * 3.17);
+    }
+  }
 }
 
 /**
