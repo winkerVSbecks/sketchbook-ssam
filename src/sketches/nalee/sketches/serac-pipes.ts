@@ -37,7 +37,7 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * one long straight stroke: it holds the grid axis nearest the fall line (a
  * gentle noise flow field where the ground is nearly flat), climbs or drops the
  * risers on its way, and stops rather than turns. Strokes are laid longest
- * first and short scraps left out, so bare ground shows between them.
+ * first; once no long one fits, short stubs and lone balls fill every cell left.
  *
  * Each pipe takes the colour of the noise layer that dominates the height where
  * it starts: the layer whose signed term in the height sum has the largest
@@ -136,11 +136,6 @@ const STEER = {
   hold: 1.3,
 };
 
-/**
- * Strokes with fewer plan-view steps than this are left out: the scraps the
- * greedy fill ends on (lone balls, stubs in the gaps). Their cells stay bare.
- */
-const MIN_RUN = 4;
 
 /**
  * Growth clock: how much weight the step count gets against the amount of pipe
@@ -216,7 +211,6 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const layer = terrain.dominant[start.x + GRID * start.y];
     return toPipe(w, lattice, colors[layer % colors.length]);
   });
-  // the clock runs to the last drawn stroke, not the dropped scraps after it
   const totalSteps = Math.max(0, ...walkers.map((w) => w.steps[w.steps.length - 1]));
   console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
 
@@ -480,10 +474,8 @@ type StrokePlan = {
  * - Seeding: the system draws spawns with `random.pick(lattice.free)`; the
  *   random source given here answers that one call with the free cell (and
  *   sense) whose stroke would run longest on the current lattice, ties broken
- *   by the seeded stream. So strokes are laid longest first, and the fill ends
- *   once no stroke of MIN_RUN plan steps is left.
- *
- * Returns the lattice and the walkers worth drawing (≥ MIN_RUN plan steps).
+ *   by the seeded stream. So strokes are laid longest first; the fill runs to
+ *   every cell, ending on short straight stubs and lone balls in the gaps.
  */
 function growStrokes(
   terrain: Terrain,
@@ -558,8 +550,6 @@ function growStrokes(
 
   const base = Random.createRandom(seed);
   const plans: StrokePlan[] = [];
-  /** Cells the latest spawn could reach; it only shrinks as the lattice fills. */
-  let lastReach = Infinity;
   const random: Rng = {
     value: () => base.value(),
     getSeed: () => base.getSeed(),
@@ -582,7 +572,6 @@ function growStrokes(
         }
       }
       plans.push(bestPlan);
-      lastReach = bestReach;
       return best as T;
     },
   };
@@ -601,8 +590,7 @@ function growStrokes(
     respawnCount: 1,
     steer,
   });
-  // longest first, so once the best spawn can't make MIN_RUN no later one can
-  while (!system.complete && lastReach >= MIN_RUN) {
+  while (!system.complete) {
     system.tick();
     for (const w of system.walkers) {
       if (w.state !== 'alive') continue;
@@ -610,14 +598,7 @@ function growStrokes(
       if (!next(tip, plans[w.id], (i) => isFree(lattice, i))) w.state = 'dead';
     }
   }
-
-  const planSteps = (w: Walker3): number => {
-    let n = 0;
-    for (let i = 1; i < w.path.length; i++)
-      if (lattice.nodes[w.path[i]].z === lattice.nodes[w.path[i - 1]].z) n++;
-    return n;
-  };
-  return { lattice, walkers: system.walkers.filter((w) => planSteps(w) >= MIN_RUN) };
+  return { lattice, walkers: system.walkers };
 }
 
 const toWorld = (n: Node3): Vec3 => [
