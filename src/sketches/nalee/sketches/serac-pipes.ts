@@ -43,7 +43,10 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * to lightest, take height bands from the basins to the peaks (bands split at
  * quantiles of the column heights, so each colour covers a like share of the
  * ground). Colour is set per cell, so a stroke changes colour as it climbs
- * through a band edge, halfway between the two cells.
+ * through a band edge, halfway between the two cells. Over that, a hillshade:
+ * each cell's colour is lifted or dropped a little in OKLCH lightness by which
+ * way its hill's slope faces the engine's light, so hills get a lit side and a
+ * shaded side without losing their bands.
  *
  * Fixed isometric view of the whole footprint, fitted to the buffer with a
  * small margin so the landscape's outline shows on the background. The pixel
@@ -208,9 +211,22 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const terrain = buildTerrain(rng);
   const { lattice, walkers } = growStrokes(terrain, rng, seed);
 
-  const colors = [...fgHex].sort((a, b) => lightness(a) - lightness(b)).map(hexColor);
-  const bandOf = heightBands(terrain, colors.length);
-  const pipes = walkers.map((w) => toPipe(w, lattice, terrain, (n) => colors[bandOf(n.z)]));
+  const bandHex = [...fgHex].sort((a, b) => lightness(a) - lightness(b));
+  const bandOf = heightBands(terrain, bandHex.length);
+  const lit = hillshade(terrain);
+  const shaded = new Map<string, Color>();
+  const colorOf = (n: Node3): Color => {
+    const hex = bandHex[bandOf(n.z)];
+    const step = lit[n.x + GRID * n.y];
+    const key = `${hex}${step}`;
+    let c = shaded.get(key);
+    if (!c) {
+      c = hexColor(shiftLightness(hex, step * SHADE.step));
+      shaded.set(key, c);
+    }
+    return c;
+  };
+  const pipes = walkers.map((w) => toPipe(w, lattice, terrain, colorOf));
   console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
 
   const frame = viewFrame(terrain);
@@ -577,6 +593,58 @@ function heightBands(terrain: Terrain, count: number): (level: number) => number
     while (band < edges.length && level >= edges[band]) band++;
     return band;
   };
+}
+
+/**
+ * The hillshade. The engine lights pipes from a camera-space key light
+ * (−0.55, −0.6, 0.58) (screen right, screen down, toward the viewer); taken
+ * into world space through the isometric camera, its horizontal part points
+ * toward +y (and a little −x): the same side `box` lights more strongly.
+ */
+const LIGHT: [number, number] = (() => {
+  const [kr, kd, kv] = [-0.55, -0.6, 0.58];
+  const x = (kr + kd * SIN + kv * COS) / R2;
+  const y = (-kr + kd * SIN + kv * COS) / R2;
+  const m = Math.hypot(x, y);
+  return [x / m, y / m];
+})();
+
+const SHADE = {
+  /** Gradient reach in cells: slopes are read at hill scale, not cell noise. */
+  reach: 2,
+  /** Slope (levels per cell) toward or away from the light that gets the full shift. */
+  full: 0.5,
+  /** Steps either side of flat, and the OKLCH lightness of one step. */
+  steps: 3,
+  step: 0.04,
+};
+
+/**
+ * Per column, a whole-number shade step in [−steps, steps]: how far the
+ * column's slope (read over ±reach cells) faces toward the light (+) or away
+ * from it (−). Flat ground is 0.
+ */
+function hillshade(terrain: Terrain): Int8Array {
+  const out = new Int8Array(GRID * GRID);
+  const { reach, full, steps } = SHADE;
+  const h = (x: number, y: number) =>
+    terrain.height[Math.min(GRID - 1, Math.max(0, x)) + GRID * Math.min(GRID - 1, Math.max(0, y))];
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      const gx = (h(x + reach, y) - h(x - reach, y)) / (2 * reach);
+      const gy = (h(x, y + reach) - h(x, y - reach)) / (2 * reach);
+      // the ground faces down its gradient: toward −g
+      const facing = -(gx * LIGHT[0] + gy * LIGHT[1]) / full;
+      out[x + GRID * y] = Math.round(Math.max(-1, Math.min(1, facing)) * steps);
+    }
+  }
+  return out;
+}
+
+/** `hex` with its OKLCH lightness moved by `dl`, clamped into sRGB. */
+function shiftLightness(hex: string, dl: number): string {
+  const c = oklch(hex)!;
+  return formatHex(clampRgb({ ...c, l: Math.min(1, Math.max(0, c.l + dl)) }));
 }
 
 /** Top level of a column, or −1 off the grid. */
