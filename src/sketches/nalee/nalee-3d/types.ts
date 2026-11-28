@@ -78,4 +78,31 @@ export interface Nalee3dConfig {
   random?: Rng;
   /** Hard cap on global steps, as a safety net. Default: lattice size × 4. */
   maxSteps?: number;
+  /**
+   * Optional direction preference. When set, it replaces the walker kinds'
+   * built-in choice for every walker: each step the walker takes its free
+   * neighbour with the highest weight. Omit it and runs are unchanged.
+   */
+  steer?: Steer3;
 }
+
+/** What a steering function sees for one walker's step. */
+export interface SteerContext {
+  walker: Walker3;
+  /** The walker's current cell (`walker.path` tail). */
+  node: Node3;
+  /** The cell it came from, or `null` on its first step. */
+  previous: Node3 | null;
+  /** Global step being laid (1-based). */
+  step: number;
+  /** The system's seeded stream: use it for any jitter so seeds stay repeatable. */
+  random: Rng;
+}
+
+/**
+ * Returns one weight per direction, in `DIRECTIONS` order
+ * (+x, -x, +y, -y, +z, -z). Higher is preferred; only free neighbours compete,
+ * so a weight never forbids a move (a walker dies only when boxed in). Ties are
+ * broken with the system's seeded stream; NaN counts as -Infinity.
+ */
+export type Steer3 = (ctx: SteerContext) => ArrayLike<number>;

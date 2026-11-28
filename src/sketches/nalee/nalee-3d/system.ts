@@ -1,7 +1,7 @@
 import Random from 'canvas-sketch-util/random';
 import { createLattice, occupy, resetLattice } from './lattice';
 import type { Lattice, LatticeMask } from './lattice';
-import { chooseNext, makeWalker3 } from './walker';
+import { chooseNext, chooseSteered, makeWalker3 } from './walker';
 import type { Nalee3dConfig, Rng, Segment3, Walker3 } from './types';
 
 export interface Nalee3dSystem {
@@ -29,6 +29,8 @@ export interface Nalee3dSystem {
  * every walker has died, `respawnCount` new ones appear on random free cells.
  * The run stops the moment `fill` of the lattice is occupied (checked after
  * every cell, so the stop is exact), when no free cell is left, or at `maxSteps`.
+ * With `config.steer`, every walker takes its highest-weighted free neighbour
+ * instead of following its kind; without it, runs are unchanged.
  */
 export function createNalee3dSystem(lattice: Lattice, config: Nalee3dConfig = {}): Nalee3dSystem {
   const walkerCount = config.walkerCount ?? 8;
@@ -40,6 +42,7 @@ export function createNalee3dSystem(lattice: Lattice, config: Nalee3dConfig = {}
   const total = lattice.nodes.length;
   const target = Math.ceil(fill * total);
   const maxSteps = config.maxSteps ?? total * 4;
+  const steer = config.steer;
 
   let walkers: Walker3[] = [];
   let step = 0;
@@ -67,7 +70,9 @@ export function createNalee3dSystem(lattice: Lattice, config: Nalee3dConfig = {}
     let alive = 0;
     for (const walker of walkers) {
       if (walker.state !== 'alive') continue;
-      const next = chooseNext(walker, lattice, random);
+      const next = steer
+        ? chooseSteered(walker, lattice, random, steer, step)
+        : chooseNext(walker, lattice, random);
       if (next < 0) {
         walker.state = 'dead';
         continue;

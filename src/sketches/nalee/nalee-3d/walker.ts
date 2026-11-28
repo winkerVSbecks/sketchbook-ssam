@@ -1,6 +1,6 @@
-import { freeNeighbours, isFree, neighbour } from './lattice';
+import { DIRECTIONS, freeNeighbours, isFree, neighbour } from './lattice';
 import type { Lattice } from './lattice';
-import type { Axis, Rng, Walker3, WalkerKind } from './types';
+import type { Axis, Rng, Steer3, Walker3, WalkerKind } from './types';
 
 const AXES: Axis[] = ['x', 'y', 'z'];
 
@@ -56,4 +56,44 @@ export function chooseNext(walker: Walker3, lattice: Lattice, random: Rng): numb
 
   const options = freeNeighbours(lattice, current);
   return options.length > 0 ? random.pick(options) : -1;
+}
+
+/**
+ * The steered walker's next cell, or -1 when boxed in: the free neighbour whose
+ * direction `steer` weights highest, ties broken by `random`.
+ */
+export function chooseSteered(
+  walker: Walker3,
+  lattice: Lattice,
+  random: Rng,
+  steer: Steer3,
+  step: number,
+): number {
+  const { path } = walker;
+  const current = path[path.length - 1];
+  const node = lattice.nodes[current];
+  const previous = path.length > 1 ? lattice.nodes[path[path.length - 2]] : null;
+
+  // Skip the call entirely when boxed in, so steering never sees a dead end.
+  const free: { index: number; dir: number }[] = [];
+  DIRECTIONS.forEach((dir, d) => {
+    const i = neighbour(lattice, current, dir);
+    if (isFree(lattice, i)) free.push({ index: i, dir: d });
+  });
+  if (free.length === 0) return -1;
+
+  const weights = steer({ walker, node, previous, step, random });
+  let best = -Infinity;
+  let ties: number[] = [];
+  for (const { index, dir } of free) {
+    const raw = weights[dir];
+    const w = Number.isNaN(raw) ? -Infinity : raw;
+    if (w > best || ties.length === 0) {
+      best = w;
+      ties = [index];
+    } else if (w === best) {
+      ties.push(index);
+    }
+  }
+  return ties.length === 1 ? ties[0] : random.pick(ties);
 }

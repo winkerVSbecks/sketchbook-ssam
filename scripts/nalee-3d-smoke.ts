@@ -4,8 +4,10 @@
  * Run: `npx tsx scripts/nalee-3d-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 
 import {
+  DIRECTIONS,
   createLattice,
   createNalee3dSystem,
   indexAt,
@@ -14,7 +16,7 @@ import {
   simulateNalee3d,
   walkerSegments,
 } from '../src/sketches/nalee/nalee-3d';
-import type { Nalee3dSystem } from '../src/sketches/nalee/nalee-3d';
+import type { Nalee3dSystem, Steer3 } from '../src/sketches/nalee/nalee-3d';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -167,6 +169,110 @@ test('pathsAtStep grows monotonically to the full paths', () => {
     end,
     sys.walkers.map((w) => w.path),
   );
+});
+
+console.log('steering');
+
+/** Full-state hash of a run, so a recorded value pins the exact output. */
+const runHash = (sys: Nalee3dSystem) =>
+  createHash('sha256')
+    .update(
+      JSON.stringify(sys.walkers.map((w) => [w.kind, w.axis, w.sign, w.state, w.path, w.steps])),
+    )
+    .digest('hex')
+    .slice(0, 16);
+
+test('unsteered runs match the output recorded before steering existed', () => {
+  // Recorded at ee355cf, before `steer` was added. The 16³ case is pipes-3d's config.
+  const cases: [[number, number, number], Parameters<typeof simulateNalee3d>[1], string][] = [
+    [[12, 9, 7], { seed: 'tangle', walkerCount: 6 }, '58443cb777de35f6'],
+    [[16, 16, 16], { seed: 424242, walkerCount: 150, fill: 1 }, '79281b03aa8fcc3f'],
+    [[10, 10, 10], { seed: 3, flat: true, walkerCount: 20 }, '7c60501193f446b4'],
+  ];
+  for (const [size, config, hash] of cases) {
+    assert.equal(runHash(simulateNalee3d(size, config)), hash, JSON.stringify(config));
+  }
+});
+
+const preferPlusX: Steer3 = () => [1, 0, 0, 0, 0, 0];
+
+test('a +x preference moves +x whenever that cell is free', () => {
+  for (const seed of [1, 'steer', 42]) {
+    const sys = simulateNalee3d([10, 8, 6], { seed, walkerCount: 12, fill: 1, steer: preferPlusX });
+    checkInvariants(sys);
+    // Replay every step against the occupancy at that moment: the +x cell was
+    // free iff nobody had laid it by the step before.
+    const laidAt = new Map<number, number>();
+    for (const w of sys.walkers) w.path.forEach((cell, i) => laidAt.set(cell, w.steps[i]));
+    let checked = 0;
+    for (const w of sys.walkers) {
+      for (let i = 1; i < w.path.length; i++) {
+        const from = sys.lattice.nodes[w.path[i - 1]];
+        const plusX = indexAt(sys.lattice, from.x + 1, from.y, from.z);
+        if (plusX < 0) continue;
+        const freeThen = (laidAt.get(plusX) ?? Infinity) >= w.steps[i];
+        if (!freeThen) continue;
+        // Free then, so it must be the cell taken (unless another walker took
+        // it earlier in the same step — then it was not free for this walker).
+        const takenSameStepByOther =
+          laidAt.get(plusX) === w.steps[i] && sys.lattice.owner[plusX] !== w.id;
+        if (!takenSameStepByOther) {
+          assert.equal(w.path[i], plusX, `walker ${w.id} step ${w.steps[i]} skipped a free +x`);
+          checked++;
+        }
+      }
+    }
+    assert.ok(checked > 20, `exercised the +x rule (${checked})`);
+  }
+});
+
+test('steering sees the current and previous cell and the global step', () => {
+  let calls = 0;
+  const steer: Steer3 = ({ walker, node, previous, step }) => {
+    calls++;
+    assert.equal(node.index, walker.path[walker.path.length - 1]);
+    if (walker.path.length > 1) assert.equal(previous?.index, walker.path[walker.path.length - 2]);
+    else assert.equal(previous, null);
+    assert.ok(step >= 1);
+    return [0, 0, 0, 0, 0, 0];
+  };
+  simulateNalee3d([6, 6, 6], { seed: 9, steer });
+  assert.ok(calls > 0);
+});
+
+test('steered runs never share a cell, stay in bounds and repeat by seed', () => {
+  // A jittered slope-ish field using the system's own stream.
+  const steer: Steer3 = ({ node, random }) =>
+    DIRECTIONS.map((d) => d.z * Math.sin(node.x * 0.7) + d.y * 0.3 + random.value() * 0.5);
+  for (const seed of [1, 'field', 77]) {
+    const a = simulateNalee3d([12, 10, 8], { seed, walkerCount: 10, fill: 0.8, steer });
+    const b = simulateNalee3d([12, 10, 8], { seed, walkerCount: 10, fill: 0.8, steer });
+    checkInvariants(a);
+    assert.equal(runHash(a), runHash(b), `seed ${seed} repeats`);
+  }
+  const masked = simulateNalee3d(
+    [15, 15, 15],
+    { seed: 5, fill: 1, steer },
+    (x, y, z) => (x - 7) ** 2 + (y - 7) ** 2 + (z - 7) ** 2 <= 49,
+  );
+  checkInvariants(masked);
+  assert.equal(masked.lattice.free.length, 0, 'steered walkers still fill via respawn');
+  assert.notEqual(
+    runHash(simulateNalee3d([12, 10, 8], { seed: 1, steer })),
+    runHash(simulateNalee3d([12, 10, 8], { seed: 2, steer })),
+  );
+});
+
+test('NaN weights rank last but never forbid a move', () => {
+  const sys = simulateNalee3d([5, 5, 5], {
+    seed: 3,
+    fill: 1,
+    walkerCount: 1,
+    respawnCount: 1,
+    steer: () => [NaN, NaN, NaN, NaN, NaN, NaN],
+  });
+  checkInvariants(sys);
+  assert.equal(sys.lattice.occupiedCount, 125);
 });
 
 console.log('performance');
