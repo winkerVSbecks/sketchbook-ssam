@@ -26,10 +26,9 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
  * depth buffer so overlapping pipes separate, then scaled up by a whole-number
  * factor with nearest-neighbour sampling.
  *
- * The lattice is a 16-cell cube. A 540² buffer at 2× (rather than 360² at 3×)
- * keeps the on-screen cell size the same either way but gives each pipe about
- * 7 buffer pixels across instead of 4, so the dithered shading ramp and the
- * fatter ball joints still read at this density.
+ * The lattice is a 16-cell cube in a 360² buffer at 3×: each pipe is only about
+ * 4 buffer pixels across, so the shading ramp is coarse, but the chunky 3×3
+ * pixels are the point.
  *
  * Loop: grow (0 → GROW), hold (→ HOLD), then a top-down Bayer-threshold
  * dissolve in the low-resolution buffer, so playhead 0 is an empty ground again.
@@ -42,15 +41,16 @@ const fgHex = naleePalette.slice(0, -1);
 
 const SIZE = 1080;
 /** Canvas pixels per buffer pixel. */
-const PIXEL = 2;
+const PIXEL = 3;
 const BUFFER = SIZE / PIXEL;
 /** Lattice cells along x, y and z. */
 const CELLS: [number, number, number] = [16, 16, 16];
 /**
  * Buffer pixels per lattice cell. The cube projects to about 21.8 × 24.1 cells
- * (joints included), so 17 leaves a ~12% margin top and bottom in 540, as before.
+ * (joints included), so 11 leaves a ~13% margin top and bottom in 360. A whole
+ * number keeps the lattice spacing even at this coarse resolution.
  */
-const CELL_SCALE = 17;
+const CELL_SCALE = 11;
 const PIPE_RADIUS = 0.2;
 const JOINT_RADIUS = 0.27;
 /**
