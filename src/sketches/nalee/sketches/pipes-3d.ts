@@ -21,10 +21,11 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
  * 3D Nalee walkers drawn as pipes, after the Windows "3D Pipes" screensaver.
  *
  * Each walker is one pipe in one colour: straight runs are capsules, every turn
- * gets a ball joint a little fatter than the pipe. Everything is rasterised by
- * the pixel engine into a small depth-buffered buffer, edge-shaded from the
- * depth buffer so overlapping pipes separate, then scaled up by a whole-number
- * factor with nearest-neighbour sampling.
+ * gets a ball joint the same radius as the pipe, so it reads as a smooth
+ * rounded elbow. Everything is rasterised by the pixel engine into a small
+ * depth-buffered buffer, edge-shaded from the depth buffer so overlapping pipes
+ * separate, then scaled up by a whole-number factor with nearest-neighbour
+ * sampling.
  *
  * The lattice is a 16-cell cube in a 360² buffer at 3×: each pipe is only about
  * 4 buffer pixels across, so the shading ramp is coarse, but the chunky 3×3
@@ -52,7 +53,8 @@ const CELLS: [number, number, number] = [16, 16, 16];
  */
 const CELL_SCALE = 11;
 const PIPE_RADIUS = 0.2;
-const JOINT_RADIUS = 0.27;
+/** Joints, start caps and lone balls match the pipe: elbows round off, no bulge. */
+const JOINT_RADIUS = PIPE_RADIUS;
 /**
  * Walkers that start at once. Fill is the whole lattice: when every walker is
  * boxed in, one respawns on a free cell, so pockets the first wave sealed off
