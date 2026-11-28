@@ -43,8 +43,9 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * it starts: the layer whose signed term in the height sum has the largest
  * magnitude there.
  *
- * Fixed isometric view, the whole landscape in frame with a small margin. The
- * pixel engine draws cylinders and ball joints into a 360² depth-buffered
+ * Fixed isometric view zoomed in to CELL buffer pixels per cell: the landscape
+ * covers the whole canvas and its outer parts are cut off by the canvas edge.
+ * The pixel engine draws cylinders and ball joints into a 360² depth-buffered
  * buffer shown at 3× with nearest-neighbour sampling; the depth buffer hides
  * pipes behind nearer hills.
  *
@@ -78,12 +79,18 @@ const SIZE = 1080;
 /** Canvas pixels per buffer pixel. */
 const PIXEL = 3;
 const BUFFER = SIZE / PIXEL;
-/** Columns along x and y of the ground plane. */
-const GRID = 28;
+/**
+ * Columns along x and y of the ground plane. Far more than the view shows: at
+ * CELL zoom the canvas spans ~18 cells, and the footprint must still reach
+ * every canvas corner when the ground there sits at the lowest or highest
+ * level (each level lifts the image 0.87 cells). Only the columns that can
+ * reach the buffer join the lattice (see `inView`).
+ */
+const GRID = 72;
 /** Height levels: the lattice is GRID × GRID × LEVELS. */
-const LEVELS = 12;
-/** Share of the buffer left empty on each side of the landscape's bounds. */
-const MARGIN = 0.05;
+const LEVELS = 24;
+/** Buffer pixels per lattice cell: the fixed zoom, cropped by the canvas edge. */
+const CELL = 20;
 const PIPE_RADIUS = 0.27;
 
 /** One octave of the height field; its term is `amp × n(x·freq, y·freq)`, n in [-1, 1]. */
@@ -119,7 +126,8 @@ const TERRAIN: { layers: NoiseLayer[]; peaks: PeakLayer } = {
     { name: 'ridges', freq: 0.09, amp: 0.35, ridged: true, offset: 37.1 },
     { name: 'detail', freq: 0.22, amp: 0.14, ridged: false, offset: 71.3 },
   ],
-  peaks: { name: 'peaks', count: 3, radius: 3.2, amp: 0.9, inset: 5 },
+  // 3 peaks per 28 × 28 columns, so their density holds at any GRID
+  peaks: { name: 'peaks', count: Math.round((3 * GRID * GRID) / (28 * 28)), radius: 3.2, amp: 0.9, inset: 5 },
 };
 
 /** Steering: how strokes read the slope. */
@@ -236,7 +244,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     return s + (g - clock[s]) / (clock[s + 1] - clock[s]);
   }
 
-  const frame = fitFrame(lattice);
+  const frame = viewFrame(terrain);
   const bgColor = hexColor(bgHex);
   const bg = rgb(bgColor[0], bgColor[1], bgColor[2]);
   const buffer = document.createElement('canvas');
@@ -482,7 +490,14 @@ function growStrokes(
   rng: typeof Random,
   seed: string | number,
 ): { lattice: Lattice; walkers: Walker3[] } {
-  const lattice = createLattice(GRID, GRID, LEVELS, (x, y, z) => onSkin(terrain, x, y, z));
+  const frame = viewFrame(terrain);
+  const visible = inView(terrain, frame);
+  const lattice = createLattice(
+    GRID,
+    GRID,
+    LEVELS,
+    (x, y, z) => visible[x + GRID * y] === 1 && onSkin(terrain, x, y, z),
+  );
   const topAt = (x: number, y: number): number =>
     x < 0 || y < 0 || x >= GRID || y >= GRID ? -1 : terrain.top[x + GRID * y];
 
@@ -550,29 +565,38 @@ function growStrokes(
 
   const base = Random.createRandom(seed);
   const plans: StrokePlan[] = [];
+
+  // Lazy greedy: every (cell, sense) start sits in a max-heap on its reach, ties
+  // broken by a seeded key. Reach only shrinks as the lattice fills, so a stored
+  // reach is an upper bound: pop the top, re-measure it, and take it if it still
+  // beats the next stored bound; otherwise push it back with its new reach.
+  const heap = new StartHeap();
+  for (const node of lattice.nodes) {
+    for (const sign of [1, -1]) {
+      const plan = planAt(node, sign);
+      heap.push({ cell: node.index, plan, reach: reach(node, plan), key: base.value() });
+    }
+  }
+  function bestStart(): Start | null {
+    for (let top = heap.pop(); top; top = heap.pop()) {
+      if (!isFree(lattice, top.cell)) continue;
+      top.reach = reach(lattice.nodes[top.cell], top.plan);
+      const rival = heap.peek();
+      if (!rival || StartHeap.before(top, rival)) return top;
+      heap.push(top);
+    }
+    return null;
+  }
+
   const random: Rng = {
     value: () => base.value(),
     getSeed: () => base.getSeed(),
     pick<T>(items: T[]): T {
       if ((items as unknown) !== lattice.free) return base.pick(items);
-      let best = lattice.free[0];
-      let bestPlan = planAt(lattice.nodes[best], 1);
-      let bestReach = -1;
-      let ties = 0;
-      for (const i of lattice.free) {
-        for (const sign of [1, -1]) {
-          const plan = planAt(lattice.nodes[i], sign);
-          const r = reach(lattice.nodes[i], plan);
-          if (r > bestReach || (r === bestReach && base.value() * ++ties < 1)) {
-            if (r > bestReach) ties = 1;
-            best = i;
-            bestPlan = plan;
-            bestReach = r;
-          }
-        }
-      }
-      plans.push(bestPlan);
-      return best as T;
+      // the system only asks while a cell is free, and every free cell has a start
+      const start = bestStart()!;
+      plans.push(start.plan);
+      return start.cell as T;
     },
   };
 
@@ -613,31 +637,106 @@ function toPipe(walker: Walker3, lattice: Lattice, color: Color): Pipe {
 }
 
 /**
- * Scale and origin that fit the projected skin (cell centres ± pipe radius)
- * into the buffer with MARGIN on each side, centred: the whole landscape in
- * frame, nothing clipped, never zoomed past it.
+ * The fixed zoom: CELL buffer pixels per cell, centred on the middle of the
+ * footprint at the mean height of the columns within 9 cells of it, so the
+ * view sits on the ground there rather than on an arbitrary level.
  */
-function fitFrame(lattice: Lattice): Frame {
-  let u0 = Infinity;
-  let u1 = -Infinity;
-  let v0 = Infinity;
-  let v1 = -Infinity;
-  for (const node of lattice.nodes) {
-    const [x, y, z] = toWorld(node);
-    const u = (x - y) / R2;
-    const v = ((x + y) / R2) * SIN - z * COS;
-    u0 = Math.min(u0, u);
-    u1 = Math.max(u1, u);
-    v0 = Math.min(v0, v);
-    v1 = Math.max(v1, v);
+function viewFrame(terrain: Terrain): Frame {
+  const mid = (GRID - 1) / 2;
+  let sum = 0;
+  let n = 0;
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      if (Math.hypot(x - mid, y - mid) > 9) continue;
+      sum += terrain.top[x + GRID * y];
+      n++;
+    }
   }
-  const room = BUFFER * (1 - 2 * MARGIN);
-  const scale = Math.min(room / (u1 - u0 + 2 * PIPE_RADIUS), room / (v1 - v0 + 2 * PIPE_RADIUS));
-  return {
-    scale,
-    originX: BUFFER / 2 - ((u0 + u1) / 2) * scale,
-    originY: BUFFER / 2 - ((v0 + v1) / 2) * scale,
-  };
+  const z = sum / n - (LEVELS - 1) / 2;
+  return { scale: CELL, originX: BUFFER / 2, originY: BUFFER / 2 + z * COS * CELL };
+}
+
+/**
+ * Per column, 1 when some cell of its skin (top down to its riser's foot)
+ * projects within a cell of the buffer. Only these join the lattice: the
+ * rest could never be seen, and leaving them out keeps the walk the size of
+ * the view.
+ */
+function inView(terrain: Terrain, frame: Frame): Uint8Array {
+  const out = new Uint8Array(GRID * GRID);
+  const pad = 1.5 * frame.scale;
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      const c = x + GRID * y;
+      const top = terrain.top[c];
+      let low = top;
+      for (const [dx, dy] of NEIGHBOURS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < GRID && ny < GRID)
+          low = Math.min(low, terrain.top[nx + GRID * ny]);
+      }
+      const [wx, wy, wTop] = toWorld({ x, y, z: top, index: -1 });
+      const wLow = wTop - (top - low);
+      const sx = frame.originX + ((wx - wy) / R2) * frame.scale;
+      const base = frame.originY + ((wx + wy) / R2) * SIN * frame.scale;
+      const syTop = base - wTop * COS * frame.scale;
+      const syLow = base - wLow * COS * frame.scale;
+      if (sx < -pad || sx > BUFFER + pad || syLow < -pad || syTop > BUFFER + pad) continue;
+      out[c] = 1;
+    }
+  }
+  return out;
+}
+
+const NEIGHBOURS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+/** A candidate stroke start for the greedy spawner. */
+type Start = { cell: number; plan: StrokePlan; reach: number; key: number };
+
+/** Binary max-heap of starts: longer reach first, then the higher seeded key. */
+class StartHeap {
+  private items: Start[] = [];
+  static before(a: Start, b: Start): boolean {
+    return a.reach > b.reach || (a.reach === b.reach && a.key > b.key);
+  }
+  peek(): Start | undefined {
+    return this.items[0];
+  }
+  push(item: Start) {
+    const a = this.items;
+    a.push(item);
+    for (let i = a.length - 1; i > 0; ) {
+      const p = (i - 1) >> 1;
+      if (!StartHeap.before(a[i], a[p])) break;
+      [a[i], a[p]] = [a[p], a[i]];
+      i = p;
+    }
+  }
+  pop(): Start | undefined {
+    const a = this.items;
+    const top = a[0];
+    const last = a.pop();
+    if (a.length > 0 && last) {
+      a[0] = last;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < a.length && StartHeap.before(a[l], a[m])) m = l;
+        if (r < a.length && StartHeap.before(a[r], a[m])) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m], a[i]];
+        i = m;
+      }
+    }
+    return top;
+  }
 }
 
 export const settings: SketchSettings = {
