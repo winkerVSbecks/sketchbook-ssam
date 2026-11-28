@@ -37,9 +37,9 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * risers on its way, and stops rather than turns. Strokes are laid longest
  * first; once no long one fits, short stubs and lone balls fill every cell left.
  *
- * Colour is elevation, like a relief map, in the PICO-8 palette: seven of its
- * colours in a relief-map order (water, greens, yellow, orange, peach, snow)
- * take height bands from the basins to the peaks (bands split at
+ * Colour is elevation, in the PICO-8 palette: five of its hued colours, picked
+ * per seed by a hue sweep (see `SWEEP`), take height bands in sweep order from
+ * the basins to the peaks (bands split at
  * quantiles of the column heights, so each colour covers a like share of the
  * ground). Colour is set per cell, so a stroke changes colour as it climbs
  * through a band edge, halfway between the two cells. Over that, a hillshade:
@@ -78,19 +78,67 @@ function groundTones(bgHex: string): { terrainHex: string; backHex: string } {
   return { terrainHex, backHex };
 }
 
-/**
- * The elevation bands, basins to peaks, picked from PICO-8 in a relief-map
- * order: water, lowland greens, yellow and orange uplands, peach, snow. All
- * fifteen pipe colours sorted by lightness jump between unrelated hues and
- * read as confetti, not height.
- */
-const BANDS = [12, 3, 11, 10, 9, 15, 7].map((i) => pico8[i]);
+/** PICO-8's official names, in index order (as noted in `found.ts`). */
+const PICO8_NAMES = [
+  'black', 'dark-blue', 'dark-purple', 'dark-green', 'brown', 'dark-grey', 'light-grey', 'white',
+  'red', 'orange', 'yellow', 'green', 'blue', 'lavender', 'pink', 'light-peach',
+];
 
-/** The PICO-8 palette: its darkest entry (OKLCH L, #000000) is the ground; `BANDS` colour the pipes. */
-function pico8Palette(): { bgHex: string; bandHex: string[] } {
+/**
+ * The height bands' colours come off a hue sweep, like `slashes.ts`: a seeded
+ * start hue stepped round the wheel by a fixed offset per band, each target
+ * matched to the nearest PICO-8 colour by OKLCH hue. Band 0 is the basins.
+ */
+const SWEEP = {
+  bands: 5,
+  /** Degrees per band; the direction (±) is chosen per seed too. */
+  steps: [30, 45, 60, 72],
+  /** OKLCH chroma below which a colour's hue means nothing: black, the greys, white. */
+  minChroma: 0.04,
+  /** A band pushed further than this from its target by the no-duplicates rule is logged. */
+  warnDegrees: 40,
+};
+
+const hueGap = (a: number, b: number): number => {
+  const d = Math.abs(a - b) % 360;
+  return Math.min(d, 360 - d);
+};
+
+/**
+ * The PICO-8 palette: its darkest entry (OKLCH L, #000000) is the ground; the
+ * bands are picked by the hue sweep, nearest unused hued colour per target,
+ * in sweep order (not re-sorted by lightness).
+ */
+function pico8Palette(rng: typeof Random): { bgHex: string; bandHex: string[] } {
   const bgHex = [...pico8].sort((a, b) => lightness(a) - lightness(b))[0];
-  logColors([bgHex, ...BANDS]);
-  return { bgHex, bandHex: BANDS };
+  const start = rng.range(0, 360);
+  const step = rng.pick(SWEEP.steps) * rng.sign();
+  const hued = pico8
+    .map((hex, index) => ({ hex, index, c: oklch(hex)! }))
+    .filter((p) => p.hex !== bgHex && p.c.c >= SWEEP.minChroma);
+  const taken = new Set<number>();
+  const targets: number[] = [];
+  const picks = Array.from({ length: SWEEP.bands }, (_, i) => {
+    const target = (((start + i * step) % 360) + 360) % 360;
+    targets.push(target);
+    const pick = hued
+      .filter((p) => !taken.has(p.index))
+      .reduce((best, p) => (hueGap(p.c.h!, target) < hueGap(best.c.h!, target) ? p : best));
+    taken.add(pick.index);
+    const off = hueGap(pick.c.h!, target);
+    if (off > SWEEP.warnDegrees) {
+      console.warn(`serac-pipes band ${i}: ${PICO8_NAMES[pick.index]} is ${off.toFixed(0)}° from its target ${target.toFixed(0)}°`);
+    }
+    return pick;
+  });
+  const bandHex = picks.map((p) => p.hex);
+  console.log(
+    'serac-pipes hue sweep: start', start.toFixed(1), 'step', step,
+    'targets', targets.map((t) => t.toFixed(0)).join(' '),
+    'bands', picks.map((p) => `${p.index} ${PICO8_NAMES[p.index]}`).join(', '),
+  );
+  logColors([bgHex, ...bandHex]);
+  return { bgHex, bandHex };
 }
 
 const SIZE = 1080;
@@ -203,10 +251,11 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const rng = Random.createRandom(seed);
   // the draw that once picked the palette, kept so each seed keeps its landscape
   rng.value();
-  const { bgHex, bandHex } = pico8Palette();
 
   const terrain = buildTerrain(rng);
   const { lattice, walkers } = growStrokes(terrain, rng, seed);
+  // drawn after the strokes so each seed keeps its landscape
+  const { bgHex, bandHex } = pico8Palette(rng);
 
   const bandOf = heightBands(terrain, bandHex.length);
   const lit = hillshade(terrain);
