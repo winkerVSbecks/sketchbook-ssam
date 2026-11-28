@@ -22,8 +22,8 @@ import {
   sphere,
 } from '../../../pixel-engine';
 import type { Color, Vec3 } from '../../../pixel-engine';
-import { DIRECTIONS, simulateNalee3d } from '../nalee-3d';
-import type { Lattice, Node3, SteerContext, Walker3 } from '../nalee-3d';
+import { createLattice, createNalee3dSystem, DIRECTIONS, indexAt, isFree } from '../nalee-3d';
+import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
 
 /**
  * Nalee pipes over a layered-noise landscape, after Matt DesLauriers' Serac:
@@ -33,9 +33,11 @@ import type { Lattice, Node3, SteerContext, Walker3 } from '../nalee-3d';
  * mid-scale ridges, fine detail) plus a few emphasised peaks, then quantised to
  * whole lattice levels. The lattice is only the terrain's skin: the top cell of
  * every column, plus the riser cells down to its lowest neighbour's top, so the
- * skin is six-connected and a walker can climb or drop a step. Walkers are
- * steered (nalee-3d `steer`) along the slope, each one either up or down it,
- * easing into a gentle noise flow field where the ground is nearly flat.
+ * skin is six-connected and a walker can climb or drop a step. Each walker is
+ * one long straight stroke: it holds the grid axis nearest the fall line (a
+ * gentle noise flow field where the ground is nearly flat), climbs or drops the
+ * risers on its way, and stops rather than turns. Strokes are laid longest
+ * first and short scraps left out, so bare ground shows between them.
  *
  * Each pipe takes the colour of the noise layer that dominates the height where
  * it starts: the layer whose signed term in the height sum has the largest
@@ -120,22 +122,25 @@ const TERRAIN: { layers: NoiseLayer[]; peaks: PeakLayer } = {
   peaks: { name: 'peaks', count: 3, radius: 3.2, amp: 0.9, inset: 5 },
 };
 
-/** Steering: how walkers read the slope. */
+/** Steering: how strokes read the slope. */
 const STEER = {
-  /** Share of walkers that climb; the rest descend. */
-  uphill: 0.5,
   /** Gradient (levels per cell) at which the slope fully takes over from the flow field. */
   flat: 0.35,
   /** Flow-field frequency (cycles per cell). */
   flowFreq: 0.04,
-  /** Bonus for carrying straight on, so runs are long enough to read as cylinders. */
-  straight: 0.1,
-  /** Random jitter added to every weight, from the system's seeded stream. */
-  jitter: 0.1,
+  /**
+   * Hysteresis on the heading: a stroke holds its grid axis until the other
+   * axis's share of the wanted direction is this many times larger (1 would end
+   * it the moment the fall line passes 45°; 1.3 lets it ride to ~52°).
+   */
+  hold: 1.3,
 };
 
-/** Walkers that start at once; fill is the whole skin, pockets refill by respawn. */
-const WALKERS = 40;
+/**
+ * Strokes with fewer plan-view steps than this are left out: the scraps the
+ * greedy fill ends on (lone balls, stubs in the gaps). Their cells stay bare.
+ */
+const MIN_RUN = 4;
 
 /**
  * Growth clock: how much weight the step count gets against the amount of pipe
@@ -200,74 +205,27 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const { bgHex, fgHex } = pickPalette(rng);
 
   const terrain = buildTerrain(rng);
-  const flowAngle = (x: number, y: number): number =>
-    rng.noise2D(x + 113.7, y + 113.7, STEER.flowFreq) * Math.PI;
-
-  /**
-   * Walker id → +1 (climbs) or −1 (descends), drawn on its first step and
-   * flipped at a local extreme, so a climber that tops out comes back down the
-   * other side and a descender that bottoms out climbs again.
-   */
-  const heading = new Map<number, number>();
-  function steer({ walker, node, previous, random }: SteerContext): number[] {
-    if (!heading.has(walker.id)) heading.set(walker.id, random.value() < STEER.uphill ? 1 : -1);
-    let sign = heading.get(walker.id)!;
-    if (isExtreme(terrain, node.x, node.y, sign)) {
-      sign = -sign;
-      heading.set(walker.id, sign);
-    }
-    const c = node.x + GRID * node.y;
-    const gx = terrain.gx[c];
-    const gy = terrain.gy[c];
-    const mag = Math.hypot(gx, gy);
-    // slope takes over from the flow field as the ground steepens
-    const slope = smoothstep(0, STEER.flat, mag);
-    const a = flowAngle(node.x, node.y);
-    const fx = Math.cos(a);
-    const fy = Math.sin(a);
-    return DIRECTIONS.map((d) => {
-      // a vertical step is always up or down the slope (it's a riser); a
-      // horizontal one is weighted by cos·|cos| to its angle with the
-      // gradient, which favours the axis nearest the fall line
-      const cos = (d.x * gx + d.y * gy) / (mag || 1);
-      const along = d.z !== 0 ? d.z : slope * cos * Math.abs(cos);
-      let w = sign * along + (1 - slope) * (d.x * fx + d.y * fy);
-      if (
-        previous &&
-        d.x === node.x - previous.x &&
-        d.y === node.y - previous.y &&
-        d.z === node.z - previous.z
-      )
-        w += STEER.straight;
-      return w + random.value() * STEER.jitter;
-    });
-  }
-
-  const system = simulateNalee3d(
-    [GRID, GRID, LEVELS],
-    { seed, fill: 1, walkerCount: WALKERS, steer },
-    (x, y, z) => onSkin(terrain, x, y, z),
-  );
-  const { lattice } = system;
+  const { lattice, walkers } = growStrokes(terrain, rng, seed);
 
   const colors = fgHex.map(hexColor);
   const layerCount = TERRAIN.layers.length + 1;
   if (colors.length < layerCount)
     console.warn(`serac-pipes: ${colors.length} pipe colours for ${layerCount} layers, reused`);
-  const pipes = system.walkers.map((w) => {
+  const pipes = walkers.map((w) => {
     const start = lattice.nodes[w.path[0]];
     const layer = terrain.dominant[start.x + GRID * start.y];
     return toPipe(w, lattice, colors[layer % colors.length]);
   });
-  const totalSteps = system.totalSteps;
-  console.log('serac-pipes skin cells', lattice.nodes.length, 'walkers', pipes.length);
+  // the clock runs to the last drawn stroke, not the dropped scraps after it
+  const totalSteps = Math.max(0, ...walkers.map((w) => w.steps[w.steps.length - 1]));
+  console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
 
   /**
    * `clock[s]` (0–1) is the growth fraction at which step s is complete: a mix of
    * s / totalSteps and the share of path entries laid by step s.
    */
   const laid = new Array<number>(totalSteps + 1).fill(0);
-  for (const w of system.walkers) for (const s of w.steps) laid[s]++;
+  for (const w of walkers) for (const s of w.steps) laid[s]++;
   const entries = laid.reduce((a, b) => a + b, 0);
   const clock = new Array<number>(totalSteps + 1);
   for (let s = 0, acc = 0; s <= totalSteps; s++) {
@@ -496,25 +454,170 @@ function onSkin(terrain: Terrain, x: number, y: number, z: number): boolean {
   return z >= low;
 }
 
+/** A stroke's fixed plan heading (one grid axis, one way) and its sense on the slope. */
+type StrokePlan = {
+  /** +1 climbs the fall line, −1 descends it. */
+  sign: number;
+  dx: number;
+  dy: number;
+};
+
 /**
- * True when no in-bounds neighbour column lies further in the walker's
- * direction: a summit (or summit plateau) for a climber, a basin floor for a
- * descender.
+ * Grows the strokes: Nalee walkers on the skin, one at a time, each holding a
+ * single plan heading for as long as it can.
+ *
+ * - Heading: the grid axis nearest the direction a stroke wants at its start
+ *   (the signed fall line, eased into a flow field on nearly flat ground), held
+ *   with hysteresis (`STEER.hold`); the stroke ends where the wanted direction
+ *   has swung to the other axis, never bends onto it.
+ * - Risers are part of the stroke: a walker steps up or down its own column
+ *   until the column ahead can be entered, so climbing and dropping a level
+ *   are not turns.
+ * - Ending: when neither the cell ahead nor the riser step is free, or the
+ *   ground runs out, the stroke stops. The sketch drives the ticks and retires
+ *   the walker before its next step (the steer hook can only rank moves, and a
+ *   walker with a free neighbour always takes one).
+ * - Seeding: the system draws spawns with `random.pick(lattice.free)`; the
+ *   random source given here answers that one call with the free cell (and
+ *   sense) whose stroke would run longest on the current lattice, ties broken
+ *   by the seeded stream. So strokes are laid longest first, and the fill ends
+ *   once no stroke of MIN_RUN plan steps is left.
+ *
+ * Returns the lattice and the walkers worth drawing (≥ MIN_RUN plan steps).
  */
-function isExtreme(terrain: Terrain, x: number, y: number, sign: number): boolean {
-  const here = terrain.height[x + GRID * y] * sign;
-  for (const [dx, dy] of [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ]) {
-    const nx = x + dx;
-    const ny = y + dy;
-    if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
-    if (terrain.height[nx + GRID * ny] * sign > here) return false;
+function growStrokes(
+  terrain: Terrain,
+  rng: typeof Random,
+  seed: string | number,
+): { lattice: Lattice; walkers: Walker3[] } {
+  const lattice = createLattice(GRID, GRID, LEVELS, (x, y, z) => onSkin(terrain, x, y, z));
+  const topAt = (x: number, y: number): number =>
+    x < 0 || y < 0 || x >= GRID || y >= GRID ? -1 : terrain.top[x + GRID * y];
+
+  // per column: the fall-line part (scaled by the slope weight) and the flow
+  // part of the wanted direction; the slope takes over as the ground steepens
+  const fallX = new Float32Array(GRID * GRID);
+  const fallY = new Float32Array(GRID * GRID);
+  const flowX = new Float32Array(GRID * GRID);
+  const flowY = new Float32Array(GRID * GRID);
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      const c = x + GRID * y;
+      const mag = Math.hypot(terrain.gx[c], terrain.gy[c]);
+      const s = smoothstep(0, STEER.flat, mag);
+      const a = rng.noise2D(x + 113.7, y + 113.7, STEER.flowFreq) * Math.PI;
+      fallX[c] = (s * terrain.gx[c]) / (mag || 1);
+      fallY[c] = (s * terrain.gy[c]) / (mag || 1);
+      flowX[c] = (1 - s) * Math.cos(a);
+      flowY[c] = (1 - s) * Math.sin(a);
+    }
   }
-  return true;
+
+  /** The plan direction a stroke of this sense wants at (x, y). */
+  function wanted(x: number, y: number, sign: number): [number, number] {
+    const c = x + GRID * y;
+    return [sign * fallX[c] + flowX[c], sign * fallY[c] + flowY[c]];
+  }
+
+  function planAt(node: Node3, sign: number): StrokePlan {
+    const [vx, vy] = wanted(node.x, node.y, sign);
+    return Math.abs(vx) >= Math.abs(vy)
+      ? { sign, dx: Math.sign(vx) || 1, dy: 0 }
+      : { sign, dx: 0, dy: Math.sign(vy) || 1 };
+  }
+
+  /** The stroke's next cell from `node`, or null where it ends. */
+  function next(node: Node3, plan: StrokePlan, free: (i: number) => boolean): Node3 | null {
+    const { dx, dy } = plan;
+    const [vx, vy] = wanted(node.x, node.y, plan.sign);
+    if (Math.abs(dx ? vy : vx) > STEER.hold * Math.abs(dx ? vx : vy)) return null;
+    const ahead = topAt(node.x + dx, node.y + dy);
+    if (ahead < 0) return null;
+    // riser first: down to the top ahead, or up our own column while it rises
+    // toward a higher top ahead; otherwise straight on at this level
+    const own = topAt(node.x, node.y);
+    const vz = node.z > ahead ? -1 : node.z < ahead && node.z < own ? 1 : 0;
+    const riser = vz ? indexAt(lattice, node.x, node.y, node.z + vz) : -1;
+    if (riser >= 0 && free(riser)) return lattice.nodes[riser];
+    const on = indexAt(lattice, node.x + dx, node.y + dy, node.z);
+    if (on >= 0 && free(on)) return lattice.nodes[on];
+    return null;
+  }
+
+  /** Cells a stroke from `start` would lay on the lattice as it stands. */
+  function reach(start: Node3, plan: StrokePlan): number {
+    const seen = new Set<number>([start.index]);
+    const free = (i: number) => isFree(lattice, i) && !seen.has(i);
+    let cells = 0;
+    for (let n = next(start, plan, free); n; n = next(n, plan, free)) {
+      seen.add(n.index);
+      cells++;
+    }
+    return cells;
+  }
+
+  const base = Random.createRandom(seed);
+  const plans: StrokePlan[] = [];
+  /** Cells the latest spawn could reach; it only shrinks as the lattice fills. */
+  let lastReach = Infinity;
+  const random: Rng = {
+    value: () => base.value(),
+    getSeed: () => base.getSeed(),
+    pick<T>(items: T[]): T {
+      if ((items as unknown) !== lattice.free) return base.pick(items);
+      let best = lattice.free[0];
+      let bestPlan = planAt(lattice.nodes[best], 1);
+      let bestReach = -1;
+      let ties = 0;
+      for (const i of lattice.free) {
+        for (const sign of [1, -1]) {
+          const plan = planAt(lattice.nodes[i], sign);
+          const r = reach(lattice.nodes[i], plan);
+          if (r > bestReach || (r === bestReach && base.value() * ++ties < 1)) {
+            if (r > bestReach) ties = 1;
+            best = i;
+            bestPlan = plan;
+            bestReach = r;
+          }
+        }
+      }
+      plans.push(bestPlan);
+      lastReach = bestReach;
+      return best as T;
+    },
+  };
+
+  const steer = ({ walker, node }: SteerContext): number[] => {
+    const n = next(node, plans[walker.id], (i) => isFree(lattice, i));
+    return DIRECTIONS.map((d) =>
+      n && d.x === n.x - node.x && d.y === n.y - node.y && d.z === n.z - node.z ? 1 : 0,
+    );
+  };
+
+  const system = createNalee3dSystem(lattice, {
+    random,
+    fill: 1,
+    walkerCount: 1,
+    respawnCount: 1,
+    steer,
+  });
+  // longest first, so once the best spawn can't make MIN_RUN no later one can
+  while (!system.complete && lastReach >= MIN_RUN) {
+    system.tick();
+    for (const w of system.walkers) {
+      if (w.state !== 'alive') continue;
+      const tip = lattice.nodes[w.path[w.path.length - 1]];
+      if (!next(tip, plans[w.id], (i) => isFree(lattice, i))) w.state = 'dead';
+    }
+  }
+
+  const planSteps = (w: Walker3): number => {
+    let n = 0;
+    for (let i = 1; i < w.path.length; i++)
+      if (lattice.nodes[w.path[i]].z === lattice.nodes[w.path[i - 1]].z) n++;
+    return n;
+  };
+  return { lattice, walkers: system.walkers.filter((w) => planSteps(w) >= MIN_RUN) };
 }
 
 const toWorld = (n: Node3): Vec3 => [
