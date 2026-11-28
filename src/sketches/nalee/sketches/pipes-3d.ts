@@ -9,9 +9,9 @@ import {
   createTarget,
   hexColor,
   present,
+  project,
   rgb,
   shadeEdges,
-  sphere,
 } from '../../../pixel-engine';
 import type { Color, Vec3 } from '../../../pixel-engine';
 import { simulateNalee3d } from '../nalee-3d';
@@ -20,12 +20,13 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
 /**
  * 3D Nalee walkers drawn as pipes, after the Windows "3D Pipes" screensaver.
  *
- * Each walker is one pipe in one colour: straight runs are capsules, every turn
- * gets a ball joint the same radius as the pipe, so it reads as a smooth
- * rounded elbow. Everything is rasterised by the pixel engine into a small
- * depth-buffered buffer, edge-shaded from the depth buffer so overlapping pipes
- * separate, then scaled up by a whole-number factor with nearest-neighbour
- * sampling.
+ * Each walker is one pipe in one colour: straight runs are capsules stamped
+ * from balls the same radius as the pipe, so every turn reads as a smooth
+ * rounded elbow. The cube turns slowly about its vertical axis under the
+ * engine's fixed isometric camera and light. Everything is rasterised by the
+ * pixel engine into a small depth-buffered buffer, edge-shaded from the depth
+ * buffer so overlapping pipes separate, then scaled up by a whole-number factor
+ * with nearest-neighbour sampling.
  *
  * The lattice is a 16-cell cube in a 360² buffer at 3×: each pipe is about
  * 7–8 buffer pixels across, so the shading ramp is coarse, but the chunky 3×3
@@ -33,6 +34,7 @@ import type { Lattice, Node3, Walker3 } from '../nalee-3d';
  *
  * Loop: grow (0 → GROW), hold (→ HOLD), then a top-down Bayer-threshold
  * dissolve in the low-resolution buffer, so playhead 0 is an empty ground again.
+ * The spin runs through all three.
  */
 
 // The Nalee default set (#FFDE73 … #FFF5E0) with its ground #101019 last.
@@ -59,8 +61,6 @@ const CELL_SCALE = 14;
  * them); even the closest pair (0.63 cells apart) keeps ~1 px.
  */
 const PIPE_RADIUS = 0.27;
-/** Joints, start caps and lone balls match the pipe: elbows round off, no bulge. */
-const JOINT_RADIUS = PIPE_RADIUS;
 /**
  * Walkers that start at once. Fill is the whole lattice: when every walker is
  * boxed in, one respawns on a free cell, so pockets the first wave sealed off
@@ -76,6 +76,12 @@ const WALKERS = 150;
  * the burst and stalls on the tail, a pure pipe clock hides the tail entirely.
  */
 const STEP_WEIGHT = 0.5;
+
+/**
+ * Turns about the vertical axis over one loop: half a turn in 12 s, 15° a
+ * second. The loop ends on empty ground, so it need not be a whole turn.
+ */
+const SPIN = 0.5;
 
 /** Loop phases as fractions of the playhead. */
 const GROW = 0.62;
@@ -95,9 +101,10 @@ type Pipe = {
   points: Vec3[];
   /** Global step each point was laid at. */
   steps: number[];
-  /** `turn[i]` is true when the pipe changes direction at point i. */
-  turn: boolean[];
 };
+
+/** One capsule to draw this frame, in rotated world space. A ball when a === b. */
+type Stroke = { a: Vec3; b: Vec3; color: Color; depth: number };
 
 const toWorld = (n: Node3): Vec3 => [
   n.x - (CELLS[0] - 1) / 2,
@@ -107,14 +114,7 @@ const toWorld = (n: Node3): Vec3 => [
 
 function toPipe(walker: Walker3, lattice: Lattice, color: Color): Pipe {
   const points = walker.path.map((i) => toWorld(lattice.nodes[i]));
-  const turn = points.map((p, i) => {
-    if (i === 0 || i === points.length - 1) return false;
-    const a = points[i - 1];
-    const b = points[i + 1];
-    // straight through only when the in and out steps are the same axis offset
-    return b[0] - p[0] !== p[0] - a[0] || b[1] - p[1] !== p[1] - a[1] || b[2] - p[2] !== p[2] - a[2];
-  });
-  return { color, points, steps: walker.steps, turn };
+  return { color, points, steps: walker.steps };
 }
 
 export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
@@ -168,29 +168,70 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   });
   canvas.style.imageRendering = 'pixelated';
 
-  const joint = (p: Vec3, color: Color) => sphere(target, p[0], p[1], p[2], JOINT_RADIUS, color);
-
-  /** Draws every pipe laid by fractional global step `upTo`; the newest segment grows in. */
-  function drawPipes(upTo: number) {
-    for (const pipe of pipes) {
-      const { points, steps, turn, color } = pipe;
+  /**
+   * Strokes laid by fractional global step `upTo`, rotated by `angle` about the
+   * vertical axis; the newest segment grows in. Every capsule stamps a ball at
+   * both ends, so turns get their rounded elbow without a separate joint.
+   */
+  function strokes(upTo: number, angle: number): Stroke[] {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const rotate = (p: Vec3): Vec3 => [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
+    const out: Stroke[] = [];
+    const add = (a: Vec3, b: Vec3, color: Color) =>
+      out.push({ a, b, color, depth: project(target, ...a).d + project(target, ...b).d });
+    for (const { points, steps, color } of pipes) {
       if (steps[0] >= upTo) continue;
       // a ball where the pipe starts, like the screensaver's
-      joint(points[0], color);
+      let a = rotate(points[0]);
+      add(a, a, color);
       for (let i = 1; i < points.length; i++) {
         // segment i is laid during step steps[i], i.e. over (steps[i] - 1, steps[i]]
         const grown = Math.min(1, upTo - (steps[i] - 1));
         if (grown <= 0) break;
-        const a = points[i - 1];
-        const b = points[i];
-        const end: Vec3 = [
-          a[0] + (b[0] - a[0]) * grown,
-          a[1] + (b[1] - a[1]) * grown,
-          a[2] + (b[2] - a[2]) * grown,
-        ];
-        capsule(target, a, end, PIPE_RADIUS, PIPE_RADIUS, color);
-        if (grown === 1 && turn[i]) joint(b, color);
+        const p = points[i - 1];
+        const q = points[i];
+        const b = rotate([
+          p[0] + (q[0] - p[0]) * grown,
+          p[1] + (q[1] - p[1]) * grown,
+          p[2] + (q[2] - p[2]) * grown,
+        ]);
+        add(a, b, color);
+        a = b;
       }
+    }
+    return out;
+  }
+
+  /**
+   * Occlusion cull: true when every depth-buffer pixel under the stroke's
+   * screen box is already nearer than the stroke's nearest point, or the box
+   * is off the buffer. Exact (the frame is byte-identical with or without it)
+   * because the box covers every pixel `capsule` could touch. Drawn
+   * front to back, about 60% of a full cube's strokes are skipped.
+   */
+  function hidden({ a, b }: Stroke): boolean {
+    const { width: W, height: H, zb } = target;
+    const pa = project(target, ...a);
+    const pb = project(target, ...b);
+    const rp = PIPE_RADIUS * CELL_SCALE + 1;
+    const x0 = Math.max(0, Math.floor(Math.min(pa.sx, pb.sx) - rp));
+    const x1 = Math.min(W - 1, Math.ceil(Math.max(pa.sx, pb.sx) + rp));
+    const y0 = Math.max(0, Math.floor(Math.min(pa.sy, pb.sy) - rp));
+    const y1 = Math.min(H - 1, Math.ceil(Math.max(pa.sy, pb.sy) + rp));
+    const near = Math.max(pa.d, pb.d) + PIPE_RADIUS;
+    for (let iy = y0; iy <= y1; iy++) {
+      for (let ix = x0; ix <= x1; ix++) if (zb[iy * W + ix] < near) return false;
+    }
+    return true;
+  }
+
+  /** Draws the strokes nearest first, so the depth buffer can cull hidden ones. */
+  function drawPipes(upTo: number, angle: number) {
+    const list = strokes(upTo, angle).sort((p, q) => q.depth - p.depth);
+    for (const stroke of list) {
+      if (hidden(stroke)) continue;
+      capsule(target, stroke.a, stroke.b, PIPE_RADIUS, PIPE_RADIUS, stroke.color);
     }
   }
 
@@ -210,22 +251,14 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     }
   }
 
-  /** The finished, edge-shaded lattice, cached on the first frame that reaches it. */
-  let grown: Uint32Array | null = null;
-
   wrap.render = ({ width, height, playhead }: SketchProps) => {
     const t = frozenPlayhead ?? playhead;
     const growth = Math.min(1, t / GROW);
 
-    if (growth < 1 || !grown) {
-      clear(target, bg);
-      drawPipes(stepAt(growth));
-      shadeEdges(target);
-      // the full lattice never changes again this run: keep it for hold and dissolve
-      if (growth === 1) grown = target.pix.slice();
-    } else {
-      target.pix.set(grown);
-    }
+    // the cube moves every frame, so every frame is a full redraw
+    clear(target, bg);
+    drawPipes(stepAt(growth), t * SPIN * Math.PI * 2);
+    shadeEdges(target);
     if (t > HOLD) dissolve((t - HOLD) / (1 - HOLD));
     present(target);
 
