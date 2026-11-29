@@ -1285,19 +1285,36 @@ function growStrokes(
     pick: <T>(items: T[]): T => base.pick(items),
   };
 
+  // a taken cell's starts leave the heap at once, rather than being popped later
   const occupy = (i: number, id: number) => {
     owner[i] = id;
     skin.occupied++;
+    heap.remove(2 * i);
+    heap.remove(2 * i + 1);
+  };
+
+  /**
+   * Each walker's next cell as last found, by id. It stays right while that
+   * cell is free: cells are only ever taken, so a riser step found free stays
+   * first, and a cell ahead found free stays second to a riser that was not.
+   */
+  const ahead: number[] = [];
+  const nextOf = (w: Walker3): number => {
+    const n = ahead[w.id];
+    if (n >= 0 && owner[n] === -1) return n;
+    return (ahead[w.id] = next(w.path[w.path.length - 1], plans[w.id]));
   };
 
   /**
    * nalee-3d's `chooseSteered` under this sketch's steer hook (weight 1 on the
-   * stroke's next cell, 0 elsewhere): the next cell if there is one, else the
-   * only free neighbour, else a seeded pick among the free neighbours in
-   * DIRECTIONS order; −1 when boxed in.
+   * stroke's next cell, 0 elsewhere): the next cell if there is one (it is a
+   * free neighbour), else the only free neighbour, else a seeded pick among the
+   * free neighbours in DIRECTIONS order; −1 when boxed in.
    */
   const around: number[] = [];
   function choose(walker: Walker3): number {
+    const n = nextOf(walker);
+    if (n >= 0) return n;
     const tip = walker.path[walker.path.length - 1];
     const x = skin.x[tip];
     const y = skin.y[tip];
@@ -1308,8 +1325,6 @@ function growStrokes(
       if (j >= 0 && owner[j] === -1) around.push(j);
     }
     if (around.length === 0) return -1;
-    const n = next(tip, plans[walker.id]);
-    if (n >= 0) return n;
     return around.length === 1 ? around[0] : random.pick(around);
   }
 
@@ -1318,7 +1333,7 @@ function growStrokes(
   const target = Math.ceil(Math.min(1, Math.max(0, cfg.fill)) * total);
   const maxSteps = total * 4;
   const walkers: Walker3[] = [];
-  let alive: Walker3[] = [];
+  const alive: Walker3[] = [];
   let step = 0;
   const reached = () => skin.occupied >= target || skin.occupied === total;
   const spawn = () => {
@@ -1326,6 +1341,7 @@ function growStrokes(
     // the system's `random.pick(lattice.free)`: the best start
     const s = bestStart();
     plans.push(heap.plan[s]);
+    ahead.push(-1);
     const walker = makeWalker3(walkers.length, s >> 1, step, random);
     occupy(s >> 1, walker.id);
     walkers.push(walker);
@@ -1357,11 +1373,14 @@ function growStrokes(
       if (moved === 0) for (let i = 0; i < cfg.respawn; i++) spawn();
       if (reached() || step >= maxSteps) complete = true;
     }
-    // the stroke ends where its next cell is taken or the ground runs out
+    // the stroke ends where its next cell is taken or the ground runs out;
+    // the live walkers stay in spawn order
+    let kept = 0;
     for (const w of alive) {
-      if (w.state === 'alive' && next(w.path[w.path.length - 1], plans[w.id]) < 0) w.state = 'dead';
+      if (w.state === 'alive' && nextOf(w) < 0) w.state = 'dead';
+      if (w.state === 'alive') alive[kept++] = w;
     }
-    alive = alive.filter((w) => w.state === 'alive');
+    alive.length = kept;
   }
   return { skin, walkers };
 }
@@ -1779,57 +1798,109 @@ const NEIGHBOURS = [
 /**
  * Binary max-heap of stroke starts by id, longer reach first, then the higher
  * seeded key; each start's plan, reach and key live in typed arrays by id.
+ *
+ * Each heap slot also carries its start's priority, reach + key (key in
+ * [0, 1)), so a sift reads one array in heap order instead of two by id.
+ * Rounding in that sum never reverses an order, it can only make two equal;
+ * equal priorities fall back to comparing reach, then key. So the order is
+ * exactly (reach, key), and with distinct keys the starts come out as any
+ * exact max-heap would give them. A start can also be removed by id (`remove`,
+ * when its cell is taken): most slots are near the leaves, so that is cheaper
+ * than popping it through the root later.
  */
 class StartHeap {
   readonly plan: Uint8Array;
   readonly reach: Int32Array;
   readonly key: Float64Array;
   private items: Int32Array;
+  private prio: Float64Array;
+  /** Start id → its slot, or −1 when not in the heap. */
+  private slot: Int32Array;
   private size = 0;
   constructor(capacity: number) {
     this.plan = new Uint8Array(capacity);
     this.reach = new Int32Array(capacity);
     this.key = new Float64Array(capacity);
     this.items = new Int32Array(capacity);
+    this.prio = new Float64Array(capacity);
+    this.slot = new Int32Array(capacity).fill(-1);
   }
+  /** Whether start a comes out before start b: longer reach, then the higher key. */
   before(a: number, b: number): boolean {
     const { reach, key } = this;
     return reach[a] > reach[b] || (reach[a] === reach[b] && key[a] > key[b]);
+  }
+  /** `before` for the items in slots i and j. */
+  private above(i: number, j: number): boolean {
+    const pi = this.prio[i];
+    const pj = this.prio[j];
+    return pi > pj || (pi === pj && this.before(this.items[i], this.items[j]));
+  }
+  private swap(i: number, j: number) {
+    const { items, prio, slot } = this;
+    const s = items[i];
+    items[i] = items[j];
+    items[j] = s;
+    slot[items[i]] = i;
+    slot[s] = j;
+    const p = prio[i];
+    prio[i] = prio[j];
+    prio[j] = p;
+  }
+  private up(i: number): number {
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (!this.above(i, p)) break;
+      this.swap(i, p);
+      i = p;
+    }
+    return i;
+  }
+  private down(i: number) {
+    for (;;) {
+      const l = 2 * i + 1;
+      const r = l + 1;
+      let m = i;
+      if (l < this.size && this.above(l, m)) m = l;
+      if (r < this.size && this.above(r, m)) m = r;
+      if (m === i) return;
+      this.swap(i, m);
+      i = m;
+    }
+  }
+  /** Takes start s out of slot i, filling it with the last item. */
+  private take(i: number) {
+    const { items, prio, slot } = this;
+    slot[items[i]] = -1;
+    const last = --this.size;
+    if (i === last) return;
+    items[i] = items[last];
+    prio[i] = prio[last];
+    slot[items[i]] = i;
+    if (this.up(i) === i) this.down(i);
   }
   /** The top start, or −1 when empty. */
   peek(): number {
     return this.size > 0 ? this.items[0] : -1;
   }
   push(s: number) {
-    const a = this.items;
-    a[this.size++] = s;
-    for (let i = this.size - 1; i > 0; ) {
-      const p = (i - 1) >> 1;
-      if (!this.before(a[i], a[p])) break;
-      [a[i], a[p]] = [a[p], a[i]];
-      i = p;
-    }
+    const i = this.size++;
+    this.items[i] = s;
+    this.prio[i] = this.reach[s] + this.key[s];
+    this.slot[s] = i;
+    this.up(i);
   }
   /** Removes and returns the top start, or −1 when empty. */
   pop(): number {
     if (this.size === 0) return -1;
-    const a = this.items;
-    const top = a[0];
-    const last = a[--this.size];
-    if (this.size > 0) {
-      a[0] = last;
-      for (let i = 0; ; ) {
-        const l = 2 * i + 1;
-        const r = l + 1;
-        let m = i;
-        if (l < this.size && this.before(a[l], a[m])) m = l;
-        if (r < this.size && this.before(a[r], a[m])) m = r;
-        if (m === i) break;
-        [a[i], a[m]] = [a[m], a[i]];
-        i = m;
-      }
-    }
+    const top = this.items[0];
+    this.take(0);
     return top;
+  }
+  /** Takes start s out of the heap, if it is in it. */
+  remove(s: number) {
+    const i = this.slot[s];
+    if (i >= 0) this.take(i);
   }
 }
 
