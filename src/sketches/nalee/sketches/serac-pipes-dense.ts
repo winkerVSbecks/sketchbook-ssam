@@ -1,7 +1,8 @@
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
-import { clampRgb, formatHex, oklch } from 'culori';
+import { clampChroma, clampRgb, formatHex, oklch } from 'culori';
+import { generateColorRamp } from 'rampensau';
 import { Pane } from 'tweakpane';
 import { logColors } from '../../../colors';
 import { pico8 } from '../../../colors/found';
@@ -62,8 +63,12 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * tones; a hill hides the pipes and ground behind it.
  * Pipes rest on the box tops, and riser pipes run down the step faces.
  *
- * A still image: every stroke is drawn fully grown, once; the palette is
- * always PICO-8.
+ * A still image: every stroke is drawn fully grown, once.
+ *
+ * This fork adds a second colour mode, the default: `ramp`, where the bands
+ * come off one rampensau ramp (`generateColorRamp`) run dark to light from the
+ * basins up, so at high density many thin bands read as a hypsometric gradient
+ * (see `config.colour.ramp`). `pico8` is the parent's hue sweep, unchanged.
  *
  * The high-density fork of `serac-pipes.ts`: it opens at density 3 with one
  * canvas pixel per buffer pixel (pipes ~1.7 px across, the weave), keeps the
@@ -79,6 +84,19 @@ const PICO8_NAMES = [
 
 /** The canvas is SIZE² canvas px. */
 const SIZE = 1080;
+
+type ColourMode = 'ramp' | 'pico8';
+type RampSpace = 'oklch' | 'hsl';
+
+/** The ramp's easing choices, all rising from 0 to 1, so a rising range stays rising. */
+const EASINGS = {
+  linear: (x: number) => x,
+  'in 1.5': (x: number) => x ** 1.5,
+  'in 2': (x: number) => x * x,
+  'out 2': (x: number) => 1 - (1 - x) ** 2,
+  'in-out sine': (x: number) => -(Math.cos(Math.PI * x) - 1) / 2,
+};
+type EasingName = keyof typeof EASINGS;
 
 /** One octave of the height field; its term is `amp × n(x·freq, y·freq)`, n in [-1, 1]. */
 type NoiseLayer = {
@@ -162,6 +180,41 @@ const config = {
    * the band order is by lightness (see `pico8Palette`). Band 0 is the basins.
    */
   colour: {
+    /** `ramp` (a rampensau ramp, see `ramp`) or `pico8` (the hue sweep below). */
+    mode: 'ramp' as ColourMode,
+    /**
+     * Ramp mode: one `generateColorRamp` from the basins (band 0) to the peaks.
+     * Hue starts at the start hue at the basins and travels `hueCycles` turns
+     * (signed) by the peaks; saturation and lightness run from their start to
+     * their end value, each through its easing. `space` reads the ramp's
+     * [h, s, l] as OKLCH (l = L, s × 0.4 = chroma: lightness is perceptual, so
+     * dark-to-light stays dark-to-light at any hue) or as HSL (rampensau's own
+     * reading, where yellows are far lighter than blues at the same l). Either
+     * way the bands are made non-decreasing in OKLCH L after conversion (see
+     * `rampPalette`). Bands split at quantiles of the continuous height, so any
+     * count gets like shares of the ground.
+     *
+     * Defaults: 12 bands; light 0.45 → 0.95 (band 0 at 0.45 leaves the ground
+     * its full 0.12 darken above the 0.30 floor, and the peaks near white read
+     * as the lit tops); saturation 0.36 → 0.12 (chroma 0.144 → 0.048: rich
+     * lowlands, pale peaks, like a relief map's tints); a third of a turn of hue
+     * (120°), so a seed's ramp crosses two or three named hues and not the whole
+     * wheel; linear easings (the bands already take equal shares).
+     */
+    ramp: {
+      bands: 12,
+      seededHue: true,
+      startHue: 140,
+      hueCycles: 1 / 3,
+      hueEasing: 'linear' as EasingName,
+      satStart: 0.36,
+      satEnd: 0.12,
+      satEasing: 'linear' as EasingName,
+      lightStart: 0.45,
+      lightEnd: 0.95,
+      lightEasing: 'linear' as EasingName,
+      space: 'oklch' as RampSpace,
+    },
     bands: 5,
     /** Start hue drawn per seed, or pinned to `startHue`. */
     seededHue: true,
@@ -359,6 +412,72 @@ function pico8Palette(draws: ColourDraws): Palette {
   return { bandHex, terrainHex, bandNames };
 }
 
+/** A ramp colour as OKLCH, before the lightness rule and the gamut. */
+function rampColour([h, sat, l]: [number, number, number], space: RampSpace) {
+  if (space === 'oklch') return { mode: 'oklch' as const, l, c: sat * 0.4, h };
+  return oklch({ mode: 'hsl' as const, h, s: sat, l })!;
+}
+
+/**
+ * The ramp bands: one `generateColorRamp`, band 0 (the basins) first. The
+ * start hue is the seed's first colour draw (the sweep's start hue, so both
+ * modes open on the same hue) unless pinned; the ramp draws nothing else.
+ *
+ * Dark low, light high, always: each band's OKLCH L is clamped up to the band
+ * below's (a cumulative maximum, hue kept, never a re-sort, so the ramp's hue
+ * order survives), then fitted into sRGB by lowering chroma only
+ * (`clampChroma`, which keeps L). Hex rounding can still move L by ~0.002, so
+ * a band that lands under the one below is nudged up until it does not. Lifts
+ * are logged; OKLCH-space ramps with rising light never need one, HSL ones
+ * often do (a yellow before a blue).
+ */
+function rampPalette(draws: ColourDraws): Palette {
+  const cfg = config.colour.ramp;
+  const total = Math.max(1, Math.round(cfg.bands));
+  const start = cfg.seededHue ? draws[0] * 360 : cfg.startHue;
+  const ramp = generateColorRamp({
+    total,
+    // hStartCenter 1 puts hStart on band 0, and the ramp then travels −hCycles
+    hStart: start,
+    hStartCenter: 1,
+    hCycles: -cfg.hueCycles,
+    hEasing: EASINGS[cfg.hueEasing] ?? EASINGS.linear,
+    sRange: [cfg.satStart, cfg.satEnd],
+    sEasing: EASINGS[cfg.satEasing] ?? EASINGS.linear,
+    lRange: [cfg.lightStart, cfg.lightEnd],
+    lEasing: EASINGS[cfg.lightEasing] ?? EASINGS.linear,
+  });
+  // one band: rampensau divides by total − 1, so take the start colour
+  if (total === 1) ramp[0] = [start, cfg.satStart, cfg.lightStart];
+  const bandHex: string[] = [];
+  const bandL: number[] = [];
+  const lifted: string[] = [];
+  let floor = 0;
+  ramp.forEach((hsl, i) => {
+    const c = rampColour(hsl, cfg.space);
+    if (c.l < floor - 1e-9) lifted.push(`${i} +${(floor - c.l).toFixed(3)}`);
+    let l = Math.min(1, Math.max(c.l, floor));
+    let hex = formatHex(clampChroma({ ...c, l }, 'oklch'));
+    for (let n = 0; n < 50 && oklch(hex)!.l < floor; n++) {
+      l = Math.min(1, l + 0.001);
+      hex = formatHex(clampChroma({ ...c, l }, 'oklch'));
+    }
+    floor = oklch(hex)!.l;
+    bandHex.push(hex);
+    bandL.push(floor);
+  });
+  console.log(
+    'serac-pipes ramp: start hue', start.toFixed(1), 'cycles', cfg.hueCycles, 'space', cfg.space,
+    'bands', total, lifted.length ? `lifted to keep L rising: ${lifted.join(', ')}` : 'no band lifted',
+  );
+  if (lifted.length) console.warn(`serac-pipes ramp: ${lifted.length} band(s) lifted to keep lightness rising`);
+  const terrainHex = terrainOf(bandHex[0]);
+  logColors([terrainHex, ...bandHex]);
+  const bandNames = bandHex.map((hex, i) => `${String(i).padStart(2)} ${hex} L ${bandL[i].toFixed(3)}`);
+  if (lifted.length) bandNames.unshift(`(${lifted.length} lifted)`);
+  return { bandHex, terrainHex, bandNames };
+}
+
 /**
  * Render-only override: `VITE_PIPES_SEED=<seed>` pins the seed (terrain and
  * pipes), so renders can compare the same landscape.
@@ -375,7 +494,8 @@ function mergeInto(into: Record<string, unknown>, from: Record<string, unknown>)
     const here = into[key];
     if (value && typeof value === 'object' && here && typeof here === 'object') {
       mergeInto(here as Record<string, unknown>, value as Record<string, unknown>);
-    } else if (key in into) {
+    } else if (key in into && typeof value === typeof here) {
+      // a value of another type (an old or hand-edited store) is skipped
       into[key] = value;
     }
   }
@@ -391,14 +511,21 @@ const DEFAULTS = structuredClone(config);
  * alone. A render-only override (`VITE_PIPES_CONFIG` or `VITE_PIPES_SEED`)
  * wins: with either set, nothing is read from or written to storage, so
  * renders are reproducible.
+ *
+ * v3 added the colour mode and `colour.ramp`. Every v2 key still means the
+ * same thing, so a v2 store is read once when there is no v3 one (its values
+ * kept; the colour mode it lacks starts at the new default, ramp) and the next
+ * save writes v3.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v2';
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v3';
+const OLD_STORAGE_KEYS = ['sketchbook-ssam:serac-pipes-dense:v2'];
 const overridden = Boolean(import.meta.env.VITE_PIPES_CONFIG || frozenSeed);
 
 function loadStored() {
   if (overridden) return;
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const key = [STORAGE_KEY, ...OLD_STORAGE_KEYS].find((k) => localStorage.getItem(k) !== null);
+    const stored = key && localStorage.getItem(key);
     if (stored) mergeInto(config, JSON.parse(stored));
   } catch (err) {
     console.warn('serac-pipes-dense: stored settings ignored', err);
@@ -538,9 +665,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
 
   /** Colour stage: the bands, the hillshade, and each pipe's drawn points and colours. */
   function buildColourStage() {
-    palette = pico8Palette(draws);
+    const ramp = config.colour.mode === 'ramp';
+    palette = ramp ? rampPalette(draws) : pico8Palette(draws);
     const { bandHex, terrainHex } = palette;
-    const bandOf = heightBands(terrain, visible, bandHex.length);
+    const bandOf = heightBands(terrain, visible, bandHex.length, ramp);
     const lit = hillshade(terrain);
     const shaded = new Map<string, Color>();
     const colorOf = (n: Node3): Color => {
@@ -737,14 +865,41 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
 
   const colourFolder = pane.addFolder({ title: 'Colour', expanded: false });
   const c = config.colour;
-  bind(colourFolder, c, 'bands', 'colour', { min: 1, max: 12, step: 1 });
-  bind(colourFolder, c, 'seededHue', 'colour', { label: 'hue per seed' });
-  bind(colourFolder, c, 'startHue', 'colour', { min: 0, max: 360, step: 1, label: 'start hue' });
-  bind(colourFolder, c, 'seededStep', 'colour', { label: 'step per seed' });
-  bind(colourFolder, c, 'step', 'colour', { min: -180, max: 180, step: 1, label: 'pinned step' });
-  bind(colourFolder, c, 'steps', 'colour', { label: 'seed steps' });
-  bind(colourFolder, c, 'minChroma', 'colour', { min: 0, max: 0.2, step: 0.005, label: 'chroma cut-off' });
-  const excludeFolder = colourFolder.addFolder({ title: 'exclude', expanded: false });
+  const modeBinding = bind(colourFolder, c, 'mode', 'colour', {
+    options: { ramp: 'ramp', 'pico8 sweep': 'pico8' },
+  });
+  // ramp mode: one rampensau ramp, basins dark to peaks light
+  const rampFolder = colourFolder.addFolder({ title: 'ramp' });
+  const r = c.ramp;
+  const easings = { options: Object.fromEntries(Object.keys(EASINGS).map((name) => [name, name])) };
+  bind(rampFolder, r, 'bands', 'colour', { min: 1, max: 48, step: 1 });
+  bind(rampFolder, r, 'seededHue', 'colour', { label: 'hue per seed' });
+  bind(rampFolder, r, 'startHue', 'colour', { min: 0, max: 360, step: 1, label: 'start hue' });
+  bind(rampFolder, r, 'hueCycles', 'colour', { min: -1.5, max: 1.5, step: 0.01, label: 'hue cycles' });
+  bind(rampFolder, r, 'hueEasing', 'colour', { ...easings, label: 'hue easing' });
+  bind(rampFolder, r, 'satStart', 'colour', { min: 0, max: 1, step: 0.01, label: 'sat basins' });
+  bind(rampFolder, r, 'satEnd', 'colour', { min: 0, max: 1, step: 0.01, label: 'sat peaks' });
+  bind(rampFolder, r, 'satEasing', 'colour', { ...easings, label: 'sat easing' });
+  bind(rampFolder, r, 'lightStart', 'colour', { min: 0, max: 1, step: 0.01, label: 'light basins' });
+  bind(rampFolder, r, 'lightEnd', 'colour', { min: 0, max: 1, step: 0.01, label: 'light peaks' });
+  bind(rampFolder, r, 'lightEasing', 'colour', { ...easings, label: 'light easing' });
+  bind(rampFolder, r, 'space', 'colour', { options: { oklch: 'oklch', hsl: 'hsl' }, label: 'read as' });
+  // pico8 mode: the parent's hue sweep, unchanged
+  const sweepFolder = colourFolder.addFolder({ title: 'pico8 sweep' });
+  bind(sweepFolder, c, 'bands', 'colour', { min: 1, max: 12, step: 1 });
+  bind(sweepFolder, c, 'seededHue', 'colour', { label: 'hue per seed' });
+  bind(sweepFolder, c, 'startHue', 'colour', { min: 0, max: 360, step: 1, label: 'start hue' });
+  bind(sweepFolder, c, 'seededStep', 'colour', { label: 'step per seed' });
+  bind(sweepFolder, c, 'step', 'colour', { min: -180, max: 180, step: 1, label: 'pinned step' });
+  bind(sweepFolder, c, 'steps', 'colour', { label: 'seed steps' });
+  bind(sweepFolder, c, 'minChroma', 'colour', { min: 0, max: 0.2, step: 0.005, label: 'chroma cut-off' });
+  const showMode = () => {
+    rampFolder.hidden = c.mode !== 'ramp';
+    sweepFolder.hidden = c.mode !== 'pico8';
+  };
+  showMode();
+  modeBinding.on('change', showMode);
+  const excludeFolder = sweepFolder.addFolder({ title: 'exclude', expanded: false });
   PICO8_NAMES.forEach((name, i) => bind(excludeFolder, c.exclude, name, 'colour', { label: `${i} ${name}` }));
   bind(colourFolder, c, 'darken', 'colour', { min: 0, max: 0.5, step: 0.01, label: 'terrain darken' });
   bind(colourFolder, c, 'minL', 'colour', { min: 0, max: 0.9, step: 0.01, label: 'terrain floor L' });
@@ -765,7 +920,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   });
 
   const readout = pane.addFolder({ title: 'Readout' });
-  readout.addBinding(info, 'bands', { readonly: true, multiline: true, rows: 6, label: 'bands low→high' });
+  readout.addBinding(info, 'bands', { readonly: true, multiline: true, rows: 8, label: 'bands low→high' });
   readout.addBinding(info, 'terrain', { readonly: true });
   readout.addBinding(info, 'density', { readonly: true, label: 'density (lattice)' });
   // pipes thin as density rises: lower the buffer scale when this gets small
@@ -1074,7 +1229,9 @@ function heightBands(
   terrain: Terrain,
   visible: Uint8Array,
   count: number,
+  continuous = false,
 ): (cell: Cell) => number {
+  if (continuous) return smoothBands(terrain, visible, count);
   // Edges are density-1 levels, from the density-1 tops of the columns in
   // frame, and a dense level counts as the density-1 level it rounds to: so the
   // band contours stay where density 1 puts them. (Quantiles of the dense tops
@@ -1102,6 +1259,33 @@ function heightBands(
   return (cell) => {
     let band = 0;
     while (band < edges.length && level1(cell) >= edges[band]) band++;
+    return band;
+  };
+}
+
+/**
+ * Height bands on the continuous height, for the ramp: the whole density-1
+ * levels `heightBands` uses are only `levels` values (16 by default), so past
+ * a dozen bands most quantile edges would land on the same level and leave
+ * bands empty. Here the edges are quantiles of the in-frame columns' heights in
+ * density-1 levels (height / k, unrounded), a top cell takes its column's
+ * height and a riser cell its own level / k. Quantiles of a continuous field
+ * do not jump with the level count, so the contours hold across densities.
+ */
+function smoothBands(terrain: Terrain, visible: Uint8Array, count: number): (cell: Cell) => number {
+  const { k, grid, height, top } = terrain;
+  const inFrame: number[] = [];
+  for (let c = 0; c < grid * grid; c++) if (visible[c] === 1) inFrame.push(height[c] / k);
+  const sorted = Float64Array.from(inFrame).sort();
+  const edges = Array.from(
+    { length: count - 1 },
+    (_, i) => sorted[Math.floor(((i + 1) / count) * sorted.length)] ?? Infinity,
+  );
+  return ({ x, y, z }) => {
+    const c = x + grid * y;
+    const h = z === top[c] ? height[c] / k : z / k;
+    let band = 0;
+    while (band < edges.length && h >= edges[band]) band++;
     return band;
   };
 }
