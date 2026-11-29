@@ -60,10 +60,10 @@ import type { Node3, Rng, Walker3 } from '../nalee-3d';
  * Only columns in or near the frame join the lattice and the ground. The pixel
  * engine draws cylinders and ball joints into a 540² depth-buffered buffer
  * shown at 2× with nearest-neighbour sampling (see `config.view`). The ground itself is
- * solid: one box per column (lit top, two shaded sides) drawn first in a
- * deeper shade of the darkest band (see `config.colour.darken`), dark enough that the
- * basin pipes stand out, light enough that its three faces read as three
- * tones; a hill hides the pipes and ground behind it.
+ * solid: one box per column (lit top, two shaded sides) drawn first, each
+ * pixel a deeper shade of the band at its height (see `config.colour.groundMode`
+ * and `darken`), dark enough that the pipes stand out, light enough that its
+ * three faces read as three tones; a hill hides the pipes and ground behind it.
  * Pipes rest on the box tops, and riser pipes run down the step faces.
  *
  * A still image: every stroke is drawn fully grown, once.
@@ -89,6 +89,7 @@ const PICO8_NAMES = [
 const SIZE = 1080;
 
 type ColourMode = 'ramp' | 'pico8';
+type GroundMode = 'band' | 'single';
 type RampSpace = 'oklch' | 'hsl';
 
 /** The ramp's easing choices, all rising from 0 to 1, so a rising range stays rising. */
@@ -255,6 +256,16 @@ const config = {
     shadeStep: 0.02,
     /** Draw the solid ground boxes. */
     ground: true,
+    /**
+     * `band`: each ground pixel is the band colour at its height, `darken`
+     * lower (floor `minL`), banded exactly like the pipes on it, so the gaps
+     * between pipes read as shading within the slope. A box's top takes its
+     * column's band; its two walls take the band at each pixel's own height,
+     * so a tall step or the skirt crosses bands as the riser pipes on it do.
+     * `single`: every box in band 0's shade (the terrain readout), as before.
+     * Either way the background follows band 0's shade.
+     */
+    groundMode: 'band' as GroundMode,
   },
   view: {
     /**
@@ -569,10 +580,12 @@ const DEFAULTS = structuredClone(config);
  * v3 added the colour mode and `colour.ramp`. Every v2 key still means the
  * same thing, so a v2 store is read once when there is no v3 one (its values
  * kept; the colour mode it lacks starts at the new default, ramp) and the next
- * save writes v3.
+ * save writes v3. v4 added `colour.groundMode` the same way: an older store
+ * is read once (the ground mode starts at the new default, by band) and the
+ * next save writes v4.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v3';
-const OLD_STORAGE_KEYS = ['sketchbook-ssam:serac-pipes-dense:v2'];
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v4';
+const OLD_STORAGE_KEYS = ['sketchbook-ssam:serac-pipes-dense:v3', 'sketchbook-ssam:serac-pipes-dense:v2'];
 const overridden = Boolean(import.meta.env.VITE_PIPES_CONFIG || frozenSeed);
 
 function loadStored() {
@@ -720,6 +733,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   let palette: Palette;
   let prims: Primitives;
   let groundColor: Color;
+  /** The ground by band: the bands, and each band's ground shade. */
+  let groundBands: GroundBands;
   let bg: ReturnType<typeof rgb>;
   /** The last finished frame, which the canvas shows while a new one is made. */
   let shown: HTMLCanvasElement | null = null;
@@ -778,13 +793,13 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const ramp = config.colour.mode === 'ramp';
     palette = ramp ? rampPalette(draws) : pico8Palette(draws);
     const { bandHex, terrainHex } = palette;
-    const bandOf = heightBands(terrain, visible, bandHex.length, ramp);
+    const bands = heightBands(terrain, visible, bandHex.length, ramp);
     yield 0.05;
     const lit = hillshade(terrain);
     yield 0.1;
     const shaded = new Map<string, Color>();
     const colorOf = (n: Node3): Color => {
-      const hex = bandHex[bandOf(n)];
+      const hex = bandHex[bands.of(n)];
       const step = lit[n.x + terrain.grid * n.y];
       const key = `${hex}${step}`;
       let c = shaded.get(key);
@@ -806,6 +821,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     }
     console.log('serac-pipes skin cells', skin.count, 'strokes', walkers.length);
     groundColor = hexColor(terrainHex);
+    // band 0's shade is the terrain colour; each tuple made once, so `rampOf` caches it
+    groundBands = { bands, colors: bandHex.map((hex) => hexColor(terrainOf(hex))) };
     const backColor = hexColor(backTone(terrainHex));
     bg = rgb(backColor[0], backColor[1], backColor[2]);
   }
@@ -820,7 +837,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     enter('ground');
     let groundZ: Float32Array | null = null;
     if (config.colour.ground) {
-      yield* drawGround(target, terrain, visible, groundColor);
+      const byBand = config.colour.groundMode === 'band';
+      yield* drawGround(target, terrain, visible, byBand ? groundBands : groundColor);
       groundZ = target.zb.slice();
     }
     enter('pipes');
@@ -1112,6 +1130,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   bind(colourFolder, c, 'shadeFull', 'colour', { min: 0.05, max: 2, step: 0.05, label: 'full-shade slope' });
   bind(colourFolder, c, 'shadeReach', 'colour', { min: 1, max: 8, step: 1, label: 'shade reach' });
   bind(colourFolder, c, 'ground', 'draw');
+  bind(colourFolder, c, 'groundMode', 'draw', {
+    options: { 'by band': 'band', 'single shade': 'single' },
+    label: 'ground colour',
+  });
 
   const viewFolder = pane.addFolder({ title: 'View', expanded: false });
   const v = config.view;
@@ -1602,17 +1624,23 @@ const toWorld = ({ grid, levels }: Terrain, n: Node3): Vec3 => [
 ];
 
 /**
+ * A terrain's height bands. `at` takes a band height in density-1 levels
+ * (`topHeight` for a column's top, `levelHeight` for any other level: a riser
+ * cell, or a pixel of a ground wall); `of` is a lattice cell's band.
+ */
+type Bands = {
+  of: (cell: Cell) => number;
+  at: (h: number) => number;
+  topHeight: (column: number) => number;
+  levelHeight: (z: number) => number;
+};
+
+/**
  * Height bands for `count` colours: band edges at the quantiles of the
  * visible columns' heights, so each band covers about the same share of the
- * ground in frame. Returns
- * a cell → band index (0 = the basins).
+ * ground in frame (0 = the basins).
  */
-function heightBands(
-  terrain: Terrain,
-  visible: Uint8Array,
-  count: number,
-  continuous = false,
-): (cell: Cell) => number {
+function heightBands(terrain: Terrain, visible: Uint8Array, count: number, continuous = false): Bands {
   if (continuous) return smoothBands(terrain, visible, count);
   // Edges are density-1 levels, from the density-1 tops of the columns in
   // frame, and a dense level counts as the density-1 level it rounds to: so the
@@ -1621,12 +1649,6 @@ function heightBands(
   // level, ~10% of the ground, whenever the share at an edge is close.)
   const { k, grid, top1 } = terrain;
   const grid1 = Math.round((grid - 1) / k) + 1;
-  // a top cell by its column's own height (rounding a dense level again would
-  // push every half-level column up), a riser cell by its level
-  const level1 = ({ x, y, z }: Cell): number => {
-    const c = x + grid * y;
-    return Math.round(z === terrain.top[c] ? terrain.height[c] / k : z / k);
-  };
   const inFrame: number[] = [];
   for (let y = 0; y < grid1; y++) {
     for (let x = 0; x < grid1; x++) {
@@ -1638,11 +1660,9 @@ function heightBands(
     { length: count - 1 },
     (_, i) => sorted[Math.floor(((i + 1) / count) * sorted.length)],
   );
-  return (cell) => {
-    let band = 0;
-    while (band < edges.length && level1(cell) >= edges[band]) band++;
-    return band;
-  };
+  // a top cell by its column's own height (rounding a dense level again would
+  // push every half-level column up), a riser cell by its level
+  return bandsOn(terrain, edges, (c) => Math.round(terrain.height[c] / k), (z) => Math.round(z / k));
 }
 
 /**
@@ -1654,8 +1674,8 @@ function heightBands(
  * height and a riser cell its own level / k. Quantiles of a continuous field
  * do not jump with the level count, so the contours hold across densities.
  */
-function smoothBands(terrain: Terrain, visible: Uint8Array, count: number): (cell: Cell) => number {
-  const { k, grid, height, top } = terrain;
+function smoothBands(terrain: Terrain, visible: Uint8Array, count: number): Bands {
+  const { k, grid, height } = terrain;
   const inFrame: number[] = [];
   for (let c = 0; c < grid * grid; c++) if (visible[c] === 1) inFrame.push(height[c] / k);
   const sorted = Float64Array.from(inFrame).sort();
@@ -1663,13 +1683,26 @@ function smoothBands(terrain: Terrain, visible: Uint8Array, count: number): (cel
     { length: count - 1 },
     (_, i) => sorted[Math.floor(((i + 1) / count) * sorted.length)] ?? Infinity,
   );
-  return ({ x, y, z }) => {
-    const c = x + grid * y;
-    const h = z === top[c] ? height[c] / k : z / k;
+  return bandsOn(terrain, edges, (c) => height[c] / k, (z) => z / k);
+}
+
+function bandsOn(
+  terrain: Terrain,
+  edges: number[],
+  topHeight: (column: number) => number,
+  levelHeight: (z: number) => number,
+): Bands {
+  const { grid, top } = terrain;
+  const at = (h: number): number => {
     let band = 0;
     while (band < edges.length && h >= edges[band]) band++;
     return band;
   };
+  const of = ({ x, y, z }: Cell): number => {
+    const c = x + grid * y;
+    return at(z === top[c] ? topHeight(c) : levelHeight(z));
+  };
+  return { of, at, topHeight, levelHeight };
 }
 
 /**
@@ -1966,9 +1999,15 @@ function groundShowing(zb: Float32Array, groundZ: Float32Array): string {
  * sees (+x, +y) matter, and only down to the lower of those two neighbours'
  * tops; a column on the far edge of the grid runs down to the base.
  */
-function* drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color: Color): Work {
+function* drawGround(
+  t: PixelTarget,
+  terrain: Terrain,
+  visible: Uint8Array,
+  paint: Color | GroundBands,
+): Work {
   const { grid } = terrain;
   const ground = groundScratch(t);
+  const byBand = 'bands' in paint ? paint.bands : null;
   for (let y = 0; y < grid; y++) {
     if ((y & 3) === 3) yield y / grid;
     for (let x = 0; x < grid; x++) {
@@ -1978,17 +2017,25 @@ function* drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, colo
       const [wx, wy, wz] = toWorld(terrain, { x, y, z: top, index: -1 });
       const z1 = wz - drawnRadius(terrain.k);
       const z0 = z1 - (top - foot);
-      groundBox(t, ground, wx - 0.5, wy - 0.5, z0, wx + 0.5, wy + 0.5, z1, x * 7.31 + y * 3.17);
+      const topBand = byBand ? byBand.at(byBand.topHeight(x + grid * y)) : 0;
+      groundBox(t, ground, wx - 0.5, wy - 0.5, z0, wx + 0.5, wy + 0.5, z1, x * 7.31 + y * 3.17, topBand);
     }
   }
-  shadeGround(t, ground, color);
+  if ('bands' in paint) shadeGroundByBand(t, ground, terrain, paint);
+  else shadeGround(t, ground, paint);
 }
+
+/** The ground coloured by band: the terrain's bands and each band's ground shade (see `terrainOf`). */
+type GroundBands = { bands: Bands; colors: Color[] };
 
 /**
  * Per buffer pixel, the ground sample that won it: which face (0 none, else
- * an index into FACE_BASE) and the two arguments of its grain noise.
+ * an index into FACE_BASE), the two arguments of its grain noise, and its
+ * column's top band (read for top faces when the ground is coloured by band).
+ * A wall sample's second noise argument is its world height × 9 (see
+ * `groundBox`), so a wall pixel's band is read back from that.
  */
-type GroundScratch = { face: Uint8Array; na: Float64Array; nb: Float64Array };
+type GroundScratch = { face: Uint8Array; na: Float64Array; nb: Float64Array; band: Uint8Array };
 /** A face code's base tone, as `box` passes it: top, +y side, +x side. */
 const FACE_BASE = [0, 3.4, 2.3, 1.2];
 const groundScratches = new WeakMap<PixelTarget, GroundScratch>();
@@ -1996,7 +2043,7 @@ function groundScratch(t: PixelTarget): GroundScratch {
   let g = groundScratches.get(t);
   if (!g) {
     const n = t.width * t.height;
-    g = { face: new Uint8Array(n), na: new Float64Array(n), nb: new Float64Array(n) };
+    g = { face: new Uint8Array(n), na: new Float64Array(n), nb: new Float64Array(n), band: new Uint8Array(n) };
     groundScratches.set(t, g);
   }
   g.face.fill(0);
@@ -2021,9 +2068,10 @@ function groundBox(
   y1: number,
   z1: number,
   seed: number,
+  topBand: number,
 ) {
   const { width: W, height: H, zb, originX, originY, scale } = t;
-  const { face, na, nb } = g;
+  const { face, na, nb, band } = g;
   // project(t, x, y, z), inlined with the same operations in the same order
   const paint = (x: number, y: number, z: number, code: number, a: number, b: number) => {
     const u = (x - y) / R2;
@@ -2038,6 +2086,7 @@ function groundBox(
     face[i] = code;
     na[i] = a;
     nb[i] = b;
+    band[i] = topBand;
   };
   const step = 0.45 / scale;
   const longX = x1 - x0 >= y1 - y0;
@@ -2067,6 +2116,29 @@ function shadeGround(t: PixelTarget, g: GroundScratch, color: Color) {
     const ix = i % W;
     const iy = (i - ix) / W;
     pix[i] = ramp[clamp(Math.floor(base + (grain - 0.5) * 1.3 + (bayerAt(ix, iy) - 0.5) * 0.5), 0, 4)];
+  }
+}
+
+/**
+ * `shadeGround` with each pixel's own ramp: a top face takes its column's
+ * band, a wall pixel the band at its own height. A wall at world height z is
+ * at lattice level z + (levels − 1) / 2, the level a riser pipe drawn there
+ * has (see `toWorld`), so the wall changes band where its pipes do.
+ */
+function shadeGroundByBand(t: PixelTarget, g: GroundScratch, terrain: Terrain, paint: GroundBands) {
+  const { width: W, pix } = t;
+  const ramps = paint.colors.map(rampOf);
+  const { at, levelHeight } = paint.bands;
+  const mid = (terrain.levels - 1) / 2;
+  const { face, na, nb, band } = g;
+  for (let i = 0; i < face.length; i++) {
+    const f = face[i];
+    if (!f) continue;
+    const ramp = ramps[f === 1 ? band[i] : at(levelHeight(nb[i] / 9 + mid))];
+    const grain = noise(na[i], nb[i]);
+    const ix = i % W;
+    const iy = (i - ix) / W;
+    pix[i] = ramp[clamp(Math.floor(FACE_BASE[f] + (grain - 0.5) * 1.3 + (bayerAt(ix, iy) - 0.5) * 0.5), 0, 4)];
   }
 }
 
