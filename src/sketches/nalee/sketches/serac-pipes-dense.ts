@@ -1,0 +1,1288 @@
+import { ssam } from 'ssam';
+import type { Sketch, SketchProps, SketchSettings } from 'ssam';
+import Random from 'canvas-sketch-util/random';
+import { clampRgb, formatHex, oklch } from 'culori';
+import { Pane } from 'tweakpane';
+import { logColors } from '../../../colors';
+import { pico8 } from '../../../colors/found';
+import {
+  box,
+  clear,
+  COS,
+  createTarget,
+  cylinder,
+  hexColor,
+  present,
+  project,
+  R2,
+  rgb,
+  shadeEdges,
+  SIN,
+  sphere,
+} from '../../../pixel-engine';
+import type { Color, PixelTarget, Vec3 } from '../../../pixel-engine';
+import { createLattice, createNalee3dSystem, DIRECTIONS, indexAt, isFree } from '../nalee-3d';
+import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
+
+/**
+ * Nalee pipes over a layered-noise landscape, after Matt DesLauriers' Serac:
+ * strokes trace a 3D terrain along its slope and hide behind its hills.
+ *
+ * A height field is summed from three seeded noise layers (broad hills, ridged
+ * mid-scale ridges, fine detail) plus a few emphasised peaks, then quantised to
+ * whole lattice levels. The lattice is only the terrain's skin: the top cell of
+ * every column, plus the riser cells down to its lowest neighbour's top, so the
+ * skin is six-connected and a walker can climb or drop a step. Each walker is
+ * one long straight stroke: it holds the grid axis nearest the fall line (a
+ * gentle noise flow field where the ground is nearly flat), climbs or drops the
+ * risers on its way, and stops rather than turns. Strokes are laid longest
+ * first; once no long one fits, short stubs and lone balls fill every cell left.
+ *
+ * Colour is elevation, in the PICO-8 palette: five of its hued colours, picked
+ * per seed by a hue sweep (see `config.colour`), take height bands by lightness: dark
+ * low, light high, always. The sweep only chooses which colours a seed gets;
+ * they are sorted by OKLCH lightness, darkest in the basins and lightest on the
+ * peaks (bands split at quantiles of the column heights, so each colour covers
+ * a like share of the ground). Colour is set per cell, so a stroke changes colour as it climbs
+ * through a band edge, halfway between the two cells. Over that, a hillshade:
+ * each cell's colour is lifted or dropped a little in OKLCH lightness by which
+ * way its hill's slope faces the engine's light, so hills get a lit side and a
+ * shaded side without losing their bands.
+ *
+ * Fixed isometric view, cropped like a landscape photograph: the footprint is
+ * larger than the frame, so the terrain runs off the left, right and bottom
+ * edges, and the view is placed on the skyline's highest point near the back,
+ * so ridges and peaks stand against empty sky in the upper part (see `config.view`).
+ * Only columns in or near the frame join the lattice and the ground. The pixel
+ * engine draws cylinders and ball joints into a 540² depth-buffered buffer
+ * shown at 2× with nearest-neighbour sampling (see `config.view`). The ground itself is
+ * solid: one box per column (lit top, two shaded sides) drawn first in a
+ * deeper shade of the darkest band (see `config.colour.darken`), dark enough that the
+ * basin pipes stand out, light enough that its three faces read as three
+ * tones; a hill hides the pipes and ground behind it.
+ * Pipes rest on the box tops, and riser pipes run down the step faces.
+ *
+ * A still image: every stroke is drawn fully grown, once. A reload picks a new
+ * seed, so a new terrain and set of strokes; the palette is always PICO-8.
+ */
+
+/** PICO-8's official names, in index order (as noted in `found.ts`). */
+const PICO8_NAMES = [
+  'black', 'dark-blue', 'dark-purple', 'dark-green', 'brown', 'dark-grey', 'light-grey', 'white',
+  'red', 'orange', 'yellow', 'green', 'blue', 'lavender', 'pink', 'light-peach',
+];
+
+/** The canvas is SIZE² canvas px. */
+const SIZE = 1080;
+
+/** One octave of the height field; its term is `amp × n(x·freq, y·freq)`, n in [-1, 1]. */
+type NoiseLayer = {
+  name: string;
+  /** Cycles per lattice cell. */
+  freq: number;
+  amp: number;
+  /** Ridged: 1 − 2|n|, sharp crests along the noise's zero lines. */
+  ridged: boolean;
+  /** Noise-space offset so layers sharing the seeded noise don't correlate. */
+  offset: number;
+};
+
+type PeakLayer = {
+  count: number;
+  /** Gaussian radius in cells. */
+  radius: number;
+  amp: number;
+  /** Peaks keep this many cells away from the edge. */
+  inset: number;
+};
+
+/**
+ * Every tuneable value, grouped as the pane shows them. Changing a group
+ * rebuilds from its stage on: terrain → view → strokes → colour → draw (see
+ * `rebuild` in the sketch).
+ */
+const config = {
+  /** Seeds the terrain, the strokes and the colour draws. */
+  seed: '',
+  /**
+   * Cells per density-1 cell: the same hills, in the same places and at the
+   * same size in the frame, drawn with more, smaller cells and strokes. Every
+   * other value keeps meaning "at density 1"; `densityScale` applies it when
+   * the stages are built.
+   */
+  density: 1,
+  terrain: {
+    /**
+     * Columns along x and y of the ground plane. Larger than the frame: at the
+     * default zoom the frame is ~47 cells wide, and the footprint must reach
+     * past its left, right and bottom edges wherever the skyline anchor lands.
+     */
+    grid: 80,
+    /** Height levels: the lattice is grid × grid × levels. */
+    levels: 16,
+    /** The ground's far-edge skirt runs down to this level, so the block reads as solid. */
+    base: -1.5,
+    /** Summed in height units, then the total is stretched to the lattice levels. */
+    layers: [
+      { name: 'hills', freq: 0.045, amp: 1, ridged: false, offset: 0 },
+      { name: 'ridges', freq: 0.09, amp: 0.35, ridged: true, offset: 37.1 },
+      { name: 'detail', freq: 0.22, amp: 0.14, ridged: false, offset: 71.3 },
+    ] as NoiseLayer[],
+    // 24 is 3 peaks per 28 × 28 columns at grid 80
+    peaks: { count: 24, radius: 3.2, amp: 0.9, inset: 5 } as PeakLayer,
+  },
+  strokes: {
+    /** Walkers spawned at the start, and after every walker has stopped. */
+    walkers: 1,
+    respawn: 1,
+    /** Share of the skin to cover; 1 fills every cell with stubs and lone balls at the end. */
+    fill: 1,
+    /** Gradient (levels per cell) at which the slope fully takes over from the flow field. */
+    flat: 0.35,
+    /** Flow-field frequency (cycles per cell). */
+    flowFreq: 0.04,
+    /**
+     * Hysteresis on the heading: a stroke holds its grid axis until the other
+     * axis's share of the wanted direction is this many times larger (1 would end
+     * it the moment the fall line passes 45°; 1.3 lets it ride to ~52°).
+     */
+    hold: 1.3,
+    /** In cells; ~5 buffer px across at the default zoom. Joints and caps match. */
+    pipeRadius: 0.22,
+  },
+  /**
+   * The height bands' colours come off a hue sweep, like `slashes.ts`: a start
+   * hue stepped round the wheel by a fixed offset per band, each target matched
+   * to the nearest unused PICO-8 colour by OKLCH hue. The sweep picks the set;
+   * the band order is by lightness (see `pico8Palette`). Band 0 is the basins.
+   */
+  colour: {
+    bands: 5,
+    /** Start hue drawn per seed, or pinned to `startHue`. */
+    seededHue: true,
+    startHue: 0,
+    /** Step drawn per seed from `steps` with a seeded sign, or pinned to `step` (signed). */
+    seededStep: true,
+    step: 45,
+    /** Degrees per band the seed picks from, comma separated. */
+    steps: '30, 45, 60, 72',
+    /** OKLCH chroma below which a colour's hue means nothing: black, the greys, white. */
+    minChroma: 0.04,
+    /**
+     * PICO-8 colours never picked, though hued: dark-blue (1, L 0.30) is so
+     * dark that, as band 0, no deeper shade of it keeps the ground's three faces apart.
+     */
+    exclude: Object.fromEntries(PICO8_NAMES.map((name, i) => [name, i === 1])) as Record<string, boolean>,
+    /** A band pushed further than this from its target by the no-duplicates rule is logged. */
+    warnDegrees: 40,
+    /**
+     * The solid ground's base: a deeper shade of the seed's darkest band (band
+     * 0), same OKLCH hue and chroma, `darken` lower in L, so the basin pipes
+     * stand out on it and it changes with the palette. The engine ramp shades a
+     * box's top ×1–1.1 (warm) and its sides ×0.84 and ×0.62 pulled toward a navy
+     * cool tone; below about L 0.3 the sides merge with each other and with that
+     * navy. So L never goes under `minL`.
+     */
+    darken: 0.12,
+    minL: 0.3,
+    /** Hillshade: gradient reach in cells, so slopes are read at hill scale, not cell noise. */
+    shadeReach: 2,
+    /** Slope (levels per cell) toward or away from the light that gets the full shift. */
+    shadeFull: 0.5,
+    /** Steps either side of flat, and the OKLCH lightness of one step (±0.06 L in all). */
+    shadeSteps: 3,
+    shadeStep: 0.02,
+    /** Draw the solid ground boxes. */
+    ground: true,
+  },
+  view: {
+    /** Buffer px per cell: 23 canvas px at pixel 2, pipes ~5 buffer px across. */
+    cell: 11.5,
+    /**
+     * Where the skyline's highest point sits in the frame, as shares of the
+     * buffer from the left and from the top. The rest of the skyline falls away.
+     */
+    peakX: 0.65,
+    peakY: 0.35,
+    /** Canvas pixels per buffer pixel; SIZE is divisible by every option. */
+    pixel: 2,
+  },
+};
+
+/** The density slider's range; the effective density is also held by `densityScale`. */
+const DENSITY = { min: 0.5, max: 3 };
+/**
+ * Limits on the dense lattice, so a rebuild plus draw stays within about two
+ * seconds. Build time follows columns² × levels (measured in headless
+ * Chromium, seed 424242: 0.78 M ≈ 0.4 s, 2.6 M ≈ 1.1 s, 4.1 M ≈ 1.9 s,
+ * 8 M ≈ 2.6 s). Density 1 at the largest footprint and levels is 1.2 M, so it
+ * is never held.
+ */
+const MAX_SIDE = 240;
+const MAX_VOLUME = 4.2e6;
+
+/** The footprint and levels a build runs at, the cells per density-1 cell, and whether the density was held. */
+type DensityScale = { k: number; grid: number; levels: number; held: boolean };
+
+/**
+ * The dense lattice for `config.density`. The footprint becomes
+ * round((grid − 1) · d) + 1 columns, so its first and last columns stay on
+ * the density-1 footprint's corners and `k = (dense grid − 1) / (grid − 1)` is
+ * exact: dense column x is density-1 column x / k. The height is stretched by
+ * the same k (not a separately rounded level count), so hills keep their
+ * proportions; levels is whatever the stretched height needs. The density is
+ * lowered, 0.01 at a time, until the lattice fits MAX_SIDE and MAX_VOLUME.
+ */
+function densityScale(): DensityScale {
+  const { grid, levels } = config.terrain;
+  const at = (d: number): DensityScale => {
+    const dense = Math.max(2, Math.round((grid - 1) * d) + 1);
+    const k = (dense - 1) / (grid - 1);
+    return { k, grid: dense, levels: Math.round((levels - 1) * k) + 1, held: false };
+  };
+  const wanted = Math.min(Math.max(config.density, DENSITY.min), DENSITY.max);
+  let d = wanted;
+  let s = at(d);
+  while (d > 1 && (s.grid > MAX_SIDE || s.grid * s.grid * s.levels > MAX_VOLUME)) s = at((d -= 0.01));
+  return { ...s, held: d < wanted };
+}
+
+function terrainOf(darkestHex: string): string {
+  const c = oklch(darkestHex)!;
+  const { darken, minL } = config.colour;
+  const l = Math.max(c.l - darken, minL);
+  return formatHex(clampRgb({ ...c, l }));
+}
+
+/**
+ * The empty background behind the terrain: pale (L 0.93) behind a dark
+ * terrain, dark (L 0.16) behind a light one, tinted with the terrain's hue, so
+ * the silhouette and ridge lines read against it.
+ */
+function backTone(terrainHex: string): string {
+  const g = oklch(terrainHex)!;
+  const [l, c] = g.l < 0.5 ? [0.93, 0.012] : [0.16, 0.02];
+  return formatHex(clampRgb({ mode: 'oklch' as const, l, c, h: g.h ?? 0 }));
+}
+
+const hueGap = (a: number, b: number): number => {
+  const d = Math.abs(a - b) % 360;
+  return Math.min(d, 360 - d);
+};
+
+/** The allowed hue steps, parsed from `config.colour.steps`; 45 if none parse. */
+function stepList(): number[] {
+  const steps = config.colour.steps
+    .split(/[\s,]+/)
+    .map(Number)
+    .filter((v) => v !== 0 && Number.isFinite(v));
+  return steps.length ? steps : [45];
+}
+
+/** The seed's three colour draws: start hue, step pick and step sign, as raw rng values. */
+type ColourDraws = [number, number, number];
+
+type Palette = {
+  bandHex: string[];
+  terrainHex: string;
+  /** Band colours as `<index> <name>` for the pane. */
+  bandNames: string[];
+};
+
+/**
+ * The PICO-8 bands: the hue sweep picks the nearest unused hued colour per
+ * target, then the picks are sorted by OKLCH lightness, ascending (ties by
+ * PICO-8 index), so band 0, the basins, is the darkest and the peaks the
+ * lightest: dark low, light high, always. The terrain is a deeper shade of
+ * band 0 (see `config.colour.darken`).
+ *
+ * The draws are taken as raw values once per seed, and turned into the start
+ * hue and step here exactly as `rng.range(0, 360)`, `rng.pick(steps)` and
+ * `rng.sign()` would, so colour changes never re-run the terrain.
+ */
+function pico8Palette(draws: ColourDraws): Palette {
+  const cfg = config.colour;
+  const steps = stepList();
+  const start = cfg.seededHue ? draws[0] * 360 : cfg.startHue;
+  const step = cfg.seededStep
+    ? steps[Math.floor(draws[1] * steps.length)] * (draws[2] > 0.5 ? 1 : -1)
+    : cfg.step;
+  const hued = pico8
+    .map((hex, index) => ({ hex, index, c: oklch(hex)! }))
+    .filter((p) => p.c.c >= cfg.minChroma && !cfg.exclude[PICO8_NAMES[p.index]]);
+  if (hued.length === 0) hued.push({ hex: pico8[7], index: 7, c: oklch(pico8[7])! });
+  // never more bands than colours left to pick
+  const bandCount = Math.min(cfg.bands, hued.length);
+  if (bandCount < cfg.bands) {
+    console.warn(`serac-pipes: only ${hued.length} colours can be picked, so ${bandCount} bands`);
+  }
+  const taken = new Set<number>();
+  const targets: number[] = [];
+  const picks = Array.from({ length: bandCount }, (_, i) => {
+    const target = (((start + i * step) % 360) + 360) % 360;
+    targets.push(target);
+    const pick = hued
+      .filter((p) => !taken.has(p.index))
+      .reduce((best, p) => (hueGap(p.c.h ?? 0, target) < hueGap(best.c.h ?? 0, target) ? p : best));
+    taken.add(pick.index);
+    const off = hueGap(pick.c.h ?? 0, target);
+    if (off > cfg.warnDegrees) {
+      console.warn(`serac-pipes band ${i}: ${PICO8_NAMES[pick.index]} is ${off.toFixed(0)}° from its target ${target.toFixed(0)}°`);
+    }
+    return pick;
+  });
+  // dark low, light high: band order is lightness, never sweep order
+  const bands = [...picks].sort((a, b) => a.c.l - b.c.l || a.index - b.index);
+  const bandHex = bands.map((p) => p.hex);
+  console.log(
+    'serac-pipes hue sweep: start', start.toFixed(1), 'step', step,
+    'targets', targets.map((t) => t.toFixed(0)).join(' '),
+    'picks', picks.map((p) => `${p.index} ${PICO8_NAMES[p.index]}`).join(', '),
+  );
+  console.log(
+    'serac-pipes bands, basins → peaks, by OKLCH L:',
+    bands.map((p) => `${p.index} ${PICO8_NAMES[p.index]} (L ${p.c.l.toFixed(3)})`).join(', '),
+  );
+  const terrainHex = terrainOf(bandHex[0]);
+  console.log('serac-pipes terrain', terrainHex, `L ${oklch(terrainHex)!.l.toFixed(3)}`);
+  logColors([terrainHex, ...bandHex]);
+  const bandNames = bands.map((p) => `${p.index} ${PICO8_NAMES[p.index]} ${p.hex}`);
+  return { bandHex, terrainHex, bandNames };
+}
+
+/**
+ * Render-only override: `VITE_PIPES_SEED=<seed>` pins the seed (terrain and
+ * pipes), so renders can compare the same landscape.
+ */
+const frozenSeed: string | undefined = import.meta.env.VITE_PIPES_SEED || undefined;
+
+/**
+ * Render-only override: `VITE_PIPES_CONFIG='{"colour":{"bands":7}}'` merges
+ * into `config` at load (objects key by key, arrays by index), so `cloud:render`
+ * can show pane settings without the pane.
+ */
+function mergeInto(into: Record<string, unknown>, from: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(from)) {
+    const here = into[key];
+    if (value && typeof value === 'object' && here && typeof here === 'object') {
+      mergeInto(here as Record<string, unknown>, value as Record<string, unknown>);
+    } else if (key in into) {
+      into[key] = value;
+    }
+  }
+}
+if (import.meta.env.VITE_PIPES_CONFIG) mergeInto(config, JSON.parse(import.meta.env.VITE_PIPES_CONFIG));
+
+type Terrain = {
+  /** Columns per side and height levels it was built at (dense: see `densityScale`). */
+  grid: number;
+  levels: number;
+  /** Dense cells per density-1 cell. */
+  k: number;
+  /** Continuous height in lattice levels, per column (x + grid × y). */
+  height: Float32Array;
+  /** Quantised top level per column. */
+  top: Int32Array;
+  /**
+   * The tops a density-1 build has (its own grid, stretch and rounding), which
+   * the band edges are taken from so they stay put at any density; `top` at k 1.
+   */
+  top1: Int32Array;
+  /** Height gradient in levels per cell, per column. */
+  gx: Float32Array;
+  gy: Float32Array;
+};
+
+type Pipe = {
+  /** Drawn points in world space, centred on the origin. */
+  points: Vec3[];
+  /** Colour of each point. */
+  colors: Color[];
+};
+
+/** A lattice cell's position. */
+type Cell = { x: number; y: number; z: number };
+
+/** One primitive to draw: a cylinder from a to b, or a ball at a (b === a). */
+type Stroke = { a: Vec3; b: Vec3; color: Color; depth: number; ball: boolean };
+
+type Frame = { scale: number; originX: number; originY: number };
+
+export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
+  const pane = new Pane({ title: 'serac-pipes' }) as any;
+  pane.element.parentElement.style.zIndex = '1';
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      pane.dispose();
+      wrap.dispose();
+    });
+    import.meta.hot.accept(() => wrap.hotReload());
+  }
+  import.meta.hot?.on('mcp:export', () => { props.exportFrame(); });
+
+  config.seed = frozenSeed ?? Random.getRandomSeed();
+  /** What the pane shows read-only. */
+  const info = { bands: '', terrain: '', drawMs: 0, buildMs: 0, density: '', pipePx: 0 };
+  canvas.style.imageRendering = 'pixelated';
+
+  // Each stage's output; a change rebuilds from its stage on (see `rebuild`).
+  let terrain: Terrain;
+  let draws: ColourDraws;
+  let frame: Frame;
+  let visible: Uint8Array;
+  let buffer: HTMLCanvasElement;
+  let target: PixelTarget;
+  let lattice: Lattice;
+  let walkers: Walker3[];
+  let palette: Palette;
+  let pipes: Pipe[];
+  let groundColor: Color;
+  let bg: ReturnType<typeof rgb>;
+
+  /** Terrain stage: the height field, and the seed's colour draws. */
+  function buildTerrainStage() {
+    console.log('serac-pipes seed', config.seed);
+    const rng = Random.createRandom(config.seed);
+    // the draw that once picked the palette, kept so each seed keeps its landscape
+    rng.value();
+    const scale = densityScale();
+    terrain = buildTerrain(rng, scale);
+    info.density = `${terrain.k.toFixed(3)} (${terrain.grid}² × ${terrain.levels})${scale.held ? ' held' : ''}`;
+    // the strokes draw nothing from `rng`, so these are the values the sweep has always used
+    draws = [rng.value(), rng.value(), rng.value()];
+  }
+
+  /** View stage: the frame, the columns it shows, and a buffer of the right size. */
+  function buildViewStage() {
+    const size = SIZE / config.view.pixel;
+    ({ frame, visible } = viewFrame(terrain, size));
+    info.pipePx = 2 * config.strokes.pipeRadius * frame.scale;
+    buffer = document.createElement('canvas');
+    target = createTarget({
+      width: size,
+      height: size,
+      scale: frame.scale,
+      originX: frame.originX,
+      originY: frame.originY,
+      canvas: buffer,
+    });
+  }
+
+  /** Stroke stage: the walkers on the in-frame skin. */
+  function buildStrokeStage() {
+    ({ lattice, walkers } = growStrokes(terrain, visible, config.seed));
+  }
+
+  /** Colour stage: the bands, the hillshade, and each pipe's drawn points and colours. */
+  function buildColourStage() {
+    palette = pico8Palette(draws);
+    const { bandHex, terrainHex } = palette;
+    const bandOf = heightBands(terrain, visible, bandHex.length);
+    const lit = hillshade(terrain);
+    const shaded = new Map<string, Color>();
+    const colorOf = (n: Node3): Color => {
+      const hex = bandHex[bandOf(n)];
+      const step = lit[n.x + terrain.grid * n.y];
+      const key = `${hex}${step}`;
+      let c = shaded.get(key);
+      if (!c) {
+        c = hexColor(shiftLightness(hex, step * config.colour.shadeStep));
+        shaded.set(key, c);
+      }
+      return c;
+    };
+    info.bands = palette.bandNames.join('\n');
+    info.terrain = terrainHex;
+    pipes = walkers.map((w) => toPipe(w, lattice, terrain, colorOf));
+    console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
+    groundColor = hexColor(terrainHex);
+    const backColor = hexColor(backTone(terrainHex));
+    bg = rgb(backColor[0], backColor[1], backColor[2]);
+  }
+
+  const stages = [buildTerrainStage, buildViewStage, buildStrokeStage, buildColourStage];
+  type Stage = 'terrain' | 'view' | 'strokes' | 'colour' | 'draw';
+  const order: Stage[] = ['terrain', 'view', 'strokes', 'colour', 'draw'];
+  /** Re-runs `from` and every later stage; 'draw' only redraws. */
+  function rebuild(from: Stage) {
+    const t0 = performance.now();
+    stages.slice(order.indexOf(from)).forEach((build) => build());
+    info.buildMs = Math.round(performance.now() - t0);
+    console.log('serac-pipes build ms', info.buildMs, 'from', from);
+  }
+  rebuild('terrain');
+
+  /**
+   * Every pipe as primitives. Each step between cells is one piece, split in
+   * half where its two cells differ in colour; consecutive pieces on the same
+   * axis and in the same colour merge into one cylinder. Balls go at the
+   * pipe's start, each turn and the end, so a lone cell is just its ball; a
+   * colour change on a straight run needs none, since the flat ends meet.
+   */
+  function strokes(): Stroke[] {
+    const out: Stroke[] = [];
+    const add = (a: Vec3, b: Vec3, color: Color, ball: boolean) =>
+      out.push({ a, b, color, ball, depth: project(target, ...a).d + project(target, ...b).d });
+    const axis = (a: Vec3, b: Vec3) =>
+      `${Math.sign(b[0] - a[0])},${Math.sign(b[1] - a[1])},${Math.sign(b[2] - a[2])}`;
+    for (const { points, colors } of pipes) {
+      add(points[0], points[0], colors[0], true);
+      const pieces: { a: Vec3; b: Vec3; color: Color }[] = [];
+      for (let i = 1; i < points.length; i++) {
+        const [p, q, cp, cq] = [points[i - 1], points[i], colors[i - 1], colors[i]];
+        if (cp === cq) {
+          pieces.push({ a: p, b: q, color: cp });
+          continue;
+        }
+        const m: Vec3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
+        pieces.push({ a: p, b: m, color: cp }, { a: m, b: q, color: cq });
+      }
+      if (pieces.length === 0) continue;
+      let run = { ...pieces[0] };
+      for (let i = 1; i < pieces.length; i++) {
+        const next = pieces[i];
+        const turn = axis(run.a, run.b) !== axis(next.a, next.b);
+        if (!turn && next.color === run.color) {
+          run.b = next.b;
+          continue;
+        }
+        add(run.a, run.b, run.color, false);
+        if (turn) add(run.b, run.b, next.color, true);
+        run = { ...next };
+      }
+      add(run.a, run.b, run.color, false);
+      add(run.b, run.b, run.color, true);
+    }
+    return out;
+  }
+
+  /**
+   * Occlusion cull: true when every depth-buffer pixel under the stroke's
+   * screen box is already nearer than the stroke's nearest point, or the box
+   * is off the buffer. Exact: the box covers every pixel `cylinder` or
+   * `sphere` could touch.
+   */
+  function hidden({ a, b }: Stroke): boolean {
+    const { width: W, height: H, zb } = target;
+    const pa = project(target, ...a);
+    const pb = project(target, ...b);
+    const rp = config.strokes.pipeRadius * frame.scale + 1;
+    const x0 = Math.max(0, Math.floor(Math.min(pa.sx, pb.sx) - rp));
+    const x1 = Math.min(W - 1, Math.ceil(Math.max(pa.sx, pb.sx) + rp));
+    const y0 = Math.max(0, Math.floor(Math.min(pa.sy, pb.sy) - rp));
+    const y1 = Math.min(H - 1, Math.ceil(Math.max(pa.sy, pb.sy) + rp));
+    const near = Math.max(pa.d, pb.d) + config.strokes.pipeRadius;
+    for (let iy = y0; iy <= y1; iy++) {
+      for (let ix = x0; ix <= x1; ix++) if (zb[iy * W + ix] < near) return false;
+    }
+    return true;
+  }
+
+  /** Draws the strokes nearest first, so the depth buffer can cull hidden ones. */
+  function drawPipes() {
+    const list = strokes().sort((p, q) => q.depth - p.depth);
+    for (const stroke of list) {
+      if (hidden(stroke)) continue;
+      if (stroke.ball) sphere(target, ...stroke.a, config.strokes.pipeRadius, stroke.color);
+      else cylinder(target, stroke.a, stroke.b, config.strokes.pipeRadius, stroke.color);
+    }
+  }
+
+  // ─── Pane ────────────────────────────────────────────────────────────────────
+
+  // React to the editable inputs only, once a drag settles: the read-only
+  // monitors poll, and a pane-wide 'change' listener would hear them too.
+  const onInput = (binding: any, from: Stage) =>
+    binding.on('change', (ev: { last?: boolean }) => {
+      if (ev.last === false) return;
+      if (!config.seed.trim()) {
+        config.seed = Random.getRandomSeed();
+        pane.refresh();
+      }
+      rebuild(from);
+      props.render();
+    });
+  type Options = Record<string, unknown>;
+  const bind = (folder: any, obj: object, key: string, from: Stage, opts: Options = {}) =>
+    onInput(folder.addBinding(obj, key, opts), from);
+
+  // density rebuilds everything; the other sliders keep their density-1 meaning
+  bind(pane, config, 'density', 'terrain', { min: DENSITY.min, max: DENSITY.max, step: 0.05 });
+
+  const seedFolder = pane.addFolder({ title: 'Seed' });
+  bind(seedFolder, config, 'seed', 'terrain');
+  seedFolder.addButton({ title: 'New seed' }).on('click', () => {
+    config.seed = Random.getRandomSeed();
+    pane.refresh();
+    rebuild('terrain');
+    props.render();
+  });
+
+  // Sizes are clamped here: grid 160 at the smallest zoom puts every column in
+  // frame (~25k boxes, ~50k skin cells), about as far as a redraw stays under a few seconds.
+  const terrainFolder = pane.addFolder({ title: 'Terrain', expanded: false });
+  const t = config.terrain;
+  bind(terrainFolder, t, 'grid', 'terrain', { min: 24, max: 160, step: 1, label: 'footprint' });
+  bind(terrainFolder, t, 'levels', 'terrain', { min: 2, max: 48, step: 1, label: 'height levels' });
+  bind(terrainFolder, t, 'base', 'view', { min: -8, max: 0, step: 0.5, label: 'skirt base' });
+  for (const layer of t.layers) {
+    const f = terrainFolder.addFolder({ title: layer.name });
+    bind(f, layer, 'freq', 'terrain', { min: 0.005, max: 0.5, step: 0.005, label: 'scale (cyc/cell)' });
+    bind(f, layer, 'amp', 'terrain', { min: 0, max: 2, step: 0.01, label: 'strength' });
+    bind(f, layer, 'ridged', 'terrain');
+  }
+  const peaksFolder = terrainFolder.addFolder({ title: 'peaks' });
+  bind(peaksFolder, t.peaks, 'count', 'terrain', { min: 0, max: 100, step: 1 });
+  bind(peaksFolder, t.peaks, 'radius', 'terrain', { min: 0.5, max: 12, step: 0.1, label: 'radius (cells)' });
+  bind(peaksFolder, t.peaks, 'amp', 'terrain', { min: 0, max: 3, step: 0.05, label: 'strength' });
+  bind(peaksFolder, t.peaks, 'inset', 'terrain', { min: 0, max: 20, step: 1, label: 'edge inset' });
+
+  const strokeFolder = pane.addFolder({ title: 'Strokes', expanded: false });
+  const st = config.strokes;
+  bind(strokeFolder, st, 'walkers', 'strokes', { min: 1, max: 16, step: 1, label: 'start walkers' });
+  bind(strokeFolder, st, 'respawn', 'strokes', { min: 1, max: 16, step: 1 });
+  bind(strokeFolder, st, 'fill', 'strokes', { min: 0.05, max: 1, step: 0.01 });
+  bind(strokeFolder, st, 'flat', 'strokes', { min: 0.01, max: 2, step: 0.01, label: 'slope takes over' });
+  bind(strokeFolder, st, 'flowFreq', 'strokes', { min: 0.005, max: 0.3, step: 0.005, label: 'flow scale' });
+  bind(strokeFolder, st, 'hold', 'strokes', { min: 1, max: 4, step: 0.05, label: 'heading hold' });
+  // the frame search and the riser faces use the radius, so it rebuilds the view
+  bind(strokeFolder, st, 'pipeRadius', 'view', { min: 0.05, max: 0.5, step: 0.01, label: 'pipe radius' });
+
+  const colourFolder = pane.addFolder({ title: 'Colour', expanded: false });
+  const c = config.colour;
+  bind(colourFolder, c, 'bands', 'colour', { min: 1, max: 12, step: 1 });
+  bind(colourFolder, c, 'seededHue', 'colour', { label: 'hue per seed' });
+  bind(colourFolder, c, 'startHue', 'colour', { min: 0, max: 360, step: 1, label: 'start hue' });
+  bind(colourFolder, c, 'seededStep', 'colour', { label: 'step per seed' });
+  bind(colourFolder, c, 'step', 'colour', { min: -180, max: 180, step: 1, label: 'pinned step' });
+  bind(colourFolder, c, 'steps', 'colour', { label: 'seed steps' });
+  bind(colourFolder, c, 'minChroma', 'colour', { min: 0, max: 0.2, step: 0.005, label: 'chroma cut-off' });
+  const excludeFolder = colourFolder.addFolder({ title: 'exclude', expanded: false });
+  PICO8_NAMES.forEach((name, i) => bind(excludeFolder, c.exclude, name, 'colour', { label: `${i} ${name}` }));
+  bind(colourFolder, c, 'darken', 'colour', { min: 0, max: 0.5, step: 0.01, label: 'terrain darken' });
+  bind(colourFolder, c, 'minL', 'colour', { min: 0, max: 0.9, step: 0.01, label: 'terrain floor L' });
+  bind(colourFolder, c, 'shadeSteps', 'colour', { min: 0, max: 6, step: 1, label: 'shade steps' });
+  bind(colourFolder, c, 'shadeStep', 'colour', { min: 0, max: 0.08, step: 0.005, label: 'shade per step' });
+  bind(colourFolder, c, 'shadeFull', 'colour', { min: 0.05, max: 2, step: 0.05, label: 'full-shade slope' });
+  bind(colourFolder, c, 'shadeReach', 'colour', { min: 1, max: 8, step: 1, label: 'shade reach' });
+  bind(colourFolder, c, 'ground', 'draw');
+
+  const viewFolder = pane.addFolder({ title: 'View', expanded: false });
+  const v = config.view;
+  bind(viewFolder, v, 'cell', 'view', { min: 4, max: 40, step: 0.5, label: 'px per cell' });
+  bind(viewFolder, v, 'peakX', 'view', { min: 0, max: 1, step: 0.01, label: 'peak across' });
+  bind(viewFolder, v, 'peakY', 'view', { min: 0, max: 1, step: 0.01, label: 'peak down' });
+  bind(viewFolder, v, 'pixel', 'view', {
+    label: 'buffer scale',
+    options: { '1×': 1, '2×': 2, '3×': 3, '4×': 4, '5×': 5, '6×': 6 },
+  });
+
+  const readout = pane.addFolder({ title: 'Readout' });
+  readout.addBinding(info, 'bands', { readonly: true, multiline: true, rows: 6, label: 'bands low→high' });
+  readout.addBinding(info, 'terrain', { readonly: true });
+  readout.addBinding(info, 'density', { readonly: true, label: 'density (lattice)' });
+  // pipes thin as density rises: lower the buffer scale when this gets small
+  readout.addBinding(info, 'pipePx', { readonly: true, label: 'pipe px', format: (x: number) => x.toFixed(1) });
+  readout.addBinding(info, 'buildMs', { readonly: true, label: 'build ms', format: (x: number) => x.toFixed(0) });
+  readout.addBinding(info, 'drawMs', { readonly: true, label: 'draw ms', format: (x: number) => x.toFixed(0) });
+
+  wrap.render = ({ width, height }: SketchProps) => {
+    const t0 = performance.now();
+    clear(target, bg);
+    if (config.colour.ground) drawGround(target, terrain, visible, groundColor);
+    drawPipes();
+    shadeEdges(target);
+    present(target);
+    info.drawMs = Math.round(performance.now() - t0);
+    console.log('serac-pipes draw ms', info.drawMs);
+
+    context.imageSmoothingEnabled = false;
+    context.drawImage(buffer, 0, 0, width, height);
+  };
+};
+
+const smoothstep = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * The height field: each noise layer's term and the peaks' term per column,
+ * summed and stretched to [0, levels − 1]; the gradient is a central
+ * difference on the stretched field.
+ */
+function buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Terrain {
+  const { layers, peaks } = config.terrain;
+  const n = grid * grid;
+  // Noise, peaks and the stretch are all in density-1 cells and levels: dense
+  // column x samples the field at x / k (not freq / k, which would also scale
+  // the layer offsets and slide the hills), so the seed's draws and the hills
+  // are the same at every density.
+  const grid1 = config.terrain.grid;
+  // an inset past the middle would leave no room: peaks then sit anywhere
+  const inset = Math.min(peaks.inset, (grid1 - 1) / 2);
+  const span = grid1 - 1 - 2 * inset;
+  const peakAt = Array.from({ length: peaks.count }, () => [
+    inset + rng.value() * span,
+    inset + rng.value() * span,
+  ]);
+  /** The summed terms at density-1 coordinates (fx, fy). */
+  const rawAt = (fx: number, fy: number): number => {
+    const terms = layers.map((l) => {
+      const v = rng.noise2D(fx + l.offset, fy + l.offset, l.freq);
+      return l.amp * (l.ridged ? 1 - 2 * Math.abs(v) : v);
+    });
+    let bump = 0;
+    for (const [px, py] of peakAt)
+      bump += Math.exp(-((fx - px) ** 2 + (fy - py) ** 2) / (2 * peaks.radius ** 2));
+    terms.push(peaks.amp * bump);
+    return terms.reduce((a, b) => a + b, 0);
+  };
+  /** Each column's raw sum, and its height stretched to `stretch` levels. */
+  const field = (side: number, scale: number, stretch: number) => {
+    const raw = new Float32Array(side * side);
+    for (let y = 0; y < side; y++) {
+      for (let x = 0; x < side; x++) raw[x + side * y] = rawAt(x / scale, y / scale);
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const h of raw) {
+      lo = Math.min(lo, h);
+      hi = Math.max(hi, h);
+    }
+    return raw.map((h) => ((h - lo) / (hi - lo || 1)) * stretch);
+  };
+  // stretched by k like the footprint, so slopes (levels per cell) keep their value
+  const height = field(grid, k, (config.terrain.levels - 1) * k);
+  const top = Int32Array.from(height, Math.round);
+  const top1 = k === 1 ? top : Int32Array.from(field(grid1, 1, config.terrain.levels - 1), Math.round);
+  const at = (x: number, y: number) =>
+    height[Math.min(grid - 1, Math.max(0, x)) + grid * Math.min(grid - 1, Math.max(0, y))];
+  const gx = new Float32Array(n);
+  const gy = new Float32Array(n);
+  for (let y = 0; y < grid; y++) {
+    for (let x = 0; x < grid; x++) {
+      gx[x + grid * y] = (at(x + 1, y) - at(x - 1, y)) / 2;
+      gy[x + grid * y] = (at(x, y + 1) - at(x, y - 1)) / 2;
+    }
+  }
+  return { grid, levels, k, height, top, top1, gx, gy };
+}
+
+/**
+ * The skin: a column's top cell, plus its riser down to the lowest in-bounds
+ * neighbour's top. Going down to (not above) that top is what keeps the skin
+ * six-connected: the lowest riser cell sits beside the neighbour's top cell.
+ */
+function onSkin(terrain: Terrain, x: number, y: number, z: number): boolean {
+  const { grid } = terrain;
+  const top = terrain.top[x + grid * y];
+  if (z > top) return false;
+  let low = top;
+  if (x > 0) low = Math.min(low, terrain.top[x - 1 + grid * y]);
+  if (x < grid - 1) low = Math.min(low, terrain.top[x + 1 + grid * y]);
+  if (y > 0) low = Math.min(low, terrain.top[x + grid * (y - 1)]);
+  if (y < grid - 1) low = Math.min(low, terrain.top[x + grid * (y + 1)]);
+  return z >= low;
+}
+
+/** A stroke's fixed plan heading (one grid axis, one way) and its sense on the slope. */
+type StrokePlan = {
+  /** +1 climbs the fall line, −1 descends it. */
+  sign: number;
+  dx: number;
+  dy: number;
+};
+
+/**
+ * Grows the strokes: Nalee walkers on the skin, one at a time, each holding a
+ * single plan heading for as long as it can.
+ *
+ * - Heading: the grid axis nearest the direction a stroke wants at its start
+ *   (the signed fall line, eased into a flow field on nearly flat ground), held
+ *   with hysteresis (`cfg.hold`); the stroke ends where the wanted direction
+ *   has swung to the other axis, never bends onto it.
+ * - Risers are part of the stroke: a walker steps up or down its own column
+ *   until the column ahead can be entered, so climbing and dropping a level
+ *   are not turns.
+ * - Ending: when neither the cell ahead nor the riser step is free, or the
+ *   ground runs out, the stroke stops. The sketch drives the ticks and retires
+ *   the walker before its next step (the steer hook can only rank moves, and a
+ *   walker with a free neighbour always takes one).
+ * - Seeding: the system draws spawns with `random.pick(lattice.free)`; the
+ *   random source given here answers that one call with the free cell (and
+ *   sense) whose stroke would run longest on the current lattice, ties broken
+ *   by the seeded stream. So strokes are laid longest first; the fill runs to
+ *   every cell, ending on short straight stubs and lone balls in the gaps.
+ */
+function growStrokes(
+  terrain: Terrain,
+  visible: Uint8Array,
+  seed: string,
+): { lattice: Lattice; walkers: Walker3[] } {
+  const { grid, levels } = terrain;
+  const cfg = config.strokes;
+  // the flow field reads the seed's noise, which no draw from the stream moves
+  const rng = Random.createRandom(seed);
+  const lattice = createLattice(
+    grid,
+    grid,
+    levels,
+    (x, y, z) => visible[x + grid * y] === 1 && onSkin(terrain, x, y, z),
+  );
+  const topAt = (x: number, y: number): number =>
+    x < 0 || y < 0 || x >= grid || y >= grid ? -1 : terrain.top[x + grid * y];
+
+  // per column: the fall-line part (scaled by the slope weight) and the flow
+  // part of the wanted direction; the slope takes over as the ground steepens
+  const fallX = new Float32Array(grid * grid);
+  const fallY = new Float32Array(grid * grid);
+  const flowX = new Float32Array(grid * grid);
+  const flowY = new Float32Array(grid * grid);
+  for (let y = 0; y < grid; y++) {
+    for (let x = 0; x < grid; x++) {
+      const c = x + grid * y;
+      const mag = Math.hypot(terrain.gx[c], terrain.gy[c]);
+      const s = smoothstep(0, cfg.flat, mag);
+      const a = rng.noise2D(x / terrain.k + 113.7, y / terrain.k + 113.7, cfg.flowFreq) * Math.PI;
+      fallX[c] = (s * terrain.gx[c]) / (mag || 1);
+      fallY[c] = (s * terrain.gy[c]) / (mag || 1);
+      flowX[c] = (1 - s) * Math.cos(a);
+      flowY[c] = (1 - s) * Math.sin(a);
+    }
+  }
+
+  /** The plan direction a stroke of this sense wants at (x, y). */
+  function wanted(x: number, y: number, sign: number): [number, number] {
+    const c = x + grid * y;
+    return [sign * fallX[c] + flowX[c], sign * fallY[c] + flowY[c]];
+  }
+
+  function planAt(node: Node3, sign: number): StrokePlan {
+    const [vx, vy] = wanted(node.x, node.y, sign);
+    return Math.abs(vx) >= Math.abs(vy)
+      ? { sign, dx: Math.sign(vx) || 1, dy: 0 }
+      : { sign, dx: 0, dy: Math.sign(vy) || 1 };
+  }
+
+  /** The stroke's next cell from `node`, or null where it ends. */
+  function next(node: Node3, plan: StrokePlan, free: (i: number) => boolean): Node3 | null {
+    const { dx, dy } = plan;
+    const [vx, vy] = wanted(node.x, node.y, plan.sign);
+    if (Math.abs(dx ? vy : vx) > cfg.hold * Math.abs(dx ? vx : vy)) return null;
+    const ahead = topAt(node.x + dx, node.y + dy);
+    if (ahead < 0) return null;
+    // riser first: down to the top ahead, or up our own column while it rises
+    // toward a higher top ahead; otherwise straight on at this level
+    const own = topAt(node.x, node.y);
+    const vz = node.z > ahead ? -1 : node.z < ahead && node.z < own ? 1 : 0;
+    const riser = vz ? indexAt(lattice, node.x, node.y, node.z + vz) : -1;
+    if (riser >= 0 && free(riser)) return lattice.nodes[riser];
+    const on = indexAt(lattice, node.x + dx, node.y + dy, node.z);
+    if (on >= 0 && free(on)) return lattice.nodes[on];
+    return null;
+  }
+
+  /** Cells a stroke from `start` would lay on the lattice as it stands. */
+  function reach(start: Node3, plan: StrokePlan): number {
+    const seen = new Set<number>([start.index]);
+    const free = (i: number) => isFree(lattice, i) && !seen.has(i);
+    let cells = 0;
+    for (let n = next(start, plan, free); n; n = next(n, plan, free)) {
+      seen.add(n.index);
+      cells++;
+    }
+    return cells;
+  }
+
+  const base = Random.createRandom(seed);
+  const plans: StrokePlan[] = [];
+
+  // Lazy greedy: every (cell, sense) start sits in a max-heap on its reach, ties
+  // broken by a seeded key. Reach only shrinks as the lattice fills, so a stored
+  // reach is an upper bound: pop the top, re-measure it, and take it if it still
+  // beats the next stored bound; otherwise push it back with its new reach.
+  const heap = new StartHeap();
+  for (const node of lattice.nodes) {
+    for (const sign of [1, -1]) {
+      const plan = planAt(node, sign);
+      heap.push({ cell: node.index, plan, reach: reach(node, plan), key: base.value() });
+    }
+  }
+  function bestStart(): Start | null {
+    for (let top = heap.pop(); top; top = heap.pop()) {
+      if (!isFree(lattice, top.cell)) continue;
+      top.reach = reach(lattice.nodes[top.cell], top.plan);
+      const rival = heap.peek();
+      if (!rival || StartHeap.before(top, rival)) return top;
+      heap.push(top);
+    }
+    return null;
+  }
+
+  const random: Rng = {
+    value: () => base.value(),
+    getSeed: () => base.getSeed(),
+    pick<T>(items: T[]): T {
+      if ((items as unknown) !== lattice.free) return base.pick(items);
+      // the system only asks while a cell is free, and every free cell has a start
+      const start = bestStart()!;
+      plans.push(start.plan);
+      return start.cell as T;
+    },
+  };
+
+  const steer = ({ walker, node }: SteerContext): number[] => {
+    const n = next(node, plans[walker.id], (i) => isFree(lattice, i));
+    return DIRECTIONS.map((d) =>
+      n && d.x === n.x - node.x && d.y === n.y - node.y && d.z === n.z - node.z ? 1 : 0,
+    );
+  };
+
+  const system = createNalee3dSystem(lattice, {
+    random,
+    fill: cfg.fill,
+    walkerCount: cfg.walkers,
+    respawnCount: cfg.respawn,
+    steer,
+  });
+  while (!system.complete) {
+    system.tick();
+    for (const w of system.walkers) {
+      if (w.state !== 'alive') continue;
+      const tip = lattice.nodes[w.path[w.path.length - 1]];
+      if (!next(tip, plans[w.id], (i) => isFree(lattice, i))) w.state = 'dead';
+    }
+  }
+  return { lattice, walkers: system.walkers };
+}
+
+const toWorld = ({ grid, levels }: Terrain, n: Node3): Vec3 => [
+  n.x - (grid - 1) / 2,
+  n.y - (grid - 1) / 2,
+  n.z - (levels - 1) / 2,
+];
+
+/**
+ * Height bands for `count` colours: band edges at the quantiles of the
+ * visible columns' heights, so each band covers about the same share of the
+ * ground in frame. Returns
+ * a cell → band index (0 = the basins).
+ */
+function heightBands(
+  terrain: Terrain,
+  visible: Uint8Array,
+  count: number,
+): (cell: Cell) => number {
+  // Edges are density-1 levels, from the density-1 tops of the columns in
+  // frame, and a dense level counts as the density-1 level it rounds to: so the
+  // band contours stay where density 1 puts them. (Quantiles of the dense tops
+  // would even out as the levels get finer, and land on a different whole
+  // level, ~10% of the ground, whenever the share at an edge is close.)
+  const { k, grid, top1 } = terrain;
+  const grid1 = Math.round((grid - 1) / k) + 1;
+  // a top cell by its column's own height (rounding a dense level again would
+  // push every half-level column up), a riser cell by its level
+  const level1 = ({ x, y, z }: Cell): number => {
+    const c = x + grid * y;
+    return Math.round(z === terrain.top[c] ? terrain.height[c] / k : z / k);
+  };
+  const inFrame: number[] = [];
+  for (let y = 0; y < grid1; y++) {
+    for (let x = 0; x < grid1; x++) {
+      if (visible[Math.round(x * k) + grid * Math.round(y * k)] === 1) inFrame.push(top1[x + grid1 * y]);
+    }
+  }
+  const sorted = Int32Array.from(inFrame).sort();
+  const edges = Array.from(
+    { length: count - 1 },
+    (_, i) => sorted[Math.floor(((i + 1) / count) * sorted.length)],
+  );
+  return (cell) => {
+    let band = 0;
+    while (band < edges.length && level1(cell) >= edges[band]) band++;
+    return band;
+  };
+}
+
+/**
+ * The hillshade. The engine lights pipes from a camera-space key light
+ * (−0.55, −0.6, 0.58) (screen right, screen down, toward the viewer); taken
+ * into world space through the isometric camera, its horizontal part points
+ * toward +y (and a little −x): the same side `box` lights more strongly.
+ */
+const LIGHT: [number, number] = (() => {
+  const [kr, kd, kv] = [-0.55, -0.6, 0.58];
+  const x = (kr + kd * SIN + kv * COS) / R2;
+  const y = (-kr + kd * SIN + kv * COS) / R2;
+  const m = Math.hypot(x, y);
+  return [x / m, y / m];
+})();
+
+
+/**
+ * Per column, a whole-number shade step in [−steps, steps]: how far the
+ * column's slope (read over ±reach cells) faces toward the light (+) or away
+ * from it (−). Flat ground is 0.
+ */
+function hillshade(terrain: Terrain): Int8Array {
+  const { grid } = terrain;
+  const out = new Int8Array(grid * grid);
+  const { shadeFull: full, shadeSteps: steps } = config.colour;
+  // reach is in density-1 cells; the slope it reads is levels per cell, the same at any density
+  const reach = Math.max(1, Math.round(config.colour.shadeReach * terrain.k));
+  const h = (x: number, y: number) =>
+    terrain.height[Math.min(grid - 1, Math.max(0, x)) + grid * Math.min(grid - 1, Math.max(0, y))];
+  for (let y = 0; y < grid; y++) {
+    for (let x = 0; x < grid; x++) {
+      const gx = (h(x + reach, y) - h(x - reach, y)) / (2 * reach);
+      const gy = (h(x, y + reach) - h(x, y - reach)) / (2 * reach);
+      // the ground faces down its gradient: toward −g
+      const facing = -(gx * LIGHT[0] + gy * LIGHT[1]) / full;
+      out[x + grid * y] = Math.round(Math.max(-1, Math.min(1, facing)) * steps);
+    }
+  }
+  return out;
+}
+
+/** `hex` with its OKLCH lightness moved by `dl`, clamped into sRGB. */
+function shiftLightness(hex: string, dl: number): string {
+  const c = oklch(hex)!;
+  return formatHex(clampRgb({ ...c, l: Math.min(1, Math.max(0, c.l + dl)) }));
+}
+
+/** Top level of a column, or −1 off the grid. */
+const topOf = ({ grid, top }: Terrain, x: number, y: number): number =>
+  x < 0 || y < 0 || x >= grid || y >= grid ? -1 : top[x + grid * y];
+
+/**
+ * Where a cell's pipe is drawn. A top cell sits on its column, centred. A riser
+ * cell (below its column's top) is inside the solid ground, so it moves out to
+ * the step face it climbs or drops: across to the neighbour whose top is at or
+ * below it (the stroke's own axis first, then any side, lowest first), with its
+ * centre one pipe radius off the face.
+ */
+function displayPoint(terrain: Terrain, n: Node3, heading: [number, number] | null): Vec3 {
+  const [wx, wy, wz] = toWorld(terrain, n);
+  if (n.z >= topOf(terrain, n.x, n.y)) return [wx, wy, wz];
+  const sides = heading
+    ? [heading, [-heading[0], -heading[1]]]
+    : NEIGHBOURS;
+  let face: number[] | null = null;
+  for (const pass of heading ? [sides, NEIGHBOURS] : [sides]) {
+    let low = Infinity;
+    for (const [dx, dy] of pass) {
+      const t = topOf(terrain, n.x + dx, n.y + dy);
+      if (t >= 0 && t <= n.z && t < low) {
+        low = t;
+        face = [dx, dy];
+      }
+    }
+    if (face) break;
+  }
+  if (!face) return [wx, wy, wz];
+  const out = 0.5 + config.strokes.pipeRadius;
+  return [wx + face[0] * out, wy + face[1] * out, wz];
+}
+
+/**
+ * A walker's path as drawn points. Risers sit on their step faces (see
+ * `displayPoint`), so where a stroke goes over a step's lip a corner is put in:
+ * the pipe runs level at the higher point's height out to the face, then
+ * drops (or climbs) down it.
+ */
+function toPipe(
+  walker: Walker3,
+  lattice: Lattice,
+  terrain: Terrain,
+  colorOf: (n: Node3) => Color,
+): Pipe {
+  const nodes = walker.path.map((i) => lattice.nodes[i]);
+  let heading: [number, number] | null = null;
+  for (let i = 1; i < nodes.length && !heading; i++) {
+    const dx = nodes[i].x - nodes[i - 1].x;
+    const dy = nodes[i].y - nodes[i - 1].y;
+    if (dx || dy) heading = [dx, dy];
+  }
+  const shown = nodes.map((n) => displayPoint(terrain, n, heading));
+  const points: Vec3[] = [shown[0]];
+  const colors: Color[] = [colorOf(nodes[0])];
+  for (let i = 1; i < shown.length; i++) {
+    const p = shown[i - 1];
+    const q = shown[i];
+    const flat = p[0] !== q[0] || p[1] !== q[1];
+    if (flat && p[2] !== q[2]) {
+      // the corner is level with the higher cell, and takes its colour
+      const [lo, hi, hiNode] = p[2] < q[2] ? [p, q, nodes[i]] : [q, p, nodes[i - 1]];
+      points.push([lo[0], lo[1], hi[2]]);
+      colors.push(colorOf(hiNode));
+    }
+    points.push(q);
+    colors.push(colorOf(nodes[i]));
+  }
+  return { points, colors };
+}
+
+/**
+ * The solid ground: one box per column, its top a pipe radius under the
+ * column's cell centres so the pipes rest on it. Only the two faces the camera
+ * sees (+x, +y) matter, and only down to the lower of those two neighbours'
+ * tops; a column on the far edge of the grid runs down to the base.
+ */
+function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color: Color) {
+  const { grid } = terrain;
+  for (let y = 0; y < grid; y++) {
+    for (let x = 0; x < grid; x++) {
+      if (!visible[x + grid * y]) continue;
+      const top = terrain.top[x + grid * y];
+      const foot = footOf(terrain, x, y);
+      const [wx, wy, wz] = toWorld(terrain, { x, y, z: top, index: -1 });
+      const z1 = wz - config.strokes.pipeRadius;
+      const z0 = z1 - (top - foot);
+      box(t, wx - 0.5, wy - 0.5, z0, wx + 0.5, wy + 0.5, z1, color, x * 7.31 + y * 3.17);
+    }
+  }
+}
+
+/** The level a column's box runs down to: its lower +x/+y neighbour's top, or config.terrain.base at the near edges. */
+function footOf(terrain: Terrain, x: number, y: number): number {
+  const ex = topOf(terrain, x + 1, y);
+  const ey = topOf(terrain, x, y + 1);
+  // the base is in density-1 levels
+  const base = config.terrain.base * terrain.k;
+  return Math.min(terrain.top[x + terrain.grid * y], ex < 0 ? base : ex, ey < 0 ? base : ey);
+}
+
+/**
+ * The view, at a fixed `config.view.cell` zoom. In unit screen coordinates (u across, s
+ * down) each column's top is projected; for each candidate frame position
+ * across the footprint, the skyline's highest point inside the frame is
+ * found, and the frame is placed so that point lands at `peakX, peakY`. Candidates are
+ * kept only if the near edges' column tops all fall below the frame's bottom,
+ * so no near edge or base slab shows (the left and right edges are covered
+ * by keeping the frame inside the footprint); of those, the one whose peak
+ * lands nearest `config.view.peakX` wins. `visible` marks the columns whose box
+ * reaches within 1.5 cells of the frame.
+ */
+function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uint8Array } {
+  const { grid, k } = terrain;
+  // px per density-1 cell: a dense cell is 1/k of it, so the frame shows the same ground
+  const scale = config.view.cell / k;
+  const n = grid * grid;
+  const u = new Float32Array(n);
+  const s = new Float32Array(n);
+  const sFoot = new Float32Array(n);
+  const near: number[] = [];
+  for (let y = 0; y < grid; y++) {
+    for (let x = 0; x < grid; x++) {
+      const c = x + grid * y;
+      const [wx, wy, wz] = toWorld(terrain, { x, y, z: terrain.top[c], index: -1 });
+      const v = (wx + wy) / R2;
+      u[c] = (wx - wy) / R2;
+      s[c] = v * SIN - (wz + config.strokes.pipeRadius) * COS;
+      sFoot[c] = v * SIN - (wz - config.strokes.pipeRadius - (terrain.top[c] - footOf(terrain, x, y))) * COS;
+      if (x === grid - 1 || y === grid - 1) near.push(c);
+    }
+  }
+  // In dense cells. Margins and the search step that place the frame are
+  // density-1 lengths (× k); the 0.4 and 0.5 below are a dense column's own
+  // box and stay as they are.
+  const span = size / scale;
+  const half = span / 2;
+  // a footprint narrower than the frame still gets the centred frame, edges showing
+  const reach = Math.max(0, (grid - 1) / R2 - half - k);
+  type Pick = { cx: number; peak: number; score: number; covered: boolean };
+  let best: Pick | undefined;
+  for (let cx = -reach; cx <= reach; cx += 0.25 * k) {
+    let peak = -1;
+    for (let c = 0; c < n; c++) {
+      if (Math.abs(u[c] - cx) <= half - 0.5 * k && (peak < 0 || s[c] < s[peak])) peak = c;
+    }
+    if (peak < 0) continue;
+    const bottom = s[peak] + (1 - config.view.peakY) * span;
+    // a near-edge top's upper corner sits ~0.36 above its centre
+    const covered = near.every((c) => Math.abs(u[c] - cx) > half + k || s[c] - 0.4 > bottom);
+    const score = Math.abs((u[peak] - cx + half) / span - config.view.peakX) + Math.abs(cx / k) * 1e-4;
+    const pick = { cx, peak, score, covered };
+    if (!best || (pick.covered && !best.covered) || (pick.covered === best.covered && score < best.score)) {
+      best = pick;
+    }
+  }
+  if (!best) throw new Error('serac-pipes: no frame fits the footprint');
+  if (!best.covered) console.warn('serac-pipes: the near edge shows at the bottom of the frame');
+  const top = s[best.peak] - config.view.peakY * span;
+  const visible = new Uint8Array(n);
+  for (let c = 0; c < n; c++) {
+    const inX = Math.abs(u[c] - best.cx) <= half + 1.5 * k;
+    const inY = s[c] - 0.5 <= top + span + 1.5 * k && sFoot[c] + 0.5 >= top - 1.5 * k;
+    if (inX && inY) visible[c] = 1;
+  }
+  return {
+    frame: {
+      scale,
+      originX: size / 2 - best.cx * scale,
+      originY: -top * scale,
+    },
+    visible,
+  };
+}
+
+const NEIGHBOURS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+/** A candidate stroke start for the greedy spawner. */
+type Start = { cell: number; plan: StrokePlan; reach: number; key: number };
+
+/** Binary max-heap of starts: longer reach first, then the higher seeded key. */
+class StartHeap {
+  private items: Start[] = [];
+  static before(a: Start, b: Start): boolean {
+    return a.reach > b.reach || (a.reach === b.reach && a.key > b.key);
+  }
+  peek(): Start | undefined {
+    return this.items[0];
+  }
+  push(item: Start) {
+    const a = this.items;
+    a.push(item);
+    for (let i = a.length - 1; i > 0; ) {
+      const p = (i - 1) >> 1;
+      if (!StartHeap.before(a[i], a[p])) break;
+      [a[i], a[p]] = [a[p], a[i]];
+      i = p;
+    }
+  }
+  pop(): Start | undefined {
+    const a = this.items;
+    const top = a[0];
+    const last = a.pop();
+    if (a.length > 0 && last) {
+      a[0] = last;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < a.length && StartHeap.before(a[l], a[m])) m = l;
+        if (r < a.length && StartHeap.before(a[r], a[m])) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m], a[i]];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
+
+export const settings: SketchSettings = {
+  mode: '2d',
+  dimensions: [SIZE, SIZE],
+  // 1:1 so each buffer pixel is exactly pixel × pixel canvas pixels
+  pixelRatio: 1,
+  animate: false,
+};
+
+ssam(sketch as Sketch<'2d'>, settings);
