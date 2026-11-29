@@ -743,7 +743,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     palette = ramp ? rampPalette(draws) : pico8Palette(draws);
     const { bandHex, terrainHex } = palette;
     const bandOf = heightBands(terrain, visible, bandHex.length, ramp);
+    yield 0.05;
     const lit = hillshade(terrain);
+    yield 0.1;
     const shaded = new Map<string, Color>();
     const colorOf = (n: Node3): Color => {
       const hex = bandHex[bandOf(n)];
@@ -758,18 +760,13 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     };
     info.bands = palette.bandNames.join('\n');
     info.terrain = terrainHex;
-    const pipes: Pipe[] = [];
-    for (const w of walkers) {
-      pipes.push(toPipe(w, skin, terrain, colorOf));
-      if ((pipes.length & 511) === 511) yield (0.4 * pipes.length) / walkers.length;
-    }
-    const making = primitivesOf(pipes);
+    const making = primitivesOf(walkers.length, (n) => toPipe(walkers[n], skin, terrain, colorOf));
     for (let r = making.next(); ; r = making.next()) {
       if (r.done) {
         prims = r.value;
         break;
       }
-      yield 0.4 + 0.6 * r.value;
+      yield 0.1 + 0.9 * r.value;
     }
     console.log('serac-pipes skin cells', skin.count, 'strokes', walkers.length);
     groundColor = hexColor(terrainHex);
@@ -1757,6 +1754,23 @@ function toPipe(
   return { points, colors };
 }
 
+/** A growable column of doubles: pushed one at a time, read back as a Float64Array of the pushed length. */
+class Doubles {
+  data = new Float64Array(1 << 16);
+  length = 0;
+  push(v: number) {
+    if (this.length === this.data.length) {
+      const grown = new Float64Array(this.data.length * 2);
+      grown.set(this.data);
+      this.data = grown;
+    }
+    this.data[this.length++] = v;
+  }
+  done(): Float64Array {
+    return this.data.slice(0, this.length);
+  }
+}
+
 /**
  * Every pipe as primitives. Each step between cells is one piece, split in
  * half where its two cells differ in colour; consecutive pieces on the same
@@ -1765,12 +1779,15 @@ function toPipe(
  * colour change on a straight run needs none, since the flat ends meet.
  * Then the order, nearest first: by depth (the two ends' `project` depths
  * summed), ties in the order made, as a stable sort leaves them.
+ *
+ * Pipes come one at a time from `pipeOf` and go straight into flat columns,
+ * so no pipe's points outlive its primitives.
  */
-function* primitivesOf(pipes: Pipe[]): Work<Primitives> {
-  const A: number[][] = [[], [], [], [], [], []];
+function* primitivesOf(count: number, pipeOf: (n: number) => Pipe): Work<Primitives> {
+  const A = [new Doubles(), new Doubles(), new Doubles(), new Doubles(), new Doubles(), new Doubles()];
   const ball: number[] = [];
   const color: Color[] = [];
-  const depth: number[] = [];
+  const depth = new Doubles();
   // project(t, x, y, z).d, inlined
   const d = (p: Vec3) => ((p[0] + p[1]) / R2) * COS + p[2] * SIN;
   const add = (a: Vec3, b: Vec3, c: Color, isBall: boolean) => {
@@ -1789,9 +1806,9 @@ function* primitivesOf(pipes: Pipe[]): Work<Primitives> {
     (Math.sign(b[0] - a[0]) + 1) * 9 + (Math.sign(b[1] - a[1]) + 1) * 3 + (Math.sign(b[2] - a[2]) + 1);
   type Piece = { a: Vec3; b: Vec3; color: Color };
   const pieces: Piece[] = [];
-  for (let n = 0; n < pipes.length; n++) {
-    if ((n & 511) === 511) yield n / pipes.length;
-    const { points, colors } = pipes[n];
+  for (let n = 0; n < count; n++) {
+    if ((n & 511) === 511) yield (0.8 * n) / count;
+    const { points, colors } = pipeOf(n);
     add(points[0], points[0], colors[0], true);
     pieces.length = 0;
     for (let i = 1; i < points.length; i++) {
@@ -1819,16 +1836,16 @@ function* primitivesOf(pipes: Pipe[]): Work<Primitives> {
     add(run.a, run.b, run.color, false);
     add(run.b, run.b, run.color, true);
   }
-  const count = ball.length;
-  const order = nearestFirst(Float64Array.from(depth));
+  yield 0.8;
+  const order = yield* nearestFirst(depth.done());
   return {
-    count,
-    ax: Float64Array.from(A[0]),
-    ay: Float64Array.from(A[1]),
-    az: Float64Array.from(A[2]),
-    bx: Float64Array.from(A[3]),
-    by: Float64Array.from(A[4]),
-    bz: Float64Array.from(A[5]),
+    count: ball.length,
+    ax: A[0].done(),
+    ay: A[1].done(),
+    az: A[2].done(),
+    bx: A[3].done(),
+    by: A[4].done(),
+    bz: A[5].done(),
     ball: Uint8Array.from(ball),
     color,
     order,
@@ -1843,7 +1860,7 @@ function* primitivesOf(pipes: Pipe[]): Work<Primitives> {
  * order largest first. Four stable 16-bit passes keep equal keys in index
  * order. −0 is added to 0 first, so it sorts as 0.
  */
-function nearestFirst(depth: Float64Array): Uint32Array {
+function* nearestFirst(depth: Float64Array): Work<Uint32Array> {
   const n = depth.length;
   const values = new Float64Array(n);
   for (let k = 0; k < n; k++) values[k] = depth[k] + 0;
@@ -1866,9 +1883,13 @@ function nearestFirst(depth: Float64Array): Uint32Array {
   const b = new Uint32Array(n);
   for (let k = 0; k < n; k++) a[k] = k;
   const counts = new Uint32Array(65537);
+  yield 0.84;
   radixPass(lo, 0, a, b, counts);
+  yield 0.88;
   radixPass(lo, 16, b, a, counts);
+  yield 0.92;
   radixPass(hi, 0, a, b, counts);
+  yield 0.96;
   radixPass(hi, 16, b, a, counts);
   return a;
 }
