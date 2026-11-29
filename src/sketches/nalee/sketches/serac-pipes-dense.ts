@@ -62,8 +62,13 @@ import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
  * tones; a hill hides the pipes and ground behind it.
  * Pipes rest on the box tops, and riser pipes run down the step faces.
  *
- * A still image: every stroke is drawn fully grown, once. A reload picks a new
- * seed, so a new terrain and set of strokes; the palette is always PICO-8.
+ * A still image: every stroke is drawn fully grown, once; the palette is
+ * always PICO-8.
+ *
+ * The high-density fork of `serac-pipes.ts`: it opens at density 3 with one
+ * canvas pixel per buffer pixel (pipes ~1.7 px across, the weave), keeps the
+ * pane's values (seed included) across reloads in localStorage, with a reset
+ * to defaults, and reads out how long each build and draw stage takes.
  */
 
 /** PICO-8's official names, in index order (as noted in `found.ts`). */
@@ -110,7 +115,7 @@ const config = {
    * other value keeps meaning "at density 1"; `densityScale` applies it when
    * the stages are built.
    */
-  density: 1,
+  density: 3,
   terrain: {
     /**
      * Columns along x and y of the ground plane. Larger than the frame: at the
@@ -196,16 +201,20 @@ const config = {
     ground: true,
   },
   view: {
-    /** Buffer px per cell: 23 canvas px at pixel 2, pipes ~5 buffer px across. */
-    cell: 11.5,
+    /**
+     * Buffer px per density-1 cell: 23 canvas px at pixel 1, the parent's zoom
+     * (11.5 at pixel 2), so the frame crops the same landscape. A dense cell is
+     * cell / density: ~7.7 px at density 3, pipes ~3.4 px across.
+     */
+    cell: 23,
     /**
      * Where the skyline's highest point sits in the frame, as shares of the
      * buffer from the left and from the top. The rest of the skyline falls away.
      */
     peakX: 0.65,
     peakY: 0.35,
-    /** Canvas pixels per buffer pixel; SIZE is divisible by every option. */
-    pixel: 2,
+    /** Canvas pixels per buffer pixel; SIZE is divisible by every option. 1 is the finest. */
+    pixel: 1,
   },
 };
 
@@ -371,6 +380,57 @@ function mergeInto(into: Record<string, unknown>, from: Record<string, unknown>)
     }
   }
 }
+
+/** The defaults, before any stored or overridden value: what "Reset to defaults" restores. */
+const DEFAULTS = structuredClone(config);
+
+/**
+ * The pane's values that differ from the defaults (the seed always does) are
+ * kept in localStorage under this key and restored on load, so a reload shows
+ * the same picture, and a changed default still reaches every value left
+ * alone. A render-only override (`VITE_PIPES_CONFIG` or `VITE_PIPES_SEED`)
+ * wins: with either set, nothing is read from or written to storage, so
+ * renders are reproducible.
+ */
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v2';
+const overridden = Boolean(import.meta.env.VITE_PIPES_CONFIG || frozenSeed);
+
+function loadStored() {
+  if (overridden) return;
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) mergeInto(config, JSON.parse(stored));
+  } catch (err) {
+    console.warn('serac-pipes-dense: stored settings ignored', err);
+  }
+}
+
+function saveStored() {
+  if (overridden) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(changedFrom(config, DEFAULTS) ?? {}));
+  } catch (err) {
+    console.warn('serac-pipes-dense: settings not saved', err);
+  }
+}
+
+/**
+ * The values in `now` that differ from `base`, nested the same way (arrays as
+ * objects keyed by index, which `mergeInto` reads back), or undefined if none.
+ */
+function changedFrom(now: unknown, base: unknown): unknown {
+  if (now && typeof now === 'object' && base && typeof base === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(now)) {
+      const changed = changedFrom(value, (base as Record<string, unknown>)[key]);
+      if (changed !== undefined) out[key] = changed;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+  return now === base ? undefined : now;
+}
+
+loadStored();
 if (import.meta.env.VITE_PIPES_CONFIG) mergeInto(config, JSON.parse(import.meta.env.VITE_PIPES_CONFIG));
 
 type Terrain = {
@@ -409,7 +469,7 @@ type Stroke = { a: Vec3; b: Vec3; color: Color; depth: number; ball: boolean };
 type Frame = { scale: number; originX: number; originY: number };
 
 export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
-  const pane = new Pane({ title: 'serac-pipes' }) as any;
+  const pane = new Pane({ title: 'serac-pipes-dense' }) as any;
   pane.element.parentElement.style.zIndex = '1';
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
@@ -420,9 +480,12 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   }
   import.meta.hot?.on('mcp:export', () => { props.exportFrame(); });
 
-  config.seed = frozenSeed ?? Random.getRandomSeed();
+  // a stored seed survives the reload; the first visit (or an empty seed) draws one
+  config.seed = frozenSeed ?? (config.seed.trim() || Random.getRandomSeed());
   /** What the pane shows read-only. */
-  const info = { bands: '', terrain: '', drawMs: 0, buildMs: 0, density: '', pipePx: 0 };
+  const info = { bands: '', terrain: '', drawMs: 0, buildMs: 0, density: '', pipePx: 0, stages: '' };
+  /** Milliseconds per stage of the last build and draw, for the readout and the console. */
+  const timing: Record<string, number> = {};
   canvas.style.imageRendering = 'pixelated';
 
   // Each stage's output; a change rebuilds from its stage on (see `rebuild`).
@@ -506,11 +569,16 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   /** Re-runs `from` and every later stage; 'draw' only redraws. */
   function rebuild(from: Stage) {
     const t0 = performance.now();
-    stages.slice(order.indexOf(from)).forEach((build) => build());
+    stages.slice(order.indexOf(from)).forEach((build, i) => {
+      const s0 = performance.now();
+      build();
+      timing[order[order.indexOf(from) + i]] = performance.now() - s0;
+    });
     info.buildMs = Math.round(performance.now() - t0);
     console.log('serac-pipes build ms', info.buildMs, 'from', from);
   }
   rebuild('terrain');
+  saveStored();
 
   /**
    * Every pipe as primitives. Each step between cells is one piece, split in
@@ -592,14 +660,22 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
 
   // React to the editable inputs only, once a drag settles: the read-only
   // monitors poll, and a pane-wide 'change' listener would hear them too.
+  // set while the pane is refreshed from code, so a refresh does not rebuild once per binding
+  let muted = false;
+  const refresh = () => {
+    muted = true;
+    pane.refresh();
+    muted = false;
+  };
   const onInput = (binding: any, from: Stage) =>
     binding.on('change', (ev: { last?: boolean }) => {
-      if (ev.last === false) return;
+      if (muted || ev.last === false) return;
       if (!config.seed.trim()) {
         config.seed = Random.getRandomSeed();
         pane.refresh();
       }
       rebuild(from);
+      saveStored();
       props.render();
     });
   type Options = Record<string, unknown>;
@@ -613,8 +689,19 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   bind(seedFolder, config, 'seed', 'terrain');
   seedFolder.addButton({ title: 'New seed' }).on('click', () => {
     config.seed = Random.getRandomSeed();
-    pane.refresh();
+    refresh();
     rebuild('terrain');
+    saveStored();
+    props.render();
+  });
+  // every value back to its default; the seed stays, so the same landscape comes back
+  pane.addButton({ title: 'Reset to defaults' }).on('click', () => {
+    const seed = config.seed;
+    mergeInto(config, structuredClone(DEFAULTS));
+    config.seed = seed;
+    refresh();
+    rebuild('terrain');
+    saveStored();
     props.render();
   });
 
@@ -685,19 +772,33 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   readout.addBinding(info, 'pipePx', { readonly: true, label: 'pipe px', format: (x: number) => x.toFixed(1) });
   readout.addBinding(info, 'buildMs', { readonly: true, label: 'build ms', format: (x: number) => x.toFixed(0) });
   readout.addBinding(info, 'drawMs', { readonly: true, label: 'draw ms', format: (x: number) => x.toFixed(0) });
+  readout.addBinding(info, 'stages', { readonly: true, multiline: true, rows: 10, label: 'stage ms' });
 
   wrap.render = ({ width, height }: SketchProps) => {
     const t0 = performance.now();
+    const lap = (stage: string, s0: number): number => {
+      const now = performance.now();
+      timing[stage] = now - s0;
+      return now;
+    };
+    let s = t0;
     clear(target, bg);
+    s = lap('clear', s);
     if (config.colour.ground) drawGround(target, terrain, visible, groundColor);
+    s = lap('ground', s);
     drawPipes();
+    s = lap('pipes', s);
     shadeEdges(target);
+    s = lap('edges', s);
     present(target);
-    info.drawMs = Math.round(performance.now() - t0);
-    console.log('serac-pipes draw ms', info.drawMs);
-
     context.imageSmoothingEnabled = false;
     context.drawImage(buffer, 0, 0, width, height);
+    lap('present', s);
+    info.drawMs = Math.round(performance.now() - t0);
+    info.stages = Object.entries(timing)
+      .map(([stage, ms]) => `${stage.padEnd(8)}${ms.toFixed(1).padStart(8)}`)
+      .join('\n');
+    console.log('serac-pipes draw ms', info.drawMs, 'stages', JSON.stringify(timing, (_, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v)));
   };
 };
 
