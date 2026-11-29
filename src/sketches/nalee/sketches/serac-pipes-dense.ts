@@ -1139,16 +1139,43 @@ function growStrokes(
     return null;
   }
 
+  // A stroke never comes back to a cell it has laid: each step goes one cell
+  // ahead on its fixed heading, or up or down its own column toward the top
+  // ahead, never both ways. So "free" needs no record of the stroke's own cells.
+  const isOpen = (i: number) => isFree(lattice, i);
+
   /** Cells a stroke from `start` would lay on the lattice as it stands. */
   function reach(start: Node3, plan: StrokePlan): number {
-    const seen = new Set<number>([start.index]);
-    const free = (i: number) => isFree(lattice, i) && !seen.has(i);
     let cells = 0;
-    for (let n = next(start, plan, free); n; n = next(n, plan, free)) {
-      seen.add(n.index);
-      cells++;
-    }
+    for (let n = next(start, plan, isOpen); n; n = next(n, plan, isOpen)) cells++;
     return cells;
+  }
+
+  // On the empty lattice a stroke from a cell runs on to the same cells as any
+  // stroke of the same heading that passes through it, so its reach is one more
+  // than the next cell's: each (cell, heading) is walked once, not once per start.
+  const planCode = ({ sign, dx, dy }: StrokePlan) =>
+    (sign > 0 ? 0 : 4) + (dx > 0 ? 0 : dx < 0 ? 1 : dy > 0 ? 2 : 3);
+  const emptyReach = new Int32Array(lattice.nodes.length * 8).fill(-1);
+  const chain: number[] = [];
+  function firstReach(start: Node3, plan: StrokePlan): number {
+    const code = planCode(plan);
+    let n: Node3 | null = start;
+    let known = 0;
+    while (n) {
+      const memo = emptyReach[n.index * 8 + code];
+      if (memo >= 0) {
+        known = memo + 1;
+        break;
+      }
+      chain.push(n.index);
+      n = next(n, plan, isOpen);
+    }
+    // the last cell walked has no next (reach 0) or steps onto a known one
+    let r = n ? known : 0;
+    for (let i = chain.length - 1; i >= 0; i--, r++) emptyReach[chain[i] * 8 + code] = r;
+    chain.length = 0;
+    return emptyReach[start.index * 8 + code];
   }
 
   const base = Random.createRandom(seed);
@@ -1162,7 +1189,7 @@ function growStrokes(
   for (const node of lattice.nodes) {
     for (const sign of [1, -1]) {
       const plan = planAt(node, sign);
-      heap.push({ cell: node.index, plan, reach: reach(node, plan), key: base.value() });
+      heap.push({ cell: node.index, plan, reach: firstReach(node, plan), key: base.value() });
     }
   }
   function bestStart(): Start | null {
