@@ -593,8 +593,23 @@ type Pipe = {
 /** A lattice cell's position. */
 type Cell = { x: number; y: number; z: number };
 
-/** One primitive to draw: a cylinder from a to b, or a ball at a (b === a). */
-type Stroke = { a: Vec3; b: Vec3; color: Color; depth: number; ball: boolean };
+/**
+ * Every primitive to draw, in flat arrays: a cylinder from a to b, or a ball
+ * at a (b equal to a). `depth` is the sum of the two ends' depths, and `order`
+ * lists them nearest first.
+ */
+type Primitives = {
+  count: number;
+  ax: Float64Array;
+  ay: Float64Array;
+  az: Float64Array;
+  bx: Float64Array;
+  by: Float64Array;
+  bz: Float64Array;
+  ball: Uint8Array;
+  color: Color[];
+  order: Uint32Array;
+};
 
 type Frame = { scale: number; originX: number; originY: number };
 
@@ -628,7 +643,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   let skin: Skin;
   let walkers: Walker3[];
   let palette: Palette;
-  let pipes: Pipe[];
+  let prims: Primitives;
   let groundColor: Color;
   let bg: ReturnType<typeof rgb>;
 
@@ -687,8 +702,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     };
     info.bands = palette.bandNames.join('\n');
     info.terrain = terrainHex;
-    pipes = walkers.map((w) => toPipe(w, skin, terrain, colorOf));
-    console.log('serac-pipes skin cells', skin.count, 'strokes', pipes.length);
+    prims = primitivesOf(walkers.map((w) => toPipe(w, skin, terrain, colorOf)), target);
+    console.log('serac-pipes skin cells', skin.count, 'strokes', walkers.length);
     groundColor = hexColor(terrainHex);
     const backColor = hexColor(backTone(terrainHex));
     bg = rgb(backColor[0], backColor[1], backColor[2]);
@@ -712,78 +727,40 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   saveStored();
 
   /**
-   * Every pipe as primitives. Each step between cells is one piece, split in
-   * half where its two cells differ in colour; consecutive pieces on the same
-   * axis and in the same colour merge into one cylinder. Balls go at the
-   * pipe's start, each turn and the end, so a lone cell is just its ball; a
-   * colour change on a straight run needs none, since the flat ends meet.
+   * Occlusion cull: true when every depth-buffer pixel under primitive k's
+   * screen box is already nearer than its nearest point, or the box is off
+   * the buffer. Exact: the box covers every pixel `cylinder` or `sphere` could
+   * touch. (The ends are projected inline, as `project` does.)
    */
-  function strokes(): Stroke[] {
-    const out: Stroke[] = [];
-    const add = (a: Vec3, b: Vec3, color: Color, ball: boolean) =>
-      out.push({ a, b, color, ball, depth: project(target, ...a).d + project(target, ...b).d });
-    const axis = (a: Vec3, b: Vec3) =>
-      `${Math.sign(b[0] - a[0])},${Math.sign(b[1] - a[1])},${Math.sign(b[2] - a[2])}`;
-    for (const { points, colors } of pipes) {
-      add(points[0], points[0], colors[0], true);
-      const pieces: { a: Vec3; b: Vec3; color: Color }[] = [];
-      for (let i = 1; i < points.length; i++) {
-        const [p, q, cp, cq] = [points[i - 1], points[i], colors[i - 1], colors[i]];
-        if (cp === cq) {
-          pieces.push({ a: p, b: q, color: cp });
-          continue;
-        }
-        const m: Vec3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
-        pieces.push({ a: p, b: m, color: cp }, { a: m, b: q, color: cq });
-      }
-      if (pieces.length === 0) continue;
-      let run = { ...pieces[0] };
-      for (let i = 1; i < pieces.length; i++) {
-        const next = pieces[i];
-        const turn = axis(run.a, run.b) !== axis(next.a, next.b);
-        if (!turn && next.color === run.color) {
-          run.b = next.b;
-          continue;
-        }
-        add(run.a, run.b, run.color, false);
-        if (turn) add(run.b, run.b, next.color, true);
-        run = { ...next };
-      }
-      add(run.a, run.b, run.color, false);
-      add(run.b, run.b, run.color, true);
-    }
-    return out;
-  }
-
-  /**
-   * Occlusion cull: true when every depth-buffer pixel under the stroke's
-   * screen box is already nearer than the stroke's nearest point, or the box
-   * is off the buffer. Exact: the box covers every pixel `cylinder` or
-   * `sphere` could touch.
-   */
-  function hidden({ a, b }: Stroke): boolean {
-    const { width: W, height: H, zb } = target;
-    const pa = project(target, ...a);
-    const pb = project(target, ...b);
+  function hidden(k: number): boolean {
+    const { width: W, height: H, zb, originX, originY, scale } = target;
+    const end = (x: number, y: number, z: number) => {
+      const u = (x - y) / R2;
+      const v = (x + y) / R2;
+      return [originX + u * scale, originY + (v * SIN - z * COS) * scale, v * COS + z * SIN];
+    };
+    const [asx, asy, ad] = end(prims.ax[k], prims.ay[k], prims.az[k]);
+    const [bsx, bsy, bd] = end(prims.bx[k], prims.by[k], prims.bz[k]);
     const rp = config.strokes.pipeRadius * frame.scale + 1;
-    const x0 = Math.max(0, Math.floor(Math.min(pa.sx, pb.sx) - rp));
-    const x1 = Math.min(W - 1, Math.ceil(Math.max(pa.sx, pb.sx) + rp));
-    const y0 = Math.max(0, Math.floor(Math.min(pa.sy, pb.sy) - rp));
-    const y1 = Math.min(H - 1, Math.ceil(Math.max(pa.sy, pb.sy) + rp));
-    const near = Math.max(pa.d, pb.d) + config.strokes.pipeRadius;
+    const x0 = Math.max(0, Math.floor(Math.min(asx, bsx) - rp));
+    const x1 = Math.min(W - 1, Math.ceil(Math.max(asx, bsx) + rp));
+    const y0 = Math.max(0, Math.floor(Math.min(asy, bsy) - rp));
+    const y1 = Math.min(H - 1, Math.ceil(Math.max(asy, bsy) + rp));
+    const near = Math.max(ad, bd) + config.strokes.pipeRadius;
     for (let iy = y0; iy <= y1; iy++) {
       for (let ix = x0; ix <= x1; ix++) if (zb[iy * W + ix] < near) return false;
     }
     return true;
   }
 
-  /** Draws the strokes nearest first, so the depth buffer can cull hidden ones. */
+  /** Draws the primitives nearest first, so the depth buffer can cull hidden ones. */
   function drawPipes() {
-    const list = strokes().sort((p, q) => q.depth - p.depth);
-    for (const stroke of list) {
-      if (hidden(stroke)) continue;
-      if (stroke.ball) sphere(target, ...stroke.a, config.strokes.pipeRadius, stroke.color);
-      else cylinder(target, stroke.a, stroke.b, config.strokes.pipeRadius, stroke.color);
+    const { order, ax, ay, az, bx, by, bz, ball, color } = prims;
+    const r = config.strokes.pipeRadius;
+    for (const k of order) {
+      if (hidden(k)) continue;
+      if (ball[k]) sphere(target, ax[k], ay[k], az[k], r, color[k]);
+      else cylinder(target, [ax[k], ay[k], az[k]], [bx[k], by[k], bz[k]], r, color[k]);
     }
   }
 
@@ -1598,6 +1575,132 @@ function toPipe(
     colors.push(colorOf(nodes[i]));
   }
   return { points, colors };
+}
+
+/**
+ * Every pipe as primitives. Each step between cells is one piece, split in
+ * half where its two cells differ in colour; consecutive pieces on the same
+ * axis and in the same colour merge into one cylinder. Balls go at the
+ * pipe's start, each turn and the end, so a lone cell is just its ball; a
+ * colour change on a straight run needs none, since the flat ends meet.
+ * Then the order, nearest first: by depth (the two ends' `project` depths
+ * summed), ties in the order made, as a stable sort leaves them.
+ */
+function primitivesOf(pipes: Pipe[], t: PixelTarget): Primitives {
+  const A: number[][] = [[], [], [], [], [], []];
+  const ball: number[] = [];
+  const color: Color[] = [];
+  const depth: number[] = [];
+  // project(t, x, y, z).d, inlined
+  const d = (p: Vec3) => ((p[0] + p[1]) / R2) * COS + p[2] * SIN;
+  const add = (a: Vec3, b: Vec3, c: Color, isBall: boolean) => {
+    A[0].push(a[0]);
+    A[1].push(a[1]);
+    A[2].push(a[2]);
+    A[3].push(b[0]);
+    A[4].push(b[1]);
+    A[5].push(b[2]);
+    ball.push(isBall ? 1 : 0);
+    color.push(c);
+    depth.push(d(a) + d(b));
+  };
+  /** The step's direction as one number: each axis's sign. */
+  const axis = (a: Vec3, b: Vec3) =>
+    (Math.sign(b[0] - a[0]) + 1) * 9 + (Math.sign(b[1] - a[1]) + 1) * 3 + (Math.sign(b[2] - a[2]) + 1);
+  type Piece = { a: Vec3; b: Vec3; color: Color };
+  const pieces: Piece[] = [];
+  for (const { points, colors } of pipes) {
+    add(points[0], points[0], colors[0], true);
+    pieces.length = 0;
+    for (let i = 1; i < points.length; i++) {
+      const [p, q, cp, cq] = [points[i - 1], points[i], colors[i - 1], colors[i]];
+      if (cp === cq) {
+        pieces.push({ a: p, b: q, color: cp });
+        continue;
+      }
+      const m: Vec3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
+      pieces.push({ a: p, b: m, color: cp }, { a: m, b: q, color: cq });
+    }
+    if (pieces.length === 0) continue;
+    let run = { ...pieces[0] };
+    for (let i = 1; i < pieces.length; i++) {
+      const next = pieces[i];
+      const turn = axis(run.a, run.b) !== axis(next.a, next.b);
+      if (!turn && next.color === run.color) {
+        run.b = next.b;
+        continue;
+      }
+      add(run.a, run.b, run.color, false);
+      if (turn) add(run.b, run.b, next.color, true);
+      run = { ...next };
+    }
+    add(run.a, run.b, run.color, false);
+    add(run.b, run.b, run.color, true);
+  }
+  const count = ball.length;
+  const order = nearestFirst(Float64Array.from(depth));
+  return {
+    count,
+    ax: Float64Array.from(A[0]),
+    ay: Float64Array.from(A[1]),
+    az: Float64Array.from(A[2]),
+    bx: Float64Array.from(A[3]),
+    by: Float64Array.from(A[4]),
+    bz: Float64Array.from(A[5]),
+    ball: Uint8Array.from(ball),
+    color,
+    order,
+  };
+}
+
+/**
+ * Indices of `depth` from the largest (nearest) to the smallest, equal depths
+ * in index order: what a stable sort by descending depth gives, found by a
+ * radix sort on the doubles' bits. A double's bits, sign bit flipped (all
+ * bits flipped when negative), order like the values; flipped once more they
+ * order largest first. Four stable 16-bit passes keep equal keys in index
+ * order. −0 is added to 0 first, so it sorts as 0.
+ */
+function nearestFirst(depth: Float64Array): Uint32Array {
+  const n = depth.length;
+  const values = new Float64Array(n);
+  for (let k = 0; k < n; k++) values[k] = depth[k] + 0;
+  const bits = new Uint32Array(values.buffer);
+  const hi = new Uint32Array(n);
+  const lo = new Uint32Array(n);
+  for (let k = 0; k < n; k++) {
+    // little-endian: the low word first
+    const h = bits[2 * k + 1];
+    const l = bits[2 * k];
+    if (h & 0x80000000) {
+      hi[k] = h;
+      lo[k] = l;
+    } else {
+      hi[k] = ~(h | 0x80000000) >>> 0;
+      lo[k] = ~l >>> 0;
+    }
+  }
+  const a = new Uint32Array(n);
+  const b = new Uint32Array(n);
+  for (let k = 0; k < n; k++) a[k] = k;
+  const counts = new Uint32Array(65537);
+  radixPass(lo, 0, a, b, counts);
+  radixPass(lo, 16, b, a, counts);
+  radixPass(hi, 0, a, b, counts);
+  radixPass(hi, 16, b, a, counts);
+  return a;
+}
+
+/** One stable counting pass on 16 bits of `word`, from `from` into `to`. */
+function radixPass(word: Uint32Array, shift: number, from: Uint32Array, to: Uint32Array, counts: Uint32Array) {
+  const n = from.length;
+  counts.fill(0);
+  for (let k = 0; k < n; k++) counts[((word[k] >>> shift) & 0xffff) + 1]++;
+  for (let d = 0; d < 65536; d++) counts[d + 1] += counts[d];
+  for (let j = 0; j < n; j++) {
+    const k = from[j];
+    to[counts[(word[k] >>> shift) & 0xffff]++] = k;
+  }
 }
 
 /**
