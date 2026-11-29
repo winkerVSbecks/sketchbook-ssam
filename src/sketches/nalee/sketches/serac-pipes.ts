@@ -209,13 +209,20 @@ const config = {
   },
 };
 
-/** The density slider's range; the effective density is also held to `MAX_SIDE`. */
+/** The density slider's range; the effective density is also held by `densityScale`. */
 const DENSITY = { min: 0.5, max: 3 };
-/** The most columns per side the dense footprint may have (see `densityScale`). */
+/**
+ * Limits on the dense lattice, so a rebuild plus draw stays within about two
+ * seconds. Build time follows columns² × levels (measured in headless
+ * Chromium, seed 424242: 0.78 M ≈ 0.4 s, 2.6 M ≈ 1.1 s, 4.1 M ≈ 1.9 s,
+ * 8 M ≈ 2.6 s). Density 1 at the largest footprint and levels is 1.2 M, so it
+ * is never held.
+ */
 const MAX_SIDE = 240;
+const MAX_VOLUME = 4.2e6;
 
-/** The footprint and levels a build runs at, and the cells per density-1 cell. */
-type DensityScale = { k: number; grid: number; levels: number };
+/** The footprint and levels a build runs at, the cells per density-1 cell, and whether the density was held. */
+type DensityScale = { k: number; grid: number; levels: number; held: boolean };
 
 /**
  * The dense lattice for `config.density`. The footprint becomes
@@ -224,15 +231,20 @@ type DensityScale = { k: number; grid: number; levels: number };
  * exact: dense column x is density-1 column x / k. The height is stretched by
  * the same k (not a separately rounded level count), so hills keep their
  * proportions; levels is whatever the stretched height needs. The density is
- * held to MAX_SIDE columns per side, so a rebuild stays within a couple of
- * seconds even at the largest footprint.
+ * lowered, 0.01 at a time, until the lattice fits MAX_SIDE and MAX_VOLUME.
  */
 function densityScale(): DensityScale {
   const { grid, levels } = config.terrain;
-  const d = Math.min(Math.max(config.density, DENSITY.min), DENSITY.max, (MAX_SIDE - 1) / (grid - 1));
-  const dense = Math.max(2, Math.round((grid - 1) * d) + 1);
-  const k = (dense - 1) / (grid - 1);
-  return { k, grid: dense, levels: Math.round((levels - 1) * k) + 1 };
+  const at = (d: number): DensityScale => {
+    const dense = Math.max(2, Math.round((grid - 1) * d) + 1);
+    const k = (dense - 1) / (grid - 1);
+    return { k, grid: dense, levels: Math.round((levels - 1) * k) + 1, held: false };
+  };
+  const wanted = Math.min(Math.max(config.density, DENSITY.min), DENSITY.max);
+  let d = wanted;
+  let s = at(d);
+  while (d > 1 && (s.grid > MAX_SIDE || s.grid * s.grid * s.levels > MAX_VOLUME)) s = at((d -= 0.01));
+  return { ...s, held: d < wanted };
 }
 
 function terrainOf(darkestHex: string): string {
@@ -433,8 +445,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const rng = Random.createRandom(config.seed);
     // the draw that once picked the palette, kept so each seed keeps its landscape
     rng.value();
-    terrain = buildTerrain(rng, densityScale());
-    info.density = `${terrain.k.toFixed(3)} (${terrain.grid}² × ${terrain.levels})`;
+    const scale = densityScale();
+    terrain = buildTerrain(rng, scale);
+    info.density = `${terrain.k.toFixed(3)} (${terrain.grid}² × ${terrain.levels})${scale.held ? ' held' : ''}`;
     // the strokes draw nothing from `rng`, so these are the values the sweep has always used
     draws = [rng.value(), rng.value(), rng.value()];
   }
