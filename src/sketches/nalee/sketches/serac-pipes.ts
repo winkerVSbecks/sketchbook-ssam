@@ -104,6 +104,13 @@ type PeakLayer = {
 const config = {
   /** Seeds the terrain, the strokes and the colour draws. */
   seed: '',
+  /**
+   * Cells per density-1 cell: the same hills, in the same places and at the
+   * same size in the frame, drawn with more, smaller cells and strokes. Every
+   * other value keeps meaning "at density 1"; `densityScale` applies it when
+   * the stages are built.
+   */
+  density: 1,
   terrain: {
     /**
      * Columns along x and y of the ground plane. Larger than the frame: at the
@@ -201,6 +208,32 @@ const config = {
     pixel: 2,
   },
 };
+
+/** The density slider's range; the effective density is also held to `MAX_SIDE`. */
+const DENSITY = { min: 0.5, max: 3 };
+/** The most columns per side the dense footprint may have (see `densityScale`). */
+const MAX_SIDE = 240;
+
+/** The footprint and levels a build runs at, and the cells per density-1 cell. */
+type DensityScale = { k: number; grid: number; levels: number };
+
+/**
+ * The dense lattice for `config.density`. The footprint becomes
+ * round((grid − 1) · d) + 1 columns, so its first and last columns stay on
+ * the density-1 footprint's corners and `k = (dense grid − 1) / (grid − 1)` is
+ * exact: dense column x is density-1 column x / k. The height is stretched by
+ * the same k (not a separately rounded level count), so hills keep their
+ * proportions; levels is whatever the stretched height needs. The density is
+ * held to MAX_SIDE columns per side, so a rebuild stays within a couple of
+ * seconds even at the largest footprint.
+ */
+function densityScale(): DensityScale {
+  const { grid, levels } = config.terrain;
+  const d = Math.min(Math.max(config.density, DENSITY.min), DENSITY.max, (MAX_SIDE - 1) / (grid - 1));
+  const dense = Math.max(2, Math.round((grid - 1) * d) + 1);
+  const k = (dense - 1) / (grid - 1);
+  return { k, grid: dense, levels: Math.round((levels - 1) * k) + 1 };
+}
 
 function terrainOf(darkestHex: string): string {
   const c = oklch(darkestHex)!;
@@ -329,13 +362,20 @@ function mergeInto(into: Record<string, unknown>, from: Record<string, unknown>)
 if (import.meta.env.VITE_PIPES_CONFIG) mergeInto(config, JSON.parse(import.meta.env.VITE_PIPES_CONFIG));
 
 type Terrain = {
-  /** Columns per side and height levels it was built at. */
+  /** Columns per side and height levels it was built at (dense: see `densityScale`). */
   grid: number;
   levels: number;
+  /** Dense cells per density-1 cell. */
+  k: number;
   /** Continuous height in lattice levels, per column (x + grid × y). */
   height: Float32Array;
   /** Quantised top level per column. */
   top: Int32Array;
+  /**
+   * The tops a density-1 build has (its own grid, stretch and rounding), which
+   * the band edges are taken from so they stay put at any density; `top` at k 1.
+   */
+  top1: Int32Array;
   /** Height gradient in levels per cell, per column. */
   gx: Float32Array;
   gy: Float32Array;
@@ -347,6 +387,9 @@ type Pipe = {
   /** Colour of each point. */
   colors: Color[];
 };
+
+/** A lattice cell's position. */
+type Cell = { x: number; y: number; z: number };
 
 /** One primitive to draw: a cylinder from a to b, or a ball at a (b === a). */
 type Stroke = { a: Vec3; b: Vec3; color: Color; depth: number; ball: boolean };
@@ -367,7 +410,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
 
   config.seed = frozenSeed ?? Random.getRandomSeed();
   /** What the pane shows read-only. */
-  const info = { bands: '', terrain: '', drawMs: 0 };
+  const info = { bands: '', terrain: '', drawMs: 0, buildMs: 0, density: '', pipePx: 0 };
   canvas.style.imageRendering = 'pixelated';
 
   // Each stage's output; a change rebuilds from its stage on (see `rebuild`).
@@ -390,7 +433,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const rng = Random.createRandom(config.seed);
     // the draw that once picked the palette, kept so each seed keeps its landscape
     rng.value();
-    terrain = buildTerrain(rng);
+    terrain = buildTerrain(rng, densityScale());
+    info.density = `${terrain.k.toFixed(3)} (${terrain.grid}² × ${terrain.levels})`;
     // the strokes draw nothing from `rng`, so these are the values the sweep has always used
     draws = [rng.value(), rng.value(), rng.value()];
   }
@@ -399,6 +443,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   function buildViewStage() {
     const size = SIZE / config.view.pixel;
     ({ frame, visible } = viewFrame(terrain, size));
+    info.pipePx = 2 * config.strokes.pipeRadius * frame.scale;
     buffer = document.createElement('canvas');
     target = createTarget({
       width: size,
@@ -423,7 +468,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const lit = hillshade(terrain);
     const shaded = new Map<string, Color>();
     const colorOf = (n: Node3): Color => {
-      const hex = bandHex[bandOf(n.z)];
+      const hex = bandHex[bandOf(n)];
       const step = lit[n.x + terrain.grid * n.y];
       const key = `${hex}${step}`;
       let c = shaded.get(key);
@@ -447,7 +492,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const order: Stage[] = ['terrain', 'view', 'strokes', 'colour', 'draw'];
   /** Re-runs `from` and every later stage; 'draw' only redraws. */
   function rebuild(from: Stage) {
+    const t0 = performance.now();
     stages.slice(order.indexOf(from)).forEach((build) => build());
+    info.buildMs = Math.round(performance.now() - t0);
+    console.log('serac-pipes build ms', info.buildMs, 'from', from);
   }
   rebuild('terrain');
 
@@ -545,6 +593,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const bind = (folder: any, obj: object, key: string, from: Stage, opts: Options = {}) =>
     onInput(folder.addBinding(obj, key, opts), from);
 
+  // density rebuilds everything; the other sliders keep their density-1 meaning
+  bind(pane, config, 'density', 'terrain', { min: DENSITY.min, max: DENSITY.max, step: 0.05 });
+
   const seedFolder = pane.addFolder({ title: 'Seed' });
   bind(seedFolder, config, 'seed', 'terrain');
   seedFolder.addButton({ title: 'New seed' }).on('click', () => {
@@ -616,6 +667,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const readout = pane.addFolder({ title: 'Readout' });
   readout.addBinding(info, 'bands', { readonly: true, multiline: true, rows: 6, label: 'bands low→high' });
   readout.addBinding(info, 'terrain', { readonly: true });
+  readout.addBinding(info, 'density', { readonly: true, label: 'density (lattice)' });
+  // pipes thin as density rises: lower the buffer scale when this gets small
+  readout.addBinding(info, 'pipePx', { readonly: true, label: 'pipe px', format: (x: number) => x.toFixed(1) });
+  readout.addBinding(info, 'buildMs', { readonly: true, label: 'build ms', format: (x: number) => x.toFixed(0) });
   readout.addBinding(info, 'drawMs', { readonly: true, label: 'draw ms', format: (x: number) => x.toFixed(0) });
 
   wrap.render = ({ width, height }: SketchProps) => {
@@ -643,38 +698,51 @@ const smoothstep = (a: number, b: number, x: number): number => {
  * summed and stretched to [0, levels − 1]; the gradient is a central
  * difference on the stretched field.
  */
-function buildTerrain(rng: typeof Random): Terrain {
-  const { grid, levels, layers, peaks } = config.terrain;
+function buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Terrain {
+  const { layers, peaks } = config.terrain;
   const n = grid * grid;
+  // Noise, peaks and the stretch are all in density-1 cells and levels: dense
+  // column x samples the field at x / k (not freq / k, which would also scale
+  // the layer offsets and slide the hills), so the seed's draws and the hills
+  // are the same at every density.
+  const grid1 = config.terrain.grid;
   // an inset past the middle would leave no room: peaks then sit anywhere
-  const inset = Math.min(peaks.inset, (grid - 1) / 2);
-  const span = grid - 1 - 2 * inset;
+  const inset = Math.min(peaks.inset, (grid1 - 1) / 2);
+  const span = grid1 - 1 - 2 * inset;
   const peakAt = Array.from({ length: peaks.count }, () => [
     inset + rng.value() * span,
     inset + rng.value() * span,
   ]);
-  const raw = new Float32Array(n);
-  for (let y = 0; y < grid; y++) {
-    for (let x = 0; x < grid; x++) {
-      const terms = layers.map((l) => {
-        const v = rng.noise2D(x + l.offset, y + l.offset, l.freq);
-        return l.amp * (l.ridged ? 1 - 2 * Math.abs(v) : v);
-      });
-      let bump = 0;
-      for (const [px, py] of peakAt)
-        bump += Math.exp(-((x - px) ** 2 + (y - py) ** 2) / (2 * peaks.radius ** 2));
-      terms.push(peaks.amp * bump);
-      raw[x + grid * y] = terms.reduce((a, b) => a + b, 0);
+  /** The summed terms at density-1 coordinates (fx, fy). */
+  const rawAt = (fx: number, fy: number): number => {
+    const terms = layers.map((l) => {
+      const v = rng.noise2D(fx + l.offset, fy + l.offset, l.freq);
+      return l.amp * (l.ridged ? 1 - 2 * Math.abs(v) : v);
+    });
+    let bump = 0;
+    for (const [px, py] of peakAt)
+      bump += Math.exp(-((fx - px) ** 2 + (fy - py) ** 2) / (2 * peaks.radius ** 2));
+    terms.push(peaks.amp * bump);
+    return terms.reduce((a, b) => a + b, 0);
+  };
+  /** Each column's raw sum, and its height stretched to `stretch` levels. */
+  const field = (side: number, scale: number, stretch: number) => {
+    const raw = new Float32Array(side * side);
+    for (let y = 0; y < side; y++) {
+      for (let x = 0; x < side; x++) raw[x + side * y] = rawAt(x / scale, y / scale);
     }
-  }
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const h of raw) {
-    lo = Math.min(lo, h);
-    hi = Math.max(hi, h);
-  }
-  const height = raw.map((h) => ((h - lo) / (hi - lo || 1)) * (levels - 1));
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const h of raw) {
+      lo = Math.min(lo, h);
+      hi = Math.max(hi, h);
+    }
+    return raw.map((h) => ((h - lo) / (hi - lo || 1)) * stretch);
+  };
+  // stretched by k like the footprint, so slopes (levels per cell) keep their value
+  const height = field(grid, k, (config.terrain.levels - 1) * k);
   const top = Int32Array.from(height, Math.round);
+  const top1 = k === 1 ? top : Int32Array.from(field(grid1, 1, config.terrain.levels - 1), Math.round);
   const at = (x: number, y: number) =>
     height[Math.min(grid - 1, Math.max(0, x)) + grid * Math.min(grid - 1, Math.max(0, y))];
   const gx = new Float32Array(n);
@@ -685,7 +753,7 @@ function buildTerrain(rng: typeof Random): Terrain {
       gy[x + grid * y] = (at(x, y + 1) - at(x, y - 1)) / 2;
     }
   }
-  return { grid, levels, height, top, gx, gy };
+  return { grid, levels, k, height, top, top1, gx, gy };
 }
 
 /**
@@ -763,7 +831,7 @@ function growStrokes(
       const c = x + grid * y;
       const mag = Math.hypot(terrain.gx[c], terrain.gy[c]);
       const s = smoothstep(0, cfg.flat, mag);
-      const a = rng.noise2D(x + 113.7, y + 113.7, cfg.flowFreq) * Math.PI;
+      const a = rng.noise2D(x / terrain.k + 113.7, y / terrain.k + 113.7, cfg.flowFreq) * Math.PI;
       fallX[c] = (s * terrain.gx[c]) / (mag || 1);
       fallY[c] = (s * terrain.gy[c]) / (mag || 1);
       flowX[c] = (1 - s) * Math.cos(a);
@@ -886,21 +954,40 @@ const toWorld = ({ grid, levels }: Terrain, n: Node3): Vec3 => [
  * Height bands for `count` colours: band edges at the quantiles of the
  * visible columns' heights, so each band covers about the same share of the
  * ground in frame. Returns
- * a level → band index (0 = the basins).
+ * a cell → band index (0 = the basins).
  */
 function heightBands(
   terrain: Terrain,
   visible: Uint8Array,
   count: number,
-): (level: number) => number {
-  const sorted = Int32Array.from(terrain.top.filter((_, c) => visible[c] === 1)).sort();
+): (cell: Cell) => number {
+  // Edges are density-1 levels, from the density-1 tops of the columns in
+  // frame, and a dense level counts as the density-1 level it rounds to: so the
+  // band contours stay where density 1 puts them. (Quantiles of the dense tops
+  // would even out as the levels get finer, and land on a different whole
+  // level, ~10% of the ground, whenever the share at an edge is close.)
+  const { k, grid, top1 } = terrain;
+  const grid1 = Math.round((grid - 1) / k) + 1;
+  // a top cell by its column's own height (rounding a dense level again would
+  // push every half-level column up), a riser cell by its level
+  const level1 = ({ x, y, z }: Cell): number => {
+    const c = x + grid * y;
+    return Math.round(z === terrain.top[c] ? terrain.height[c] / k : z / k);
+  };
+  const inFrame: number[] = [];
+  for (let y = 0; y < grid1; y++) {
+    for (let x = 0; x < grid1; x++) {
+      if (visible[Math.round(x * k) + grid * Math.round(y * k)] === 1) inFrame.push(top1[x + grid1 * y]);
+    }
+  }
+  const sorted = Int32Array.from(inFrame).sort();
   const edges = Array.from(
     { length: count - 1 },
     (_, i) => sorted[Math.floor(((i + 1) / count) * sorted.length)],
   );
-  return (level) => {
+  return (cell) => {
     let band = 0;
-    while (band < edges.length && level >= edges[band]) band++;
+    while (band < edges.length && level1(cell) >= edges[band]) band++;
     return band;
   };
 }
@@ -928,7 +1015,9 @@ const LIGHT: [number, number] = (() => {
 function hillshade(terrain: Terrain): Int8Array {
   const { grid } = terrain;
   const out = new Int8Array(grid * grid);
-  const { shadeReach: reach, shadeFull: full, shadeSteps: steps } = config.colour;
+  const { shadeFull: full, shadeSteps: steps } = config.colour;
+  // reach is in density-1 cells; the slope it reads is levels per cell, the same at any density
+  const reach = Math.max(1, Math.round(config.colour.shadeReach * terrain.k));
   const h = (x: number, y: number) =>
     terrain.height[Math.min(grid - 1, Math.max(0, x)) + grid * Math.min(grid - 1, Math.max(0, y))];
   for (let y = 0; y < grid; y++) {
@@ -1046,7 +1135,8 @@ function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color
 function footOf(terrain: Terrain, x: number, y: number): number {
   const ex = topOf(terrain, x + 1, y);
   const ey = topOf(terrain, x, y + 1);
-  const { base } = config.terrain;
+  // the base is in density-1 levels
+  const base = config.terrain.base * terrain.k;
   return Math.min(terrain.top[x + terrain.grid * y], ex < 0 ? base : ex, ey < 0 ? base : ey);
 }
 
@@ -1062,8 +1152,9 @@ function footOf(terrain: Terrain, x: number, y: number): number {
  * reaches within 1.5 cells of the frame.
  */
 function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uint8Array } {
-  const { grid } = terrain;
-  const { cell } = config.view;
+  const { grid, k } = terrain;
+  // px per density-1 cell: a dense cell is 1/k of it, so the frame shows the same ground
+  const scale = config.view.cell / k;
   const n = grid * grid;
   const u = new Float32Array(n);
   const s = new Float32Array(n);
@@ -1080,22 +1171,25 @@ function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uin
       if (x === grid - 1 || y === grid - 1) near.push(c);
     }
   }
-  const span = size / cell;
+  // In dense cells. Margins and the search step that place the frame are
+  // density-1 lengths (× k); the 0.4 and 0.5 below are a dense column's own
+  // box and stay as they are.
+  const span = size / scale;
   const half = span / 2;
   // a footprint narrower than the frame still gets the centred frame, edges showing
-  const reach = Math.max(0, (grid - 1) / R2 - half - 1);
+  const reach = Math.max(0, (grid - 1) / R2 - half - k);
   type Pick = { cx: number; peak: number; score: number; covered: boolean };
   let best: Pick | undefined;
-  for (let cx = -reach; cx <= reach; cx += 0.25) {
+  for (let cx = -reach; cx <= reach; cx += 0.25 * k) {
     let peak = -1;
     for (let c = 0; c < n; c++) {
-      if (Math.abs(u[c] - cx) <= half - 0.5 && (peak < 0 || s[c] < s[peak])) peak = c;
+      if (Math.abs(u[c] - cx) <= half - 0.5 * k && (peak < 0 || s[c] < s[peak])) peak = c;
     }
     if (peak < 0) continue;
     const bottom = s[peak] + (1 - config.view.peakY) * span;
     // a near-edge top's upper corner sits ~0.36 above its centre
-    const covered = near.every((c) => Math.abs(u[c] - cx) > half + 1 || s[c] - 0.4 > bottom);
-    const score = Math.abs((u[peak] - cx + half) / span - config.view.peakX) + Math.abs(cx) * 1e-4;
+    const covered = near.every((c) => Math.abs(u[c] - cx) > half + k || s[c] - 0.4 > bottom);
+    const score = Math.abs((u[peak] - cx + half) / span - config.view.peakX) + Math.abs(cx / k) * 1e-4;
     const pick = { cx, peak, score, covered };
     if (!best || (pick.covered && !best.covered) || (pick.covered === best.covered && score < best.score)) {
       best = pick;
@@ -1106,15 +1200,15 @@ function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uin
   const top = s[best.peak] - config.view.peakY * span;
   const visible = new Uint8Array(n);
   for (let c = 0; c < n; c++) {
-    const inX = Math.abs(u[c] - best.cx) <= half + 1.5;
-    const inY = s[c] - 0.5 <= top + span + 1.5 && sFoot[c] + 0.5 >= top - 1.5;
+    const inX = Math.abs(u[c] - best.cx) <= half + 1.5 * k;
+    const inY = s[c] - 0.5 <= top + span + 1.5 * k && sFoot[c] + 0.5 >= top - 1.5 * k;
     if (inX && inY) visible[c] = 1;
   }
   return {
     frame: {
-      scale: cell,
-      originX: size / 2 - best.cx * cell,
-      originY: -top * cell,
+      scale,
+      originX: size / 2 - best.cx * scale,
+      originY: -top * scale,
     },
     visible,
   };
