@@ -274,17 +274,32 @@ const config = {
   },
 };
 
-/** The density slider's range; the effective density is also held by `densityScale`. */
-const DENSITY = { min: 0.5, max: 3 };
 /**
- * Limits on the dense lattice, so a rebuild plus draw stays within about two
- * seconds. Build time follows columns² × levels (measured in headless
- * Chromium, seed 424242: 0.78 M ≈ 0.4 s, 2.6 M ≈ 1.1 s, 4.1 M ≈ 1.9 s,
- * 8 M ≈ 2.6 s). Density 1 at the largest footprint and levels is 1.2 M, so it
- * is never held.
+ * The density slider's range; the effective density is also held by
+ * `densityScale`. At 24 the default settings take ~6–7 s to build and draw
+ * (headless Chromium, seeds 424242 and 7), inside the ~10 s a redraw may take.
  */
-const MAX_SIDE = 240;
-const MAX_VOLUME = 4.2e6;
+const DENSITY = { min: 0.5, max: 24 };
+/**
+ * Limits that keep a build and draw within about ten seconds whatever the
+ * other settings (measured in headless Chromium on the sliced build):
+ *
+ * - MAX_SKIN: skin cells in frame. Strokes, colour and pipes cost ~2.1–2.5 µs
+ *   per cell, and they are most of the time. The count at a density is
+ *   predicted before building, from a density-1 pass: in-frame skin per
+ *   density-1 cell stays put as density rises (seed 424242: 4,740–4,760 × k²
+ *   from density 3 to 24), so it is the density-1 count × k², plus 5%.
+ * - MAX_TERRAIN: columns × (noise layers + peaks), the height field's work
+ *   (~0.26 µs per column at 24 peaks, ~0.75 µs at 100).
+ * - MAX_COLUMNS: the footprint's columns, for the per-column arrays' memory.
+ *
+ * The defaults at density 24: 2.74 M skin, 3.6 M columns, 97 M terrain
+ * terms. The heaviest settings (footprint 160, 48 levels, view cell 4) hold at
+ * about density 6. Density 1 or below is never held.
+ */
+const MAX_SKIN = 3.4e6;
+const MAX_TERRAIN = 1.1e8;
+const MAX_COLUMNS = 4e6;
 
 /**
  * The thinnest a pipe is drawn, as a radius in buffer px: 1.5 px across. The
@@ -313,9 +328,11 @@ type DensityScale = { k: number; grid: number; levels: number; held: boolean };
  * exact: dense column x is density-1 column x / k. The height is stretched by
  * the same k (not a separately rounded level count), so hills keep their
  * proportions; levels is whatever the stretched height needs. The density is
- * lowered, 0.01 at a time, until the lattice fits MAX_SIDE and MAX_VOLUME.
+ * lowered, 0.01 at a time, until the predicted skin (`skin1`, the in-frame
+ * skin at density 1, × k² × 1.05), the terrain work and the column count fit
+ * MAX_SKIN, MAX_TERRAIN and MAX_COLUMNS.
  */
-function densityScale(): DensityScale {
+function densityScale(skin1: number): DensityScale {
   const { grid, levels } = config.terrain;
   const at = (d: number): DensityScale => {
     const dense = Math.max(2, Math.round((grid - 1) * d) + 1);
@@ -325,8 +342,25 @@ function densityScale(): DensityScale {
   const wanted = Math.min(Math.max(config.density, DENSITY.min), DENSITY.max);
   let d = wanted;
   let s = at(d);
-  while (d > 1 && (s.grid > MAX_SIDE || s.grid * s.grid * s.levels > MAX_VOLUME)) s = at((d -= 0.01));
+  const terms = config.terrain.layers.length + config.terrain.peaks.count;
+  const over = ({ k, grid: side }: DensityScale) =>
+    skin1 * k * k * 1.05 > MAX_SKIN || side * side > MAX_COLUMNS || side * side * terms > MAX_TERRAIN;
+  while (d > 1 && over(s)) s = at((d -= 0.01));
   return { ...s, held: d < wanted };
+}
+
+/**
+ * The skin cells in frame at density 1, which `densityScale` scales up to
+ * predict a dense build's size: the terrain, frame and skin built at k 1 on a
+ * stream of their own (the seed's draws are untouched), ~10–30 ms.
+ */
+function inFrameSkinAtDensity1(seed: string): number {
+  const rng = Random.createRandom(seed);
+  rng.value();
+  const { grid, levels } = config.terrain;
+  const terrain = runToEnd(buildTerrain(rng, { k: 1, grid, levels, held: false }));
+  const { visible } = runToEnd(viewFrame(terrain, SIZE / config.view.pixel));
+  return createSkin(terrain, visible).count;
 }
 
 function terrainOf(darkestHex: string): string {
@@ -708,9 +742,11 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const rng = Random.createRandom(config.seed);
     // the draw that once picked the palette, kept so each seed keeps its landscape
     rng.value();
-    const scale = densityScale();
+    const scale = densityScale(config.density > 1 ? inFrameSkinAtDensity1(config.seed) : 0);
     terrain = yield* buildTerrain(rng, scale);
-    info.density = `${terrain.k.toFixed(3)} (${terrain.grid}² × ${terrain.levels})${scale.held ? ' held' : ''}`;
+    info.density = `${terrain.k.toFixed(3)} (${terrain.grid}² × ${terrain.levels})${
+      scale.held ? `, held from ${config.density}` : ''
+    }`;
     // the strokes draw nothing from `rng`, so these are the values the sweep has always used
     draws = [rng.value(), rng.value(), rng.value()];
   }
