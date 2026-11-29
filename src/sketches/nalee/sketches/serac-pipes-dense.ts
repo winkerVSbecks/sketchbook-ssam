@@ -286,6 +286,23 @@ const DENSITY = { min: 0.5, max: 3 };
 const MAX_SIDE = 240;
 const MAX_VOLUME = 4.2e6;
 
+/**
+ * The thinnest a pipe is drawn, as a radius in buffer px: 1.5 px across. The
+ * engine's `sphere` and `cylinder` already never cover less on screen, but
+ * under it they disagree in depth (the cylinder fattens, the ball does not),
+ * and the ground would sit a true radius under a fattened pipe and swallow its
+ * lower edge. So the sketch draws every pipe at least this thick, and rests
+ * it on the ground, lifts it off step faces and culls it at that radius.
+ * A band 1.5 px across has a pixel centre in every 4-connected step along it
+ * at any angle (√2 would do), so a lone pipe is a connected line however thin.
+ */
+const MIN_PIPE_PX = 0.75;
+
+/** The pipe radius drawn, in dense cells: the configured one, but never under MIN_PIPE_PX on screen. */
+function drawnRadius(k: number): number {
+  return Math.max(config.strokes.pipeRadius, MIN_PIPE_PX / (config.view.cell / k));
+}
+
 /** The footprint and levels a build runs at, the cells per density-1 cell, and whether the density was held. */
 type DensityScale = { k: number; grid: number; levels: number; held: boolean };
 
@@ -650,6 +667,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     buildMs: 0,
     density: '',
     pipePx: 0,
+    groundShows: '',
     stages: '',
   };
   /** Milliseconds of work per stage of the last build and draw, for the readout and the console. */
@@ -701,7 +719,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   function* buildViewStage(): Work {
     const size = SIZE / config.view.pixel;
     ({ frame, visible } = yield* viewFrame(terrain, size));
-    info.pipePx = 2 * config.strokes.pipeRadius * frame.scale;
+    info.pipePx = 2 * drawnRadius(terrain.k) * frame.scale;
     // a new buffer: the canvas keeps showing the old one until this run is done
     buffer = document.createElement('canvas');
     target = createTarget({
@@ -767,9 +785,14 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     enter('clear');
     clear(target, bg);
     enter('ground');
-    if (config.colour.ground) yield* drawGround(target, terrain, visible, groundColor);
+    let groundZ: Float32Array | null = null;
+    if (config.colour.ground) {
+      yield* drawGround(target, terrain, visible, groundColor);
+      groundZ = target.zb.slice();
+    }
     enter('pipes');
     yield* drawPipes();
+    info.groundShows = groundZ ? groundShowing(target.zb, groundZ) : 'ground off';
     enter('edges');
     shadeEdges(target);
     enter('present');
@@ -908,12 +931,14 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     };
     const [asx, asy, ad] = end(prims.ax[k], prims.ay[k], prims.az[k]);
     const [bsx, bsy, bd] = end(prims.bx[k], prims.by[k], prims.bz[k]);
-    const rp = config.strokes.pipeRadius * frame.scale + 1;
+    const r = drawnRadius(terrain.k);
+    const rp = r * frame.scale + 1;
     const x0 = Math.max(0, Math.floor(Math.min(asx, bsx) - rp));
     const x1 = Math.min(W - 1, Math.ceil(Math.max(asx, bsx) + rp));
     const y0 = Math.max(0, Math.floor(Math.min(asy, bsy) - rp));
     const y1 = Math.min(H - 1, Math.ceil(Math.max(asy, bsy) + rp));
-    const near = Math.max(ad, bd) + config.strokes.pipeRadius;
+    // a hair over the radius: being on the safe side only ever draws a primitive that shows nothing
+    const near = Math.max(ad, bd) + r + 1e-6;
     for (let iy = y0; iy <= y1; iy++) {
       for (let ix = x0; ix <= x1; ix++) if (zb[iy * W + ix] < near) return false;
     }
@@ -923,7 +948,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   /** Draws the primitives nearest first, so the depth buffer can cull hidden ones. */
   function* drawPipes(): Work {
     const { order: list, ax, ay, az, bx, by, bz, ball, color, count } = prims;
-    const r = config.strokes.pipeRadius;
+    const r = drawnRadius(terrain.k);
     for (let j = 0; j < count; j++) {
       if ((j & 2047) === 2047) yield j / count;
       const k = list[j];
@@ -1072,6 +1097,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   readout.addBinding(info, 'density', { readonly: true, label: 'density (lattice)' });
   // pipes thin as density rises: lower the buffer scale when this gets small
   readout.addBinding(info, 'pipePx', { readonly: true, label: 'pipe px', format: (x: number) => x.toFixed(1) });
+  // past the density where pipes cover the ground, the picture becomes solid colour bands
+  readout.addBinding(info, 'groundShows', { readonly: true, label: 'ground shows' });
   readout.addBinding(info, 'buildMs', { readonly: true, label: 'build ms', format: (x: number) => x.toFixed(0) });
   readout.addBinding(info, 'drawMs', { readonly: true, label: 'draw ms', format: (x: number) => x.toFixed(0) });
   readout.addBinding(info, 'stages', { readonly: true, multiline: true, rows: 10, label: 'stage ms' });
@@ -1688,7 +1715,7 @@ function displayPoint(terrain: Terrain, n: Node3, heading: [number, number] | nu
     if (face) break;
   }
   if (!face) return [wx, wy, wz];
-  const out = 0.5 + config.strokes.pipeRadius;
+  const out = 0.5 + drawnRadius(terrain.k);
   return [wx + face[0] * out, wy + face[1] * out, wz];
 }
 
@@ -1859,6 +1886,24 @@ function radixPass(word: Uint32Array, shift: number, from: Uint32Array, to: Uint
 }
 
 /**
+ * How much bare ground the finished frame shows between the pipes: the share
+ * of the buffer where the ground was drawn and no pipe covers it. Once pipes
+ * are at their thinnest (MIN_PIPE_PX) and cells keep shrinking, it falls
+ * toward none, and the picture becomes solid colour bands.
+ */
+function groundShowing(zb: Float32Array, groundZ: Float32Array): string {
+  let ground = 0;
+  let bare = 0;
+  for (let i = 0; i < zb.length; i++) {
+    if (groundZ[i] < -1e8) continue;
+    ground++;
+    if (zb[i] === groundZ[i]) bare++;
+  }
+  const share = (100 * bare) / zb.length;
+  return `${share.toFixed(1)}% of the frame${ground && share < 1 ? ': solid bands' : ''}`;
+}
+
+/**
  * The solid ground: one box per column, its top a pipe radius under the
  * column's cell centres so the pipes rest on it. Only the two faces the camera
  * sees (+x, +y) matter, and only down to the lower of those two neighbours'
@@ -1874,7 +1919,7 @@ function* drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, colo
       const top = terrain.top[x + grid * y];
       const foot = footOf(terrain, x, y);
       const [wx, wy, wz] = toWorld(terrain, { x, y, z: top, index: -1 });
-      const z1 = wz - config.strokes.pipeRadius;
+      const z1 = wz - drawnRadius(terrain.k);
       const z0 = z1 - (top - foot);
       groundBox(t, ground, wx - 0.5, wy - 0.5, z0, wx + 0.5, wy + 0.5, z1, x * 7.31 + y * 3.17);
     }
@@ -1992,6 +2037,7 @@ function* viewFrame(terrain: Terrain, size: number): Work<{ frame: Frame; visibl
   const { grid, k } = terrain;
   // px per density-1 cell: a dense cell is 1/k of it, so the frame shows the same ground
   const scale = config.view.cell / k;
+  const pipeR = drawnRadius(k);
   const n = grid * grid;
   const u = new Float32Array(n);
   const s = new Float32Array(n);
@@ -2003,8 +2049,8 @@ function* viewFrame(terrain: Terrain, size: number): Work<{ frame: Frame; visibl
       const [wx, wy, wz] = toWorld(terrain, { x, y, z: terrain.top[c], index: -1 });
       const v = (wx + wy) / R2;
       u[c] = (wx - wy) / R2;
-      s[c] = v * SIN - (wz + config.strokes.pipeRadius) * COS;
-      sFoot[c] = v * SIN - (wz - config.strokes.pipeRadius - (terrain.top[c] - footOf(terrain, x, y))) * COS;
+      s[c] = v * SIN - (wz + pipeR) * COS;
+      sFoot[c] = v * SIN - (wz - pipeR - (terrain.top[c] - footOf(terrain, x, y))) * COS;
       if (x === grid - 1 || y === grid - 1) near.push(c);
     }
     if ((y & 31) === 31) yield (0.6 * y) / grid;
