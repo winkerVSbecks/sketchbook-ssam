@@ -125,7 +125,7 @@ type PeakLayer = {
 /**
  * Every tuneable value, grouped as the pane shows them. Changing a group
  * rebuilds from its stage on: terrain → view → strokes → colour → draw (see
- * `rebuild` in the sketch).
+ * `start` in the sketch).
  */
 const config = {
   /** Seeds the terrain, the strokes and the colour draws. */
@@ -613,6 +613,21 @@ type Primitives = {
 
 type Frame = { scale: number; originX: number; originY: number };
 
+/**
+ * A stage's work, run a slice at a time: it yields how far through it is
+ * (0–1) every so often, so the runner can hand the tab back between slices,
+ * show progress and drop a run a newer change has replaced. `runToEnd` runs one
+ * straight through.
+ */
+type Work<T = void> = Generator<number, T, void>;
+
+function runToEnd<T>(work: Work<T>): T {
+  for (;;) {
+    const r = work.next();
+    if (r.done) return r.value;
+  }
+}
+
 export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const pane = new Pane({ title: 'serac-pipes-dense' }) as any;
   pane.element.parentElement.style.zIndex = '1';
@@ -623,17 +638,25 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     });
     import.meta.hot.accept(() => wrap.hotReload());
   }
-  import.meta.hot?.on('mcp:export', () => { props.exportFrame(); });
 
   // a stored seed survives the reload; the first visit (or an empty seed) draws one
   config.seed = frozenSeed ?? (config.seed.trim() || Random.getRandomSeed());
   /** What the pane shows read-only. */
-  const info = { bands: '', terrain: '', drawMs: 0, buildMs: 0, density: '', pipePx: 0, stages: '' };
-  /** Milliseconds per stage of the last build and draw, for the readout and the console. */
+  const info = {
+    progress: '',
+    bands: '',
+    terrain: '',
+    drawMs: 0,
+    buildMs: 0,
+    density: '',
+    pipePx: 0,
+    stages: '',
+  };
+  /** Milliseconds of work per stage of the last build and draw, for the readout and the console. */
   const timing: Record<string, number> = {};
   canvas.style.imageRendering = 'pixelated';
 
-  // Each stage's output; a change rebuilds from its stage on (see `rebuild`).
+  // Each stage's output; a change rebuilds from its stage on (see `start`).
   let terrain: Terrain;
   let draws: ColourDraws;
   let frame: Frame;
@@ -646,25 +669,40 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   let prims: Primitives;
   let groundColor: Color;
   let bg: ReturnType<typeof rgb>;
+  /** The last finished frame, which the canvas shows while a new one is made. */
+  let shown: HTMLCanvasElement | null = null;
+  /** The timing key the work running now is counted under, and when it last started counting. */
+  let phase = 'terrain';
+  let mark = 0;
+  /** Counts the time so far to the current phase and moves on to `next`. */
+  const enter = (next: string) => {
+    const t = performance.now();
+    timing[phase] = (timing[phase] ?? 0) + t - mark;
+    phase = next;
+    mark = t;
+  };
+  /** Set once `wrap.render` exists, so a run that finishes at load does not render before it. */
+  let canRender = false;
 
   /** Terrain stage: the height field, and the seed's colour draws. */
-  function buildTerrainStage() {
+  function* buildTerrainStage(): Work {
     console.log('serac-pipes seed', config.seed);
     const rng = Random.createRandom(config.seed);
     // the draw that once picked the palette, kept so each seed keeps its landscape
     rng.value();
     const scale = densityScale();
-    terrain = buildTerrain(rng, scale);
+    terrain = yield* buildTerrain(rng, scale);
     info.density = `${terrain.k.toFixed(3)} (${terrain.grid}² × ${terrain.levels})${scale.held ? ' held' : ''}`;
     // the strokes draw nothing from `rng`, so these are the values the sweep has always used
     draws = [rng.value(), rng.value(), rng.value()];
   }
 
   /** View stage: the frame, the columns it shows, and a buffer of the right size. */
-  function buildViewStage() {
+  function* buildViewStage(): Work {
     const size = SIZE / config.view.pixel;
-    ({ frame, visible } = viewFrame(terrain, size));
+    ({ frame, visible } = yield* viewFrame(terrain, size));
     info.pipePx = 2 * config.strokes.pipeRadius * frame.scale;
+    // a new buffer: the canvas keeps showing the old one until this run is done
     buffer = document.createElement('canvas');
     target = createTarget({
       width: size,
@@ -677,12 +715,12 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   }
 
   /** Stroke stage: the walkers on the in-frame skin. */
-  function buildStrokeStage() {
-    ({ skin, walkers } = growStrokes(terrain, visible, config.seed));
+  function* buildStrokeStage(): Work {
+    ({ skin, walkers } = yield* growStrokes(terrain, visible, config.seed));
   }
 
-  /** Colour stage: the bands, the hillshade, and each pipe's drawn points and colours. */
-  function buildColourStage() {
+  /** Colour stage: the bands, the hillshade, and every pipe's primitives in draw order. */
+  function* buildColourStage(): Work {
     const ramp = config.colour.mode === 'ramp';
     palette = ramp ? rampPalette(draws) : pico8Palette(draws);
     const { bandHex, terrainHex } = palette;
@@ -702,28 +740,157 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     };
     info.bands = palette.bandNames.join('\n');
     info.terrain = terrainHex;
-    prims = primitivesOf(walkers.map((w) => toPipe(w, skin, terrain, colorOf)), target);
+    const pipes: Pipe[] = [];
+    for (const w of walkers) {
+      pipes.push(toPipe(w, skin, terrain, colorOf));
+      if ((pipes.length & 511) === 511) yield (0.4 * pipes.length) / walkers.length;
+    }
+    const making = primitivesOf(pipes);
+    for (let r = making.next(); ; r = making.next()) {
+      if (r.done) {
+        prims = r.value;
+        break;
+      }
+      yield 0.4 + 0.6 * r.value;
+    }
     console.log('serac-pipes skin cells', skin.count, 'strokes', walkers.length);
     groundColor = hexColor(terrainHex);
     const backColor = hexColor(backTone(terrainHex));
     bg = rgb(backColor[0], backColor[1], backColor[2]);
   }
 
-  const stages = [buildTerrainStage, buildViewStage, buildStrokeStage, buildColourStage];
+  /**
+   * Draw stage: ground, pipes, edges, into the buffer; `present` puts the
+   * buffer on its canvas only at the end, so a run cut short never shows.
+   */
+  function* drawStage(): Work {
+    enter('clear');
+    clear(target, bg);
+    enter('ground');
+    if (config.colour.ground) yield* drawGround(target, terrain, visible, groundColor);
+    enter('pipes');
+    yield* drawPipes();
+    enter('edges');
+    shadeEdges(target);
+    enter('present');
+    present(target);
+  }
+
   type Stage = 'terrain' | 'view' | 'strokes' | 'colour' | 'draw';
   const order: Stage[] = ['terrain', 'view', 'strokes', 'colour', 'draw'];
-  /** Re-runs `from` and every later stage; 'draw' only redraws. */
-  function rebuild(from: Stage) {
-    const t0 = performance.now();
-    stages.slice(order.indexOf(from)).forEach((build, i) => {
-      const s0 = performance.now();
-      build();
-      timing[order[order.indexOf(from) + i]] = performance.now() - s0;
-    });
-    info.buildMs = Math.round(performance.now() - t0);
-    console.log('serac-pipes build ms', info.buildMs, 'from', from);
+  /** The draw stage's parts, timed apart. */
+  const DRAW_PARTS = ['clear', 'ground', 'pipes', 'edges', 'present'];
+  const work: Record<Stage, () => Work> = {
+    terrain: buildTerrainStage,
+    view: buildViewStage,
+    strokes: buildStrokeStage,
+    colour: buildColourStage,
+    draw: drawStage,
+  };
+  /** How many stages, from the first, hold their current result. */
+  let valid = 0;
+  /** The run in progress, or null; a newer run replaces it, and the old one stops at its next slice. */
+  let running: { from: Stage; t0: number } | null = null;
+  /** Called once the run in progress (if any) is done. */
+  let idle: (() => void)[] = [];
+  /** Render-only overrides build in one go at load, so `/export` gets the finished frame. */
+  const inOneGo = overridden;
+  /** Work per slice before the tab gets a turn, in ms. */
+  const SLICE_MS = 40;
+
+  /** Every stage from `begin` on, as one piece of work; each stage marks itself current when it finishes. */
+  function* pipeline(begin: number): Generator<number, void, void> {
+    for (let i = begin; i < order.length; i++) {
+      // the draw stage times its own parts
+      if (order[i] !== 'draw') enter(order[i]);
+      const stage = work[order[i]]();
+      for (let r = stage.next(); !r.done; r = stage.next()) yield (i + r.value) / order.length;
+      valid = i + 1;
+    }
   }
-  rebuild('terrain');
+
+  /**
+   * Runs `from` and every later stage (or from an earlier stage, if a run
+   * cut short left it stale), a slice at a time, and shows the frame when it
+   * is done. A run already going is dropped.
+   */
+  function start(from: Stage) {
+    const begin = Math.min(order.indexOf(from), valid);
+    valid = begin;
+    const run = { from: order[begin], t0: performance.now() };
+    running = run;
+    for (const stage of order.slice(begin, 4)) timing[stage] = 0;
+    for (const k of DRAW_PARTS) timing[k] = 0;
+    phase = order[begin];
+    const job = pipeline(begin);
+    /** Runs the job until `until` (ms on the performance clock); true when it is finished. */
+    const advance = (until: number): boolean => {
+      for (;;) {
+        mark = performance.now();
+        if (mark >= until) return false;
+        const r = job.next();
+        timing[phase] = (timing[phase] ?? 0) + performance.now() - mark;
+        if (r.done) return true;
+        info.progress = `${order[Math.min(order.length - 1, Math.floor(r.value * order.length))]} ${Math.round(r.value * 100)}%`;
+      }
+    };
+    const slice = () => {
+      if (running !== run) return;
+      if (!advance(performance.now() + SLICE_MS)) {
+        const s = ((performance.now() - run.t0) / 1000).toFixed(1);
+        pane.title = `serac-pipes-dense · ${info.progress} · ${s} s`;
+        setTimeout(slice, 0);
+        return;
+      }
+      finish(run);
+    };
+    if (inOneGo) {
+      advance(Infinity);
+      finish(run);
+    } else {
+      // each slice is a timer task, so input, the pane's readouts and painting get turns between them
+      slice();
+    }
+  }
+
+  /** The run is done: readouts, log, and the new frame on the canvas. */
+  function finish(run: { from: Stage; t0: number }) {
+    running = null;
+    shown = buffer;
+    const wall = performance.now() - run.t0;
+    const build = order.slice(0, 4).reduce((sum, s) => sum + (timing[s] ?? 0), 0);
+    const draw = DRAW_PARTS.reduce((sum, s) => sum + (timing[s] ?? 0), 0);
+    info.buildMs = Math.round(build);
+    info.drawMs = Math.round(draw);
+    info.progress = `done in ${(wall / 1000).toFixed(1)} s`;
+    pane.title = 'serac-pipes-dense';
+    info.stages = Object.entries(timing)
+      .map(([stage, ms]) => `${stage.padEnd(8)}${ms.toFixed(1).padStart(8)}`)
+      .join('\n');
+    console.log(
+      'serac-pipes-dense done ms', Math.round(wall), 'from', run.from,
+      'stages', JSON.stringify(timing, (_, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v)),
+    );
+    if (canRender) props.render();
+    const waiting = idle;
+    idle = [];
+    waiting.forEach((resolve) => resolve());
+  }
+
+  /** Resolves when no run is in progress. */
+  const whenIdle = () => new Promise<void>((resolve) => (running ? idle.push(resolve) : resolve()));
+
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      // drop the run in progress, so the old module stops working in the background
+      running = null;
+    });
+  }
+  import.meta.hot?.on('mcp:export', () => {
+    void whenIdle().then(() => props.exportFrame());
+  });
+
+  start('terrain');
   saveStored();
 
   /**
@@ -754,10 +921,12 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   }
 
   /** Draws the primitives nearest first, so the depth buffer can cull hidden ones. */
-  function drawPipes() {
-    const { order, ax, ay, az, bx, by, bz, ball, color } = prims;
+  function* drawPipes(): Work {
+    const { order: list, ax, ay, az, bx, by, bz, ball, color, count } = prims;
     const r = config.strokes.pipeRadius;
-    for (const k of order) {
+    for (let j = 0; j < count; j++) {
+      if ((j & 2047) === 2047) yield j / count;
+      const k = list[j];
       if (hidden(k)) continue;
       if (ball[k]) sphere(target, ax[k], ay[k], az[k], r, color[k]);
       else cylinder(target, [ax[k], ay[k], az[k]], [bx[k], by[k], bz[k]], r, color[k]);
@@ -782,9 +951,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
         config.seed = Random.getRandomSeed();
         pane.refresh();
       }
-      rebuild(from);
+      start(from);
       saveStored();
-      props.render();
     });
   type Options = Record<string, unknown>;
   const bind = (folder: any, obj: object, key: string, from: Stage, opts: Options = {}) =>
@@ -798,9 +966,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   seedFolder.addButton({ title: 'New seed' }).on('click', () => {
     config.seed = Random.getRandomSeed();
     refresh();
-    rebuild('terrain');
+    start('terrain');
     saveStored();
-    props.render();
   });
   // every value back to its default; the seed stays, so the same landscape comes back
   pane.addButton({ title: 'Reset to defaults' }).on('click', () => {
@@ -808,9 +975,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     mergeInto(config, structuredClone(DEFAULTS));
     config.seed = seed;
     refresh();
-    rebuild('terrain');
+    start('terrain');
     saveStored();
-    props.render();
   });
 
   // Sizes are clamped here: grid 160 at the smallest zoom puts every column in
@@ -900,6 +1066,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   });
 
   const readout = pane.addFolder({ title: 'Readout' });
+  readout.addBinding(info, 'progress', { readonly: true });
   readout.addBinding(info, 'bands', { readonly: true, multiline: true, rows: 8, label: 'bands low→high' });
   readout.addBinding(info, 'terrain', { readonly: true });
   readout.addBinding(info, 'density', { readonly: true, label: 'density (lattice)' });
@@ -909,32 +1076,13 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   readout.addBinding(info, 'drawMs', { readonly: true, label: 'draw ms', format: (x: number) => x.toFixed(0) });
   readout.addBinding(info, 'stages', { readonly: true, multiline: true, rows: 10, label: 'stage ms' });
 
+  // the canvas shows the last finished frame; a run in progress draws into its own buffer
   wrap.render = ({ width, height }: SketchProps) => {
-    const t0 = performance.now();
-    const lap = (stage: string, s0: number): number => {
-      const now = performance.now();
-      timing[stage] = now - s0;
-      return now;
-    };
-    let s = t0;
-    clear(target, bg);
-    s = lap('clear', s);
-    if (config.colour.ground) drawGround(target, terrain, visible, groundColor);
-    s = lap('ground', s);
-    drawPipes();
-    s = lap('pipes', s);
-    shadeEdges(target);
-    s = lap('edges', s);
-    present(target);
+    if (!shown) return;
     context.imageSmoothingEnabled = false;
-    context.drawImage(buffer, 0, 0, width, height);
-    lap('present', s);
-    info.drawMs = Math.round(performance.now() - t0);
-    info.stages = Object.entries(timing)
-      .map(([stage, ms]) => `${stage.padEnd(8)}${ms.toFixed(1).padStart(8)}`)
-      .join('\n');
-    console.log('serac-pipes draw ms', info.drawMs, 'stages', JSON.stringify(timing, (_, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v)));
+    context.drawImage(shown, 0, 0, width, height);
   };
+  canRender = true;
 };
 
 const smoothstep = (a: number, b: number, x: number): number => {
@@ -947,7 +1095,7 @@ const smoothstep = (a: number, b: number, x: number): number => {
  * summed and stretched to [0, levels − 1]; the gradient is a central
  * difference on the stretched field.
  */
-function buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Terrain {
+function* buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Work<Terrain> {
   const { layers, peaks } = config.terrain;
   const n = grid * grid;
   // Noise, peaks and the stretch are all in density-1 cells and levels: dense
@@ -979,10 +1127,11 @@ function buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Te
     return sum + peaks.amp * bump;
   };
   /** Each column's raw sum, and its height stretched to `stretch` levels. */
-  const field = (side: number, scale: number, stretch: number) => {
+  const field = function* (side: number, scale: number, stretch: number): Work<Float32Array> {
     const raw = new Float32Array(side * side);
     for (let y = 0; y < side; y++) {
       for (let x = 0; x < side; x++) raw[x + side * y] = rawAt(x / scale, y / scale);
+      if ((y & 7) === 7) yield (0.9 * y) / side;
     }
     let lo = Infinity;
     let hi = -Infinity;
@@ -993,9 +1142,9 @@ function buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Te
     return raw.map((h) => ((h - lo) / (hi - lo || 1)) * stretch);
   };
   // stretched by k like the footprint, so slopes (levels per cell) keep their value
-  const height = field(grid, k, (config.terrain.levels - 1) * k);
+  const height = yield* field(grid, k, (config.terrain.levels - 1) * k);
   const top = Int32Array.from(height, Math.round);
-  const top1 = k === 1 ? top : Int32Array.from(field(grid1, 1, config.terrain.levels - 1), Math.round);
+  const top1 = k === 1 ? top : Int32Array.from(runToEnd(field(grid1, 1, config.terrain.levels - 1)), Math.round);
   const at = (x: number, y: number) =>
     height[Math.min(grid - 1, Math.max(0, x)) + grid * Math.min(grid - 1, Math.max(0, y))];
   const gx = new Float32Array(n);
@@ -1005,6 +1154,7 @@ function buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Te
       gx[x + grid * y] = (at(x + 1, y) - at(x - 1, y)) / 2;
       gy[x + grid * y] = (at(x, y + 1) - at(x, y - 1)) / 2;
     }
+    if ((y & 31) === 31) yield 0.9 + (0.1 * y) / grid;
   }
   return { grid, levels, k, height, top, top1, gx, gy };
 }
@@ -1127,11 +1277,11 @@ const nodeOf = (skin: Skin, i: number): Node3 => ({ x: skin.x[i], y: skin.y[i], 
  * here on the compact skin, and a tick visits only the walkers still alive (the
  * system's tick visits every walker ever spawned).
  */
-function growStrokes(
+function* growStrokes(
   terrain: Terrain,
   visible: Uint8Array,
   seed: string,
-): { skin: Skin; walkers: Walker3[] } {
+): Work<{ skin: Skin; walkers: Walker3[] }> {
   const { grid } = terrain;
   const cfg = config.strokes;
   // the flow field reads the seed's noise, which no draw from the stream moves
@@ -1158,6 +1308,7 @@ function growStrokes(
       flowX[c] = (1 - s) * Math.cos(a);
       flowY[c] = (1 - s) * Math.sin(a);
     }
+    if ((y & 31) === 31) yield (0.05 * y) / grid;
   }
 
   /** The heading a stroke of sense `sign` takes from cell i, as a plan code (see PLANS). */
@@ -1247,6 +1398,7 @@ function growStrokes(
       heap.key[s] = base.value();
       heap.push(s);
     }
+    if ((i & 16383) === 16383) yield 0.05 + (0.25 * i) / skin.count;
   }
   /** The start whose stroke runs longest now, or −1. */
   function bestStart(): number {
@@ -1331,6 +1483,7 @@ function growStrokes(
   for (let i = 0; i < cfg.walkers; i++) spawn();
   let complete = reached();
   while (!complete) {
+    if ((step & 1023) === 1023) yield 0.3 + (0.7 * skin.occupied) / Math.max(1, target);
     // one system tick
     step++;
     let moved = 0;
@@ -1586,7 +1739,7 @@ function toPipe(
  * Then the order, nearest first: by depth (the two ends' `project` depths
  * summed), ties in the order made, as a stable sort leaves them.
  */
-function primitivesOf(pipes: Pipe[], t: PixelTarget): Primitives {
+function* primitivesOf(pipes: Pipe[]): Work<Primitives> {
   const A: number[][] = [[], [], [], [], [], []];
   const ball: number[] = [];
   const color: Color[] = [];
@@ -1609,7 +1762,9 @@ function primitivesOf(pipes: Pipe[], t: PixelTarget): Primitives {
     (Math.sign(b[0] - a[0]) + 1) * 9 + (Math.sign(b[1] - a[1]) + 1) * 3 + (Math.sign(b[2] - a[2]) + 1);
   type Piece = { a: Vec3; b: Vec3; color: Color };
   const pieces: Piece[] = [];
-  for (const { points, colors } of pipes) {
+  for (let n = 0; n < pipes.length; n++) {
+    if ((n & 511) === 511) yield n / pipes.length;
+    const { points, colors } = pipes[n];
     add(points[0], points[0], colors[0], true);
     pieces.length = 0;
     for (let i = 1; i < points.length; i++) {
@@ -1709,10 +1864,11 @@ function radixPass(word: Uint32Array, shift: number, from: Uint32Array, to: Uint
  * sees (+x, +y) matter, and only down to the lower of those two neighbours'
  * tops; a column on the far edge of the grid runs down to the base.
  */
-function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color: Color) {
+function* drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color: Color): Work {
   const { grid } = terrain;
   const ground = groundScratch(t);
   for (let y = 0; y < grid; y++) {
+    if ((y & 3) === 3) yield y / grid;
     for (let x = 0; x < grid; x++) {
       if (!visible[x + grid * y]) continue;
       const top = terrain.top[x + grid * y];
@@ -1832,7 +1988,7 @@ function footOf(terrain: Terrain, x: number, y: number): number {
  * lands nearest `config.view.peakX` wins. `visible` marks the columns whose box
  * reaches within 1.5 cells of the frame.
  */
-function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uint8Array } {
+function* viewFrame(terrain: Terrain, size: number): Work<{ frame: Frame; visible: Uint8Array }> {
   const { grid, k } = terrain;
   // px per density-1 cell: a dense cell is 1/k of it, so the frame shows the same ground
   const scale = config.view.cell / k;
@@ -1851,6 +2007,7 @@ function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uin
       sFoot[c] = v * SIN - (wz - config.strokes.pipeRadius - (terrain.top[c] - footOf(terrain, x, y))) * COS;
       if (x === grid - 1 || y === grid - 1) near.push(c);
     }
+    if ((y & 31) === 31) yield (0.6 * y) / grid;
   }
   // In dense cells. Margins and the search step that place the frame are
   // density-1 lengths (× k); the 0.4 and 0.5 below are a dense column's own
@@ -1863,6 +2020,7 @@ function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uin
   let best: Pick | undefined;
   const peakIn = skylineSearch(u, s, 0.25 * k);
   for (let cx = -reach; cx <= reach; cx += 0.25 * k) {
+    yield 0.6 + (0.4 * (cx + reach)) / (2 * reach || 1);
     const peak = peakIn(cx, half - 0.5 * k);
     if (peak < 0) continue;
     const bottom = s[peak] + (1 - config.view.peakY) * span;
