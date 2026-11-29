@@ -25,8 +25,8 @@ import {
   sphere,
 } from '../../../pixel-engine';
 import type { Color, PixelTarget, Vec3 } from '../../../pixel-engine';
-import { chooseSteered, createLattice, DIRECTIONS, indexAt, isFree, makeWalker3, occupy } from '../nalee-3d';
-import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
+import { DIRECTIONS, makeWalker3 } from '../nalee-3d';
+import type { Node3, Rng, Walker3 } from '../nalee-3d';
 
 /**
  * Nalee pipes over a layered-noise landscape, after Matt DesLauriers' Serac:
@@ -625,7 +625,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   let visible: Uint8Array;
   let buffer: HTMLCanvasElement;
   let target: PixelTarget;
-  let lattice: Lattice;
+  let skin: Skin;
   let walkers: Walker3[];
   let palette: Palette;
   let pipes: Pipe[];
@@ -663,7 +663,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
 
   /** Stroke stage: the walkers on the in-frame skin. */
   function buildStrokeStage() {
-    ({ lattice, walkers } = growStrokes(terrain, visible, config.seed));
+    ({ skin, walkers } = growStrokes(terrain, visible, config.seed));
   }
 
   /** Colour stage: the bands, the hillshade, and each pipe's drawn points and colours. */
@@ -687,8 +687,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     };
     info.bands = palette.bandNames.join('\n');
     info.terrain = terrainHex;
-    pipes = walkers.map((w) => toPipe(w, lattice, terrain, colorOf));
-    console.log('serac-pipes skin cells', lattice.nodes.length, 'strokes', pipes.length);
+    pipes = walkers.map((w) => toPipe(w, skin, terrain, colorOf));
+    console.log('serac-pipes skin cells', skin.count, 'strokes', pipes.length);
     groundColor = hexColor(terrainHex);
     const backColor = hexColor(backTone(terrainHex));
     bg = rgb(backColor[0], backColor[1], backColor[2]);
@@ -1032,26 +1032,92 @@ function buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Te
  * The skin: a column's top cell, plus its riser down to the lowest in-bounds
  * neighbour's top. Going down to (not above) that top is what keeps the skin
  * six-connected: the lowest riser cell sits beside the neighbour's top cell.
+ *
+ * It is stored as a lattice per column instead of over the whole
+ * grid × grid × levels box (nalee-3d's `createLattice` keeps a slot for every
+ * cell of the box, ~0.6% of them skin at density 8). A column's skin is one
+ * run of levels, `low` to `high`, so a cell is found from its column's offset.
+ * Cells are numbered as `createLattice` numbers them (level by level, then y,
+ * then x), so the seeded keys and every pick land on the same cells.
  */
-function onSkin(terrain: Terrain, x: number, y: number, z: number): boolean {
-  const { grid } = terrain;
-  const top = terrain.top[x + grid * y];
-  if (z > top) return false;
-  let low = top;
-  if (x > 0) low = Math.min(low, terrain.top[x - 1 + grid * y]);
-  if (x < grid - 1) low = Math.min(low, terrain.top[x + 1 + grid * y]);
-  if (y > 0) low = Math.min(low, terrain.top[x + grid * (y - 1)]);
-  if (y < grid - 1) low = Math.min(low, terrain.top[x + grid * (y + 1)]);
-  return z >= low;
+type Skin = {
+  grid: number;
+  count: number;
+  x: Int32Array;
+  y: Int32Array;
+  z: Int32Array;
+  /** Cell → walker id, or −1 while free. */
+  owner: Int32Array;
+  occupied: number;
+  /** Per column: its lowest and highest skin level (high < low: none), and its run's offset in `cells`. */
+  low: Int32Array;
+  high: Int32Array;
+  offset: Int32Array;
+  cells: Int32Array;
+};
+
+function createSkin(terrain: Terrain, visible: Uint8Array): Skin {
+  const { grid, levels, top } = terrain;
+  const columns = grid * grid;
+  const low = new Int32Array(columns);
+  const high = new Int32Array(columns).fill(-1);
+  const offset = new Int32Array(columns);
+  const perLevel = new Int32Array(levels + 1);
+  let count = 0;
+  for (let y = 0; y < grid; y++) {
+    for (let x = 0; x < grid; x++) {
+      const c = x + grid * y;
+      if (visible[c] !== 1) continue;
+      let lo = top[c];
+      if (x > 0) lo = Math.min(lo, top[c - 1]);
+      if (x < grid - 1) lo = Math.min(lo, top[c + 1]);
+      if (y > 0) lo = Math.min(lo, top[c - grid]);
+      if (y < grid - 1) lo = Math.min(lo, top[c + grid]);
+      low[c] = Math.max(0, lo);
+      high[c] = Math.min(top[c], levels - 1);
+      if (high[c] < low[c]) continue;
+      offset[c] = count;
+      count += high[c] - low[c] + 1;
+      perLevel[low[c]]++;
+      perLevel[high[c] + 1]--;
+    }
+  }
+  // where each level's cells start in the numbering
+  const next = new Int32Array(levels);
+  for (let z = 0, run = 0, start = 0; z < levels; z++) {
+    run += perLevel[z];
+    next[z] = start;
+    start += run;
+  }
+  const xs = new Int32Array(count);
+  const ys = new Int32Array(count);
+  const zs = new Int32Array(count);
+  const cells = new Int32Array(count);
+  for (let c = 0; c < columns; c++) {
+    for (let z = low[c]; z <= high[c]; z++) {
+      const i = next[z]++;
+      xs[i] = c % grid;
+      ys[i] = (c - xs[i]) / grid;
+      zs[i] = z;
+      cells[offset[c] + z - low[c]] = i;
+    }
+  }
+  return {
+    grid, count, x: xs, y: ys, z: zs, owner: new Int32Array(count).fill(-1), occupied: 0,
+    low, high, offset, cells,
+  };
 }
 
-/** A stroke's fixed plan heading (one grid axis, one way) and its sense on the slope. */
-type StrokePlan = {
-  /** +1 climbs the fall line, −1 descends it. */
-  sign: number;
-  dx: number;
-  dy: number;
-};
+/** The skin cell at (x, y, z), or −1. */
+function cellAt(skin: Skin, x: number, y: number, z: number): number {
+  const { grid } = skin;
+  if (x < 0 || y < 0 || x >= grid || y >= grid) return -1;
+  const c = x + grid * y;
+  if (z < skin.low[c] || z > skin.high[c]) return -1;
+  return skin.cells[skin.offset[c] + z - skin.low[c]];
+}
+
+const nodeOf = (skin: Skin, i: number): Node3 => ({ x: skin.x[i], y: skin.y[i], z: skin.z[i], index: i });
 
 /**
  * Grows the strokes: Nalee walkers on the skin, one at a time, each holding a
@@ -1065,30 +1131,32 @@ type StrokePlan = {
  *   until the column ahead can be entered, so climbing and dropping a level
  *   are not turns.
  * - Ending: when neither the cell ahead nor the riser step is free, or the
- *   ground runs out, the stroke stops. The sketch drives the ticks and retires
- *   the walker before its next step (the steer hook can only rank moves, and a
- *   walker with a free neighbour always takes one).
- * - Seeding: the system draws spawns with `random.pick(lattice.free)`; the
- *   random source given here answers that one call with the free cell (and
- *   sense) whose stroke would run longest on the current lattice, ties broken
- *   by the seeded stream. So strokes are laid longest first; the fill runs to
- *   every cell, ending on short straight stubs and lone balls in the gaps.
+ *   ground runs out, the stroke stops: the walker is retired before its next
+ *   step.
+ * - Seeding: each spawn takes the free cell (and sense) whose stroke would run
+ *   longest on the current lattice, ties broken by the seeded stream. So
+ *   strokes are laid longest first; the fill runs to every cell, ending on
+ *   short straight stubs and lone balls in the gaps.
+ *
+ * The run is nalee-3d's `createNalee3dSystem` step for step, as this sketch
+ * used to drive it (a steer hook that ranks the stroke's next cell first, and
+ * a random source that answers the system's spawn pick with the best start):
+ * the same spawns, ticks, respawns, fill target and step cap, and on the
+ * steered walker's choice the same free-neighbour order and tie pick. It runs
+ * here on the compact skin, and a tick visits only the walkers still alive (the
+ * system's tick visits every walker ever spawned).
  */
 function growStrokes(
   terrain: Terrain,
   visible: Uint8Array,
   seed: string,
-): { lattice: Lattice; walkers: Walker3[] } {
-  const { grid, levels } = terrain;
+): { skin: Skin; walkers: Walker3[] } {
+  const { grid } = terrain;
   const cfg = config.strokes;
   // the flow field reads the seed's noise, which no draw from the stream moves
   const rng = Random.createRandom(seed);
-  const lattice = createLattice(
-    grid,
-    grid,
-    levels,
-    (x, y, z) => visible[x + grid * y] === 1 && onSkin(terrain, x, y, z),
-  );
+  const skin = createSkin(terrain, visible);
+  const { owner } = skin;
   const topAt = (x: number, y: number): number =>
     x < 0 || y < 0 || x >= grid || y >= grid ? -1 : terrain.top[x + grid * y];
 
@@ -1111,137 +1179,155 @@ function growStrokes(
     }
   }
 
-  /** The plan direction a stroke of this sense wants at (x, y). */
-  function wanted(x: number, y: number, sign: number): [number, number] {
+  /** The heading a stroke of sense `sign` takes from cell i, as a plan code (see PLANS). */
+  function planAt(i: number, sign: number): number {
+    const c = skin.x[i] + grid * skin.y[i];
+    const vx = sign * fallX[c] + flowX[c];
+    const vy = sign * fallY[c] + flowY[c];
+    const sense = sign > 0 ? 0 : 4;
+    if (Math.abs(vx) >= Math.abs(vy)) return sense + (Math.sign(vx) < 0 ? 1 : 0);
+    return sense + (Math.sign(vy) < 0 ? 3 : 2);
+  }
+
+  /** The stroke's next free cell from cell i, or −1 where it ends. */
+  function next(i: number, plan: number): number {
+    const { sign, dx, dy } = PLANS[plan];
+    const x = skin.x[i];
+    const y = skin.y[i];
+    const z = skin.z[i];
     const c = x + grid * y;
-    return [sign * fallX[c] + flowX[c], sign * fallY[c] + flowY[c]];
-  }
-
-  function planAt(node: Node3, sign: number): StrokePlan {
-    const [vx, vy] = wanted(node.x, node.y, sign);
-    return Math.abs(vx) >= Math.abs(vy)
-      ? { sign, dx: Math.sign(vx) || 1, dy: 0 }
-      : { sign, dx: 0, dy: Math.sign(vy) || 1 };
-  }
-
-  /** The stroke's next cell from `node`, or null where it ends. */
-  function next(node: Node3, plan: StrokePlan, free: (i: number) => boolean): Node3 | null {
-    const { dx, dy } = plan;
-    const [vx, vy] = wanted(node.x, node.y, plan.sign);
-    if (Math.abs(dx ? vy : vx) > cfg.hold * Math.abs(dx ? vx : vy)) return null;
-    const ahead = topAt(node.x + dx, node.y + dy);
-    if (ahead < 0) return null;
+    const vx = sign * fallX[c] + flowX[c];
+    const vy = sign * fallY[c] + flowY[c];
+    if (Math.abs(dx ? vy : vx) > cfg.hold * Math.abs(dx ? vx : vy)) return -1;
+    const ahead = topAt(x + dx, y + dy);
+    if (ahead < 0) return -1;
     // riser first: down to the top ahead, or up our own column while it rises
     // toward a higher top ahead; otherwise straight on at this level
-    const own = topAt(node.x, node.y);
-    const vz = node.z > ahead ? -1 : node.z < ahead && node.z < own ? 1 : 0;
-    const riser = vz ? indexAt(lattice, node.x, node.y, node.z + vz) : -1;
-    if (riser >= 0 && free(riser)) return lattice.nodes[riser];
-    const on = indexAt(lattice, node.x + dx, node.y + dy, node.z);
-    if (on >= 0 && free(on)) return lattice.nodes[on];
-    return null;
+    const own = topAt(x, y);
+    const vz = z > ahead ? -1 : z < ahead && z < own ? 1 : 0;
+    const riser = vz ? cellAt(skin, x, y, z + vz) : -1;
+    if (riser >= 0 && owner[riser] === -1) return riser;
+    const on = cellAt(skin, x + dx, y + dy, z);
+    if (on >= 0 && owner[on] === -1) return on;
+    return -1;
   }
 
   // A stroke never comes back to a cell it has laid: each step goes one cell
   // ahead on its fixed heading, or up or down its own column toward the top
   // ahead, never both ways. So "free" needs no record of the stroke's own cells.
-  const isOpen = (i: number) => isFree(lattice, i);
 
-  /** Cells a stroke from `start` would lay on the lattice as it stands. */
-  function reach(start: Node3, plan: StrokePlan): number {
+  /** Cells a stroke from cell i would lay on the lattice as it stands. */
+  function reach(i: number, plan: number): number {
     let cells = 0;
-    for (let n = next(start, plan, isOpen); n; n = next(n, plan, isOpen)) cells++;
+    for (let n = next(i, plan); n >= 0; n = next(n, plan)) cells++;
     return cells;
   }
 
   // On the empty lattice a stroke from a cell runs on to the same cells as any
   // stroke of the same heading that passes through it, so its reach is one more
   // than the next cell's: each (cell, heading) is walked once, not once per start.
-  const planCode = ({ sign, dx, dy }: StrokePlan) =>
-    (sign > 0 ? 0 : 4) + (dx > 0 ? 0 : dx < 0 ? 1 : dy > 0 ? 2 : 3);
-  const emptyReach = new Int32Array(lattice.nodes.length * 8).fill(-1);
+  const emptyReach = new Int32Array(skin.count * 8).fill(-1);
   const chain: number[] = [];
-  function firstReach(start: Node3, plan: StrokePlan): number {
-    const code = planCode(plan);
-    let n: Node3 | null = start;
+  function firstReach(start: number, plan: number): number {
+    let n = start;
     let known = 0;
-    while (n) {
-      const memo = emptyReach[n.index * 8 + code];
+    while (n >= 0) {
+      const memo = emptyReach[n * 8 + plan];
       if (memo >= 0) {
         known = memo + 1;
         break;
       }
-      chain.push(n.index);
-      n = next(n, plan, isOpen);
+      chain.push(n);
+      n = next(n, plan);
     }
     // the last cell walked has no next (reach 0) or steps onto a known one
-    let r = n ? known : 0;
-    for (let i = chain.length - 1; i >= 0; i--, r++) emptyReach[chain[i] * 8 + code] = r;
+    let r = n >= 0 ? known : 0;
+    for (let j = chain.length - 1; j >= 0; j--, r++) emptyReach[chain[j] * 8 + plan] = r;
     chain.length = 0;
-    return emptyReach[start.index * 8 + code];
+    return emptyReach[start * 8 + plan];
   }
 
   const base = Random.createRandom(seed);
-  const plans: StrokePlan[] = [];
+  /** Each walker's plan code, by walker id. */
+  const plans: number[] = [];
 
   // Lazy greedy: every (cell, sense) start sits in a max-heap on its reach, ties
   // broken by a seeded key. Reach only shrinks as the lattice fills, so a stored
   // reach is an upper bound: pop the top, re-measure it, and take it if it still
   // beats the next stored bound; otherwise push it back with its new reach.
-  const heap = new StartHeap();
-  for (const node of lattice.nodes) {
+  // Start s is cell s >> 1, sense +1 for even s.
+  const heap = new StartHeap(skin.count * 2);
+  for (let i = 0; i < skin.count; i++) {
     for (const sign of [1, -1]) {
-      const plan = planAt(node, sign);
-      heap.push({ cell: node.index, plan, reach: firstReach(node, plan), key: base.value() });
+      const s = 2 * i + (sign > 0 ? 0 : 1);
+      const plan = planAt(i, sign);
+      heap.plan[s] = plan;
+      heap.reach[s] = firstReach(i, plan);
+      heap.key[s] = base.value();
+      heap.push(s);
     }
   }
-  function bestStart(): Start | null {
-    for (let top = heap.pop(); top; top = heap.pop()) {
-      if (!isFree(lattice, top.cell)) continue;
-      top.reach = reach(lattice.nodes[top.cell], top.plan);
+  /** The start whose stroke runs longest now, or −1. */
+  function bestStart(): number {
+    for (let s = heap.pop(); s >= 0; s = heap.pop()) {
+      if (owner[s >> 1] !== -1) continue;
+      heap.reach[s] = reach(s >> 1, heap.plan[s]);
       const rival = heap.peek();
-      if (!rival || StartHeap.before(top, rival)) return top;
-      heap.push(top);
+      if (rival < 0 || heap.before(s, rival)) return s;
+      heap.push(s);
     }
-    return null;
+    return -1;
   }
 
   const random: Rng = {
     value: () => base.value(),
     getSeed: () => base.getSeed(),
-    pick<T>(items: T[]): T {
-      if ((items as unknown) !== lattice.free) return base.pick(items);
-      // the system only asks while a cell is free, and every free cell has a start
-      const start = bestStart()!;
-      plans.push(start.plan);
-      return start.cell as T;
-    },
+    pick: <T>(items: T[]): T => base.pick(items),
   };
 
-  const steer = ({ walker, node }: SteerContext): number[] => {
-    const n = next(node, plans[walker.id], (i) => isFree(lattice, i));
-    return DIRECTIONS.map((d) =>
-      n && d.x === n.x - node.x && d.y === n.y - node.y && d.z === n.z - node.z ? 1 : 0,
-    );
+  const occupy = (i: number, id: number) => {
+    owner[i] = id;
+    skin.occupied++;
   };
 
-  // The run is nalee-3d's `createNalee3dSystem` loop step for step (spawn,
-  // tick, respawn, the fill target, the step cap), driven here so that a tick
-  // visits only the walkers still alive, kept in spawn order. The system's own
-  // tick visits every walker ever spawned, though one is alive at a time with
-  // the default settings: that made the run grow with cells × strokes.
-  const total = lattice.nodes.length;
+  /**
+   * nalee-3d's `chooseSteered` under this sketch's steer hook (weight 1 on the
+   * stroke's next cell, 0 elsewhere): the next cell if there is one, else the
+   * only free neighbour, else a seeded pick among the free neighbours in
+   * DIRECTIONS order; −1 when boxed in.
+   */
+  const around: number[] = [];
+  function choose(walker: Walker3): number {
+    const tip = walker.path[walker.path.length - 1];
+    const x = skin.x[tip];
+    const y = skin.y[tip];
+    const z = skin.z[tip];
+    around.length = 0;
+    for (const d of DIRECTIONS) {
+      const j = cellAt(skin, x + d.x, y + d.y, z + d.z);
+      if (j >= 0 && owner[j] === -1) around.push(j);
+    }
+    if (around.length === 0) return -1;
+    const n = next(tip, plans[walker.id]);
+    if (n >= 0) return n;
+    return around.length === 1 ? around[0] : random.pick(around);
+  }
+
+  // The run, as `createNalee3dSystem` and the old sketch loop ran it.
+  const total = skin.count;
   const target = Math.ceil(Math.min(1, Math.max(0, cfg.fill)) * total);
   const maxSteps = total * 4;
   const walkers: Walker3[] = [];
   let alive: Walker3[] = [];
   let step = 0;
-  const reached = () => lattice.occupiedCount >= target || lattice.free.length === 0;
+  const reached = () => skin.occupied >= target || skin.occupied === total;
   const spawn = () => {
-    if (lattice.free.length === 0 || reached()) return;
-    const start = random.pick(lattice.free);
-    const walker = makeWalker3(walkers.length, start, step, random);
-    occupy(lattice, start, walker.id);
+    if (reached()) return;
+    // the system's `random.pick(lattice.free)`: the best start
+    const s = bestStart();
+    plans.push(heap.plan[s]);
+    const walker = makeWalker3(walkers.length, s >> 1, step, random);
+    occupy(s >> 1, walker.id);
     walkers.push(walker);
     alive.push(walker);
   };
@@ -1253,12 +1339,12 @@ function growStrokes(
     let moved = 0;
     for (const walker of alive) {
       if (walker.state !== 'alive') continue;
-      const n = chooseSteered(walker, lattice, random, steer, step);
+      const n = choose(walker);
       if (n < 0) {
         walker.state = 'dead';
         continue;
       }
-      occupy(lattice, n, walker.id);
+      occupy(n, walker.id);
       walker.path.push(n);
       walker.steps.push(step);
       moved++;
@@ -1273,14 +1359,28 @@ function growStrokes(
     }
     // the stroke ends where its next cell is taken or the ground runs out
     for (const w of alive) {
-      if (w.state !== 'alive') continue;
-      const tip = lattice.nodes[w.path[w.path.length - 1]];
-      if (!next(tip, plans[w.id], (i) => isFree(lattice, i))) w.state = 'dead';
+      if (w.state === 'alive' && next(w.path[w.path.length - 1], plans[w.id]) < 0) w.state = 'dead';
     }
     alive = alive.filter((w) => w.state === 'alive');
   }
-  return { lattice, walkers };
+  return { skin, walkers };
 }
+
+/** A stroke's fixed plan heading (one grid axis, one way) and its sense on the slope. */
+type StrokePlan = {
+  /** +1 climbs the fall line, −1 descends it. */
+  sign: number;
+  dx: number;
+  dy: number;
+};
+
+/** The eight plans by code: sense (+1 for 0–3), then +x, −x, +y, −y. */
+const PLANS: StrokePlan[] = [1, -1].flatMap((sign) => [
+  { sign, dx: 1, dy: 0 },
+  { sign, dx: -1, dy: 0 },
+  { sign, dx: 0, dy: 1 },
+  { sign, dx: 0, dy: -1 },
+]);
 
 const toWorld = ({ grid, levels }: Terrain, n: Node3): Vec3 => [
   n.x - (grid - 1) / 2,
@@ -1447,11 +1547,11 @@ function displayPoint(terrain: Terrain, n: Node3, heading: [number, number] | nu
  */
 function toPipe(
   walker: Walker3,
-  lattice: Lattice,
+  skin: Skin,
   terrain: Terrain,
   colorOf: (n: Node3) => Color,
 ): Pipe {
-  const nodes = walker.path.map((i) => lattice.nodes[i]);
+  const nodes = walker.path.map((i) => nodeOf(skin, i));
   let heading: [number, number] | null = null;
   for (let i = 1; i < nodes.length && !heading; i++) {
     const dx = nodes[i].x - nodes[i - 1].x;
@@ -1676,40 +1776,54 @@ const NEIGHBOURS = [
   [0, -1],
 ];
 
-/** A candidate stroke start for the greedy spawner. */
-type Start = { cell: number; plan: StrokePlan; reach: number; key: number };
-
-/** Binary max-heap of starts: longer reach first, then the higher seeded key. */
+/**
+ * Binary max-heap of stroke starts by id, longer reach first, then the higher
+ * seeded key; each start's plan, reach and key live in typed arrays by id.
+ */
 class StartHeap {
-  private items: Start[] = [];
-  static before(a: Start, b: Start): boolean {
-    return a.reach > b.reach || (a.reach === b.reach && a.key > b.key);
+  readonly plan: Uint8Array;
+  readonly reach: Int32Array;
+  readonly key: Float64Array;
+  private items: Int32Array;
+  private size = 0;
+  constructor(capacity: number) {
+    this.plan = new Uint8Array(capacity);
+    this.reach = new Int32Array(capacity);
+    this.key = new Float64Array(capacity);
+    this.items = new Int32Array(capacity);
   }
-  peek(): Start | undefined {
-    return this.items[0];
+  before(a: number, b: number): boolean {
+    const { reach, key } = this;
+    return reach[a] > reach[b] || (reach[a] === reach[b] && key[a] > key[b]);
   }
-  push(item: Start) {
+  /** The top start, or −1 when empty. */
+  peek(): number {
+    return this.size > 0 ? this.items[0] : -1;
+  }
+  push(s: number) {
     const a = this.items;
-    a.push(item);
-    for (let i = a.length - 1; i > 0; ) {
+    a[this.size++] = s;
+    for (let i = this.size - 1; i > 0; ) {
       const p = (i - 1) >> 1;
-      if (!StartHeap.before(a[i], a[p])) break;
+      if (!this.before(a[i], a[p])) break;
       [a[i], a[p]] = [a[p], a[i]];
       i = p;
     }
   }
-  pop(): Start | undefined {
+  /** Removes and returns the top start, or −1 when empty. */
+  pop(): number {
+    if (this.size === 0) return -1;
     const a = this.items;
     const top = a[0];
-    const last = a.pop();
-    if (a.length > 0 && last) {
+    const last = a[--this.size];
+    if (this.size > 0) {
       a[0] = last;
       for (let i = 0; ; ) {
         const l = 2 * i + 1;
         const r = l + 1;
         let m = i;
-        if (l < a.length && StartHeap.before(a[l], a[m])) m = l;
-        if (r < a.length && StartHeap.before(a[r], a[m])) m = r;
+        if (l < this.size && this.before(a[l], a[m])) m = l;
+        if (r < this.size && this.before(a[r], a[m])) m = r;
         if (m === i) break;
         [a[i], a[m]] = [a[m], a[i]];
         i = m;
