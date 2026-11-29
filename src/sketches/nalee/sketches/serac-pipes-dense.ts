@@ -985,17 +985,21 @@ function buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): Te
     inset + rng.value() * span,
     inset + rng.value() * span,
   ]);
-  /** The summed terms at density-1 coordinates (fx, fy). */
+  const peakDenom = 2 * peaks.radius ** 2;
+  /**
+   * The summed terms at density-1 coordinates (fx, fy): each layer's term,
+   * then the peaks' term, added left to right from 0 (as a reduce over the
+   * terms would), so the sum is the same to the last bit.
+   */
   const rawAt = (fx: number, fy: number): number => {
-    const terms = layers.map((l) => {
+    let sum = 0;
+    for (const l of layers) {
       const v = rng.noise2D(fx + l.offset, fy + l.offset, l.freq);
-      return l.amp * (l.ridged ? 1 - 2 * Math.abs(v) : v);
-    });
+      sum += l.amp * (l.ridged ? 1 - 2 * Math.abs(v) : v);
+    }
     let bump = 0;
-    for (const [px, py] of peakAt)
-      bump += Math.exp(-((fx - px) ** 2 + (fy - py) ** 2) / (2 * peaks.radius ** 2));
-    terms.push(peaks.amp * bump);
-    return terms.reduce((a, b) => a + b, 0);
+    for (const [px, py] of peakAt) bump += Math.exp(-((fx - px) ** 2 + (fy - py) ** 2) / peakDenom);
+    return sum + peaks.amp * bump;
   };
   /** Each column's raw sum, and its height stretched to `stretch` levels. */
   const field = (side: number, scale: number, stretch: number) => {
@@ -1754,11 +1758,9 @@ function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uin
   const reach = Math.max(0, (grid - 1) / R2 - half - k);
   type Pick = { cx: number; peak: number; score: number; covered: boolean };
   let best: Pick | undefined;
+  const peakIn = skylineSearch(u, s, 0.25 * k);
   for (let cx = -reach; cx <= reach; cx += 0.25 * k) {
-    let peak = -1;
-    for (let c = 0; c < n; c++) {
-      if (Math.abs(u[c] - cx) <= half - 0.5 * k && (peak < 0 || s[c] < s[peak])) peak = c;
-    }
+    const peak = peakIn(cx, half - 0.5 * k);
     if (peak < 0) continue;
     const bottom = s[peak] + (1 - config.view.peakY) * span;
     // a near-edge top's upper corner sits ~0.36 above its centre
@@ -1785,6 +1787,69 @@ function viewFrame(terrain: Terrain, size: number): { frame: Frame; visible: Uin
       originY: -top * scale,
     },
     visible,
+  };
+}
+
+/**
+ * The skyline's highest point within a window of the frame: given each
+ * column's screen u and s, `peakIn(cx, w)` returns the column with the least s
+ * among those with |u − cx| ≤ w (the first such column on a tie), or −1: the
+ * same answer as scanning every column in order, found from bins of
+ * `binWidth` along u. A bin whose first and last u are both inside the window
+ * has all its columns inside (|u − cx| only grows away from cx, and rounding
+ * keeps that order), so its precomputed best stands for it; a bin wholly
+ * outside is skipped; only bins across an edge are scanned column by column.
+ */
+function skylineSearch(u: Float32Array, s: Float32Array, binWidth: number) {
+  const n = u.length;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let c = 0; c < n; c++) {
+    lo = Math.min(lo, u[c]);
+    hi = Math.max(hi, u[c]);
+  }
+  const bins = Math.max(1, Math.ceil((hi - lo) / binWidth) + 1);
+  const binOf = (c: number) => Math.min(bins - 1, Math.floor((u[c] - lo) / binWidth));
+  // columns grouped by bin, in column order within a bin
+  const start = new Int32Array(bins + 1);
+  for (let c = 0; c < n; c++) start[binOf(c) + 1]++;
+  for (let b = 0; b < bins; b++) start[b + 1] += start[b];
+  const members = new Int32Array(n);
+  const fill = start.slice(0, bins);
+  for (let c = 0; c < n; c++) members[fill[binOf(c)]++] = c;
+  const uMin = new Float64Array(bins).fill(Infinity);
+  const uMax = new Float64Array(bins).fill(-Infinity);
+  const bestOf = new Int32Array(bins).fill(-1);
+  /** Whether column c beats column best: less s, or equal s and earlier. */
+  const beats = (c: number, best: number) => best < 0 || s[c] < s[best] || (s[c] === s[best] && c < best);
+  for (let b = 0; b < bins; b++) {
+    for (let j = start[b]; j < start[b + 1]; j++) {
+      const c = members[j];
+      uMin[b] = Math.min(uMin[b], u[c]);
+      uMax[b] = Math.max(uMax[b], u[c]);
+      if (beats(c, bestOf[b])) bestOf[b] = c;
+    }
+  }
+  return (cx: number, w: number): number => {
+    let peak = -1;
+    const b0 = Math.max(0, Math.floor((cx - w - lo) / binWidth) - 1);
+    const b1 = Math.min(bins - 1, Math.floor((cx + w - lo) / binWidth) + 1);
+    for (let b = b0; b <= b1; b++) {
+      if (bestOf[b] < 0) continue;
+      const inLo = Math.abs(uMin[b] - cx) <= w;
+      const inHi = Math.abs(uMax[b] - cx) <= w;
+      if (inLo && inHi) {
+        if (beats(bestOf[b], peak)) peak = bestOf[b];
+        continue;
+      }
+      // wholly to one side
+      if (uMax[b] - cx < -w || uMin[b] - cx > w) continue;
+      for (let j = start[b]; j < start[b + 1]; j++) {
+        const c = members[j];
+        if (Math.abs(u[c] - cx) <= w && beats(c, peak)) peak = c;
+      }
+    }
+    return peak;
   };
 }
 
