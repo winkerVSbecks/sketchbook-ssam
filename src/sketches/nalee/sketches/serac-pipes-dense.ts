@@ -7,15 +7,18 @@ import { Pane } from 'tweakpane';
 import { logColors } from '../../../colors';
 import { pico8 } from '../../../colors/found';
 import {
-  box,
+  bayerAt,
+  clamp,
   clear,
   COS,
   createTarget,
   cylinder,
   hexColor,
+  noise,
   present,
   project,
   R2,
+  rampOf,
   rgb,
   shadeEdges,
   SIN,
@@ -1482,6 +1485,7 @@ function toPipe(
  */
 function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color: Color) {
   const { grid } = terrain;
+  const ground = groundScratch(t);
   for (let y = 0; y < grid; y++) {
     for (let x = 0; x < grid; x++) {
       if (!visible[x + grid * y]) continue;
@@ -1490,8 +1494,95 @@ function drawGround(t: PixelTarget, terrain: Terrain, visible: Uint8Array, color
       const [wx, wy, wz] = toWorld(terrain, { x, y, z: top, index: -1 });
       const z1 = wz - config.strokes.pipeRadius;
       const z0 = z1 - (top - foot);
-      box(t, wx - 0.5, wy - 0.5, z0, wx + 0.5, wy + 0.5, z1, color, x * 7.31 + y * 3.17);
+      groundBox(t, ground, wx - 0.5, wy - 0.5, z0, wx + 0.5, wy + 0.5, z1, x * 7.31 + y * 3.17);
     }
+  }
+  shadeGround(t, ground, color);
+}
+
+/**
+ * Per buffer pixel, the ground sample that won it: which face (0 none, else
+ * an index into FACE_BASE) and the two arguments of its grain noise.
+ */
+type GroundScratch = { face: Uint8Array; na: Float64Array; nb: Float64Array };
+/** A face code's base tone, as `box` passes it: top, +y side, +x side. */
+const FACE_BASE = [0, 3.4, 2.3, 1.2];
+const groundScratches = new WeakMap<PixelTarget, GroundScratch>();
+function groundScratch(t: PixelTarget): GroundScratch {
+  let g = groundScratches.get(t);
+  if (!g) {
+    const n = t.width * t.height;
+    g = { face: new Uint8Array(n), na: new Float64Array(n), nb: new Float64Array(n) };
+    groundScratches.set(t, g);
+  }
+  g.face.fill(0);
+  return g;
+}
+
+/**
+ * The engine's `box` (pixel-engine), sample for sample: the same world-space
+ * samples in the same order, projected the same way and depth-tested the same
+ * way. Only the colour is deferred: `box` looks up the grain noise for every
+ * sample, though most are overdrawn by a nearer one, so here each pixel keeps
+ * the winning sample's noise arguments and `shadeGround` colours it once.
+ * The pixels are identical; the ground costs a fraction of the time.
+ */
+function groundBox(
+  t: PixelTarget,
+  g: GroundScratch,
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  seed: number,
+) {
+  const { width: W, height: H, zb, originX, originY, scale } = t;
+  const { face, na, nb } = g;
+  // project(t, x, y, z), inlined with the same operations in the same order
+  const paint = (x: number, y: number, z: number, code: number, a: number, b: number) => {
+    const u = (x - y) / R2;
+    const v = (x + y) / R2;
+    const ix = (originX + u * scale) | 0;
+    const iy = (originY + (v * SIN - z * COS) * scale) | 0;
+    if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+    const i = iy * W + ix;
+    const d = v * COS + z * SIN;
+    if (d <= zb[i]) return;
+    zb[i] = d;
+    face[i] = code;
+    na[i] = a;
+    nb[i] = b;
+  };
+  const step = 0.45 / scale;
+  const longX = x1 - x0 >= y1 - y0;
+  for (let a = x0; a <= x1; a += step) {
+    for (let b = y0; b <= y1; b += step) {
+      if (longX) paint(a, b, z1, 1, a * 0.8 + seed, b * 9);
+      else paint(a, b, z1, 1, a * 9, b * 0.8 + seed);
+    }
+  }
+  for (let a = x0; a <= x1; a += step) {
+    for (let b = z0; b <= z1; b += step) paint(a, y1, b, 2, a * 0.8 + seed, b * 9);
+  }
+  for (let a = y0; a <= y1; a += step) {
+    for (let b = z0; b <= z1; b += step) paint(x1, a, b, 3, a * 0.8 + seed, b * 9);
+  }
+}
+
+/** Colours every pixel the ground won, as `box` would have: base tone, grain, Bayer dither. */
+function shadeGround(t: PixelTarget, g: GroundScratch, color: Color) {
+  const { width: W, pix } = t;
+  const ramp = rampOf(color);
+  const { face, na, nb } = g;
+  for (let i = 0; i < face.length; i++) {
+    if (!face[i]) continue;
+    const base = FACE_BASE[face[i]];
+    const grain = noise(na[i], nb[i]);
+    const ix = i % W;
+    const iy = (i - ix) / W;
+    pix[i] = ramp[clamp(Math.floor(base + (grain - 0.5) * 1.3 + (bayerAt(ix, iy) - 0.5) * 0.5), 0, 4)];
   }
 }
 
