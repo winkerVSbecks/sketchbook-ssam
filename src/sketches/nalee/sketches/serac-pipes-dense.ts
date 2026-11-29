@@ -22,7 +22,7 @@ import {
   sphere,
 } from '../../../pixel-engine';
 import type { Color, PixelTarget, Vec3 } from '../../../pixel-engine';
-import { createLattice, createNalee3dSystem, DIRECTIONS, indexAt, isFree } from '../nalee-3d';
+import { chooseSteered, createLattice, DIRECTIONS, indexAt, isFree, makeWalker3, occupy } from '../nalee-3d';
 import type { Lattice, Node3, Rng, SteerContext, Walker3 } from '../nalee-3d';
 
 /**
@@ -1195,22 +1195,61 @@ function growStrokes(
     );
   };
 
-  const system = createNalee3dSystem(lattice, {
-    random,
-    fill: cfg.fill,
-    walkerCount: cfg.walkers,
-    respawnCount: cfg.respawn,
-    steer,
-  });
-  while (!system.complete) {
-    system.tick();
-    for (const w of system.walkers) {
+  // The run is nalee-3d's `createNalee3dSystem` loop step for step (spawn,
+  // tick, respawn, the fill target, the step cap), driven here so that a tick
+  // visits only the walkers still alive, kept in spawn order. The system's own
+  // tick visits every walker ever spawned, though one is alive at a time with
+  // the default settings: that made the run grow with cells × strokes.
+  const total = lattice.nodes.length;
+  const target = Math.ceil(Math.min(1, Math.max(0, cfg.fill)) * total);
+  const maxSteps = total * 4;
+  const walkers: Walker3[] = [];
+  let alive: Walker3[] = [];
+  let step = 0;
+  const reached = () => lattice.occupiedCount >= target || lattice.free.length === 0;
+  const spawn = () => {
+    if (lattice.free.length === 0 || reached()) return;
+    const start = random.pick(lattice.free);
+    const walker = makeWalker3(walkers.length, start, step, random);
+    occupy(lattice, start, walker.id);
+    walkers.push(walker);
+    alive.push(walker);
+  };
+  for (let i = 0; i < cfg.walkers; i++) spawn();
+  let complete = reached();
+  while (!complete) {
+    // one system tick
+    step++;
+    let moved = 0;
+    for (const walker of alive) {
+      if (walker.state !== 'alive') continue;
+      const n = chooseSteered(walker, lattice, random, steer, step);
+      if (n < 0) {
+        walker.state = 'dead';
+        continue;
+      }
+      occupy(lattice, n, walker.id);
+      walker.path.push(n);
+      walker.steps.push(step);
+      moved++;
+      if (reached()) {
+        complete = true;
+        break;
+      }
+    }
+    if (!complete) {
+      if (moved === 0) for (let i = 0; i < cfg.respawn; i++) spawn();
+      if (reached() || step >= maxSteps) complete = true;
+    }
+    // the stroke ends where its next cell is taken or the ground runs out
+    for (const w of alive) {
       if (w.state !== 'alive') continue;
       const tip = lattice.nodes[w.path[w.path.length - 1]];
       if (!next(tip, plans[w.id], (i) => isFree(lattice, i))) w.state = 'dead';
     }
+    alive = alive.filter((w) => w.state === 'alive');
   }
-  return { lattice, walkers: system.walkers };
+  return { lattice, walkers };
 }
 
 const toWorld = ({ grid, levels }: Terrain, n: Node3): Vec3 => [
