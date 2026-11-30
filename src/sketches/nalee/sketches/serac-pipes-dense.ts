@@ -140,8 +140,10 @@ type RampPreset = {
  * the ramp is aimed past the photo's hues: the seed's start hue is held to
  * 60–80 (rust-grey) and the ramp turns +61° (0.17 of a turn) to the peaks
  * (121–141, sage-grey to grey-green): every seed stays in that one family.
- * Chroma 0.026 → 0.032 (sat × 0.4), near the photo's, so the hue reads as a
- * tint of grey. Light 0.46 → 0.78 is the photo's rock range; the engine's
+ * Chroma 0.05 → 0.064 (sat × 0.4), about twice the photo's: at the photo's
+ * own 0.026 → 0.032 the drawn terrain read as plain grey, so it is lifted
+ * until the rust and sage read clearly while staying earthy (0.056 → 0.072
+ * already turns the lowlands mint). Light 0.46 → 0.78 is the photo's rock range; the engine's
  * shading still widens it (rendered L ~0.26–0.87), and the peaks stay under
  * the sky (L 0.91).
  *
@@ -154,8 +156,8 @@ const RAMP_PRESETS: Record<Exclude<RampPresetName, 'custom'>, RampPreset> = {
     hueTo: 80,
     hueCycles: 0.17,
     hueEasing: 'linear',
-    satStart: 0.065,
-    satEnd: 0.08,
+    satStart: 0.125,
+    satEnd: 0.16,
     satEasing: 'linear',
     lightStart: 0.46,
     lightEnd: 0.78,
