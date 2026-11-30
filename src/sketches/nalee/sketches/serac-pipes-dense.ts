@@ -905,27 +905,30 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     yield 0.05;
     const lit = hillshade(terrain);
     yield 0.1;
-    const shaded = new Map<string, Color>();
     const { amount, hue } = config.colour.streaks;
     const streaky = amount !== 0 || hue !== 0;
     const shifts = streaky ? streakShifts(walkers, skin, terrain, config.seed) : null;
     yield 0.12;
+    // keyed by colour, shade step and the two streak steps (each well inside 64 values);
+    // bands that round to one hex share a key, so their pipes share one tuple and merge
+    const shaded = new Map<number, Color>();
+    const hexKey = bandHex.map((hex) => bandHex.indexOf(hex));
+    const S = 2 * STREAK_LEVELS + 1;
     /** A cell's colour on stroke `w`: its band, hillshaded, then moved by the stroke's streak shift. */
     const colorOf = (n: Node3, w: number): Color => {
-      const hex = bandHex[bands.of(n)];
+      const band = bands.of(n);
       const step = lit[n.x + terrain.grid * n.y];
       // quantised, so strokes share colour tuples (and `rampOf` caches them)
-      const key = shifts ? `${hex}${step}:${shifts.l[w]}:${shifts.h[w]}` : `${hex}${step}`;
+      const ql = shifts ? shifts.l[w] : 0;
+      const qh = shifts ? shifts.h[w] : 0;
+      const key = ((hexKey[band] * 64 + step + 32) * S + ql + STREAK_LEVELS) * S + qh + STREAK_LEVELS;
       let c = shaded.get(key);
       if (!c) {
+        const hex = bandHex[band];
         const dl = step * config.colour.shadeStep;
         c = hexColor(
           shifts
-            ? shiftColour(
-                hex,
-                dl + (shifts.l[w] / STREAK_LEVELS) * amount,
-                (shifts.h[w] / STREAK_LEVELS) * hue,
-              )
+            ? shiftColour(hex, dl + (ql / STREAK_LEVELS) * amount, (qh / STREAK_LEVELS) * hue)
             : shiftLightness(hex, dl),
         );
         shaded.set(key, c);
