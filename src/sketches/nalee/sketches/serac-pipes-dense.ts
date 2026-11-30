@@ -74,8 +74,10 @@ import type { Node3, Rng, Walker3 } from '../nalee-3d';
  * (see `config.colour.ramp`). `pico8` is the parent's hue sweep, unchanged.
  * The ramp opens on the `muted` preset, the colour world of a photograph of a
  * mountain massif: a narrow, low-chroma sweep from warm rust-grey basins to
- * pale sage-grey peaks under a cream sky (`config.colour.sky`); the `vivid`
- * preset and the derived sky give back the look before it. Each stroke's
+ * pale sage-grey peaks under a pale sky tinted from the ramp itself, so it
+ * changes with each seed's colours (`config.colour.sky`; the photo's fixed
+ * cream is the `colour` option); the `vivid` preset and the `from ground` sky
+ * give back the look before it. Each stroke's
  * colour is then moved a little in lightness and hue, the same all along the
  * stroke, by a streak field that strokes side by side share, plus a grain of
  * their own, so slopes read as streaked scree down the fall line
@@ -105,7 +107,9 @@ const SIZE = 1080;
 type ColourMode = 'ramp' | 'pico8';
 type GroundMode = 'band' | 'single';
 type RampSpace = 'oklch' | 'hsl';
-type SkyMode = 'colour' | 'derived';
+type SkyMode = 'palette' | 'colour' | 'derived';
+/** Which band's hue the `palette` sky takes (see `paletteSky`). */
+type SkyHue = 'dark' | 'light' | 'complement';
 /** A named set of ramp values, or `custom` once any of them is moved off every preset. */
 type RampPresetName = 'muted' | 'vivid' | 'custom';
 
@@ -431,12 +435,19 @@ const config = {
      */
     groundMode: 'band' as GroundMode,
     /**
-     * The empty sky behind the terrain. `colour`: `skyColour`, its own colour
-     * (default the reference photo's cream). `derived`: as before, pale or
-     * dark after band 0's ground shade, tinted with its hue (see `backTone`).
+     * The empty sky behind the terrain. `palette` (default): a pale tint of
+     * the seed's own bands, OKLCH lightness `skyLight` and chroma `skyChroma`
+     * at the hue `skyHue` picks (see `paletteSky`), so the sky follows the
+     * palette in either colour mode and with any ramp. `colour`: `skyColour`,
+     * its own colour (default the reference photo's cream). `derived`: as
+     * before, pale or dark after band 0's ground shade, tinted with its hue
+     * (see `backTone`).
      */
-    sky: 'colour' as SkyMode,
+    sky: 'palette' as SkyMode,
     skyColour: PHOTO_SKY,
+    skyHue: 'dark' as SkyHue,
+    skyLight: 0.92,
+    skyChroma: 0.03,
     /**
      * Haze: every drawn pixel (ground, pipes and their edges) is mixed toward
      * the sky colour by its distance from the viewer, the depth the engine
@@ -571,6 +582,33 @@ function backTone(terrainHex: string): string {
   const g = oklch(terrainHex)!;
   const [l, c] = g.l < 0.5 ? [0.93, 0.012] : [0.16, 0.02];
   return formatHex(clampRgb({ mode: 'oklch' as const, l, c, h: g.h ?? 0 }));
+}
+
+/** The `palette` sky stays at least this much OKLCH L over the lightest band. */
+const SKY_GAP = 0.06;
+
+/**
+ * The `palette` sky: a pale, low-chroma tint of the bands (darkest first, as
+ * both colour modes order them). Its hue is the darkest band's (`dark`: the
+ * basins' hue, a warm cream on the muted ramp, the photo's own sky), the
+ * lightest band's (`light`), or opposite the middle band's (`complement`, a
+ * quiet complement). Its lightness is `skyLight`, raised to at least
+ * `SKY_GAP` over the lightest band (and at most 0.99), so the peaks never
+ * dissolve into it even on a ramp that runs near white; chroma is cut back
+ * into sRGB at that lightness.
+ */
+function paletteSky(bandHex: string[]): string {
+  const { skyHue, skyLight, skyChroma } = config.colour;
+  const bands = bandHex.map((hex) => oklch(hex)!);
+  const lightest = bands[bands.length - 1];
+  const pick = {
+    dark: bands[0].h,
+    light: lightest.h,
+    complement: (bands[Math.floor((bands.length - 1) / 2)].h ?? 0) + 180,
+  }[skyHue];
+  const l = Math.min(0.99, Math.max(skyLight, lightest.l + SKY_GAP));
+  const h = (pick ?? 0) % 360;
+  return formatHex(clampChroma({ mode: 'oklch' as const, l, c: skyChroma, h }, 'oklch'));
 }
 
 const hueGap = (a: number, b: number): number => {
@@ -774,10 +812,13 @@ const DEFAULTS = structuredClone(config);
  * store is read once the same way, and takes the new default haze. v8
  * added `colour.shadow` and `colour.shadePreset`, and the hillshade's
  * defaults moved to the `broad` preset; an older store is read once the same
- * way, and takes the new default shadow and slope shade.
+ * way, and takes the new default shadow and slope shade. v9 added the
+ * `palette` sky (its hue, lightness and chroma) as the default; an older store
+ * is read once the same way, and opens on it unless it chose `from ground`.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v8';
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v9';
 const OLD_STORAGE_KEYS = [
+  'sketchbook-ssam:serac-pipes-dense:v8',
   'sketchbook-ssam:serac-pipes-dense:v7',
   'sketchbook-ssam:serac-pipes-dense:v6',
   'sketchbook-ssam:serac-pipes-dense:v5',
@@ -909,6 +950,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     progress: '',
     bands: '',
     terrain: '',
+    sky: '',
     drawMs: 0,
     buildMs: 0,
     density: '',
@@ -1050,7 +1092,13 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   function* drawStage(): Work {
     enter('clear');
     const { sky, skyColour } = config.colour;
-    const backColor = hexColor(sky === 'derived' ? backTone(palette.terrainHex) : skyColour);
+    const backHex = {
+      palette: () => paletteSky(palette.bandHex),
+      colour: () => skyColour,
+      derived: () => backTone(palette.terrainHex),
+    }[sky]?.() ?? skyColour;
+    info.sky = backHex;
+    const backColor = hexColor(backHex);
     clear(target, rgb(backColor[0], backColor[1], backColor[2]));
     enter('ground');
     let groundZ: Float32Array | null = null;
@@ -1436,12 +1484,28 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     label: 'ground colour',
   });
   const skyBinding = bind(colourFolder, c, 'sky', 'draw', {
-    options: { colour: 'colour', 'from ground': 'derived' },
+    options: { 'from palette': 'palette', colour: 'colour', 'from ground': 'derived' },
   });
   const skyColourBinding = colourFolder.addBinding(c, 'skyColour', { label: 'sky colour' });
   onInput(skyColourBinding, 'draw');
+  const skyHueBinding = bind(colourFolder, c, 'skyHue', 'draw', {
+    options: { 'darkest band': 'dark', 'lightest band': 'light', 'opposite middle': 'complement' },
+    label: 'sky hue',
+  });
+  // no `step`: a stepped slider snaps to a grid anchored on its opening value
+  const skyLightBinding = bind(colourFolder, c, 'skyLight', 'draw', {
+    min: 0.8,
+    max: 0.99,
+    label: 'sky light',
+  });
+  const skyChromaBinding = bind(colourFolder, c, 'skyChroma', 'draw', {
+    min: 0,
+    max: 0.08,
+    label: 'sky chroma',
+  });
   const showSky = () => {
     skyColourBinding.hidden = c.sky !== 'colour';
+    for (const b of [skyHueBinding, skyLightBinding, skyChromaBinding]) b.hidden = c.sky !== 'palette';
   };
   showSky();
   skyBinding.on('change', showSky);
@@ -1464,6 +1528,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   readout.addBinding(info, 'progress', { readonly: true });
   readout.addBinding(info, 'bands', { readonly: true, multiline: true, rows: 8, label: 'bands low→high' });
   readout.addBinding(info, 'terrain', { readonly: true });
+  readout.addBinding(info, 'sky', { readonly: true });
   readout.addBinding(info, 'density', { readonly: true, label: 'density (lattice)' });
   // pipes thin as density rises: lower the buffer scale when this gets small
   readout.addBinding(info, 'pipePx', { readonly: true, label: 'pipe px', format: (x: number) => x.toFixed(1) });
