@@ -250,6 +250,52 @@ type NoiseLayer = {
   offset: number;
 };
 
+/**
+ * The terrain's shape: `massif` (default), one dominant mountain with a
+ * jagged crest, spurs and gullies down its flanks and lower ridges in front,
+ * after the reference photo (see `MassifLayer`); `hills`, the layered noise
+ * and scattered peaks before it.
+ */
+type TerrainStyle = 'massif' | 'hills';
+
+/**
+ * One massif, in density-1 cells. Its body is a cone, stretched along the
+ * frame's horizontal into a long crest that falls slowly to either side, and
+ * falling fast toward the viewer and away; the cone's outline is warped by
+ * noise so it is not an ellipse. Spurs are ridged noise stretched down the
+ * fall line (and slanted, so they run diagonally down the face): crests are
+ * the spurs, the troughs between them the gullies, and they cut the body by
+ * up to `spurs` of its height. A finer ridged noise roughens the crest, more
+ * near the top; `foothills` adds low ridged noise everywhere, which makes the
+ * lower ridges in front.
+ */
+type MassifLayer = {
+  /** Height levels the massif is stretched to (the hills' `levels` stays theirs). */
+  levels: number;
+  /** Where the summit sits across the frame, as a share from the left (the hills use `view.peakX`). */
+  across: number;
+  /** The summit's place in the footprint, as shares of it along x and y (jittered a little per seed). */
+  x: number;
+  y: number;
+  /** Half the crest's length and half the flanks' width, in cells. */
+  length: number;
+  width: number;
+  /** The cone's profile: 1 straight flanks, over 1 steep top and spreading foot. */
+  shape: number;
+  /** How deep the gullies between spurs cut, as a share of the height there. */
+  spurs: number;
+  /** Spur spacing across the fall line, cycles per cell. */
+  spurScale: number;
+  /** Spurs' slant off the fall line (cells across per cell down); its sign is per seed. */
+  slant: number;
+  /** Crest roughness, as a share of the summit's height. */
+  jag: number;
+  /** Low ridges everywhere, as a share of the summit's height. */
+  foothills: number;
+  /** Outline warp, in cells. */
+  warp: number;
+};
+
 type PeakLayer = {
   count: number;
   /** Gaussian radius in cells. */
@@ -293,6 +339,23 @@ const config = {
     ] as NoiseLayer[],
     // 24 is 3 peaks per 28 × 28 columns at grid 80
     peaks: { count: 24, radius: 3.2, amp: 0.9, inset: 5 } as PeakLayer,
+    /** `massif` (default) or `hills` (the layers and peaks above, as before). */
+    style: 'massif' as TerrainStyle,
+    massif: {
+      levels: 30,
+      across: 0.52,
+      x: 0.32,
+      y: 0.32,
+      length: 55,
+      width: 26,
+      shape: 1.3,
+      spurs: 0.35,
+      spurScale: 0.11,
+      slant: 0.5,
+      jag: 0.08,
+      foothills: 0.12,
+      warp: 6,
+    } as MassifLayer,
   },
   strokes: {
     /** Walkers spawned at the start, and after every walker has stopped. */
@@ -465,6 +528,13 @@ const config = {
       drainSoft: 1,
       drainStrength: 1,
       soften: 0.25,
+      /**
+       * The massif's own slope thresholds: it is about twice as steep as the
+       * hills (30 levels to their 16), so at theirs most of it is rock and
+       * the frame goes dark; at these about as much reads gentle as on the
+       * hills. The tones and drainage are shared.
+       */
+      massif: { gentle: 1, steep: 2.4 },
     },
     /** Draw the solid ground boxes. */
     ground: true,
@@ -579,7 +649,8 @@ type DensityScale = { k: number; grid: number; levels: number; held: boolean };
  * MAX_SKIN, MAX_TERRAIN and MAX_COLUMNS.
  */
 function densityScale(skin1: number): DensityScale {
-  const { grid, levels } = config.terrain;
+  const { grid } = config.terrain;
+  const levels = terrainLevels();
   const at = (d: number): DensityScale => {
     const dense = Math.max(2, Math.round((grid - 1) * d) + 1);
     const k = (dense - 1) / (grid - 1);
@@ -588,12 +659,21 @@ function densityScale(skin1: number): DensityScale {
   const wanted = Math.min(Math.max(config.density, DENSITY.min), DENSITY.max);
   let d = wanted;
   let s = at(d);
-  const terms = config.terrain.layers.length + config.terrain.peaks.count;
+  const terms =
+    config.terrain.style === 'massif' ? MASSIF_TERMS : config.terrain.layers.length + config.terrain.peaks.count;
   const over = ({ k, grid: side }: DensityScale) =>
     skin1 * k * k * 1.05 > MAX_SKIN || side * side > MAX_COLUMNS || side * side * terms > MAX_TERRAIN;
   while (d > 1 && over(s)) s = at((d -= 0.01));
   return { ...s, held: d < wanted };
 }
+
+/** The height levels at density 1: the massif's own, or the hills' `levels`. */
+function terrainLevels(): number {
+  return config.terrain.style === 'massif' ? config.terrain.massif.levels : config.terrain.levels;
+}
+
+/** A massif column's noise reads, counted as terms against MAX_TERRAIN (each a little dearer than a peak). */
+const MASSIF_TERMS = 10;
 
 /**
  * The skin cells in frame at density 1, which `densityScale` scales up to
@@ -603,7 +683,8 @@ function densityScale(skin1: number): DensityScale {
 function inFrameSkinAtDensity1(seed: string): number {
   const rng = Random.createRandom(seed);
   rng.value();
-  const { grid, levels } = config.terrain;
+  const { grid } = config.terrain;
+  const levels = terrainLevels();
   const terrain = runToEnd(buildTerrain(rng, { k: 1, grid, levels, held: false }));
   const { visible } = runToEnd(viewFrame(terrain, SIZE / config.view.pixel));
   return createSkin(terrain, visible).count;
@@ -860,9 +941,13 @@ const DEFAULTS = structuredClone(config);
  * is read once the same way, and opens on it unless it chose `from ground`.
  * v10 added `colour.source` and `colour.material`, colour by material as the
  * default; an older store is read once the same way, and opens on it.
+ * v11 added `terrain.style` and `terrain.massif` (the massif as the
+ * default) and `colour.material.massif`; an older store is read once the
+ * same way, and opens on the massif.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v10';
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v11';
 const OLD_STORAGE_KEYS = [
+  'sketchbook-ssam:serac-pipes-dense:v10',
   'sketchbook-ssam:serac-pipes-dense:v9',
   'sketchbook-ssam:serac-pipes-dense:v8',
   'sketchbook-ssam:serac-pipes-dense:v7',
@@ -1387,11 +1472,37 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   // frame (~25k boxes, ~50k skin cells), about as far as a redraw stays under a few seconds.
   const terrainFolder = pane.addFolder({ title: 'Terrain', expanded: false });
   const t = config.terrain;
+  const styleBinding = bind(terrainFolder, t, 'style', 'terrain', {
+    options: { 'massif (photo)': 'massif', 'hills (before)': 'hills' },
+  });
   bind(terrainFolder, t, 'grid', 'terrain', { min: 24, max: 160, step: 1, label: 'footprint' });
-  bind(terrainFolder, t, 'levels', 'terrain', { min: 2, max: 48, step: 1, label: 'height levels' });
+  const levelsBinding = bind(terrainFolder, t, 'levels', 'terrain', {
+    min: 2,
+    max: 48,
+    step: 1,
+    label: 'height levels',
+  });
   bind(terrainFolder, t, 'base', 'view', { min: -8, max: 0, step: 0.5, label: 'skirt base' });
+  // massif: no `step` on the fractional ones (a stepped slider snaps to a grid anchored on its opening value)
+  const massifFolder = terrainFolder.addFolder({ title: 'massif' });
+  const ms = t.massif;
+  bind(massifFolder, ms, 'levels', 'terrain', { min: 2, max: 64, step: 1, label: 'height levels' });
+  bind(massifFolder, ms, 'across', 'view', { min: 0, max: 1, label: 'summit across frame' });
+  bind(massifFolder, ms, 'x', 'terrain', { min: 0, max: 1, label: 'summit x' });
+  bind(massifFolder, ms, 'y', 'terrain', { min: 0, max: 1, label: 'summit y' });
+  bind(massifFolder, ms, 'length', 'terrain', { min: 10, max: 200, label: 'crest (cells)' });
+  bind(massifFolder, ms, 'width', 'terrain', { min: 5, max: 80, label: 'flanks (cells)' });
+  bind(massifFolder, ms, 'shape', 'terrain', { min: 0.5, max: 3, label: 'profile' });
+  bind(massifFolder, ms, 'spurs', 'terrain', { min: 0, max: 1, label: 'gully depth' });
+  bind(massifFolder, ms, 'spurScale', 'terrain', { min: 0.02, max: 0.4, label: 'spur scale' });
+  bind(massifFolder, ms, 'slant', 'terrain', { min: 0, max: 1.5, label: 'spur slant' });
+  bind(massifFolder, ms, 'jag', 'terrain', { min: 0, max: 0.4, label: 'crest jag' });
+  bind(massifFolder, ms, 'foothills', 'terrain', { min: 0, max: 0.6 });
+  bind(massifFolder, ms, 'warp', 'terrain', { min: 0, max: 20, label: 'outline warp' });
+  const hillsFolders: { hidden: boolean }[] = [];
   for (const layer of t.layers) {
     const f = terrainFolder.addFolder({ title: layer.name });
+    hillsFolders.push(f);
     bind(f, layer, 'freq', 'terrain', { min: 0.005, max: 0.5, step: 0.005, label: 'scale (cyc/cell)' });
     bind(f, layer, 'amp', 'terrain', { min: 0, max: 2, step: 0.01, label: 'strength' });
     bind(f, layer, 'ridged', 'terrain');
@@ -1401,6 +1512,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   bind(peaksFolder, t.peaks, 'radius', 'terrain', { min: 0.5, max: 12, step: 0.1, label: 'radius (cells)' });
   bind(peaksFolder, t.peaks, 'amp', 'terrain', { min: 0, max: 3, step: 0.05, label: 'strength' });
   bind(peaksFolder, t.peaks, 'inset', 'terrain', { min: 0, max: 20, step: 1, label: 'edge inset' });
+  hillsFolders.push(peaksFolder);
 
   const strokeFolder = pane.addFolder({ title: 'Strokes', expanded: false });
   const st = config.strokes;
@@ -1426,8 +1538,17 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   // no `step` on the fractional ones: a stepped slider snaps to a grid anchored on its opening value
   const materialFolder = colourFolder.addFolder({ title: 'material' });
   const mat = c.material;
-  bind(materialFolder, mat, 'gentle', 'colour', { min: 0, max: 2, label: 'gentle below' });
-  bind(materialFolder, mat, 'steep', 'colour', { min: 0.05, max: 3, label: 'steep above' });
+  const hillsGentle = bind(materialFolder, mat, 'gentle', 'colour', { min: 0, max: 2, label: 'gentle below' });
+  const hillsSteep = bind(materialFolder, mat, 'steep', 'colour', { min: 0.05, max: 3, label: 'steep above' });
+  // the massif's own thresholds; one pair shows, the terrain style's
+  const massifGentle = bind(materialFolder, mat.massif, 'gentle', 'colour', {
+    min: 0, max: 4,
+    label: 'gentle below',
+  });
+  const massifSteep = bind(materialFolder, mat.massif, 'steep', 'colour', {
+    min: 0.05, max: 6,
+    label: 'steep above',
+  });
   bind(materialFolder, mat, 'gentleTone', 'colour', { min: 0, max: 1, label: 'gentle tone' });
   bind(materialFolder, mat, 'steepTone', 'colour', { min: 0, max: 1, label: 'steep tone' });
   bind(materialFolder, mat, 'reach', 'colour', { min: 0.5, max: 6, label: 'slope reach' });
@@ -1440,6 +1561,16 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   };
   showSource();
   sourceBinding.on('change', showSource);
+  const showStyle = () => {
+    const massif = t.style === 'massif';
+    massifFolder.hidden = !massif;
+    levelsBinding.hidden = massif;
+    for (const f of hillsFolders) f.hidden = massif;
+    hillsGentle.hidden = hillsSteep.hidden = massif;
+    massifGentle.hidden = massifSteep.hidden = !massif;
+  };
+  showStyle();
+  styleBinding.on('change', showStyle);
   // ramp mode: one rampensau ramp, basins dark to peaks light
   const rampFolder = colourFolder.addFolder({ title: 'ramp' });
   const r = c.ramp;
@@ -1594,7 +1725,8 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const viewFolder = pane.addFolder({ title: 'View', expanded: false });
   const v = config.view;
   bind(viewFolder, v, 'cell', 'view', { min: 4, max: 40, step: 0.5, label: 'px per cell' });
-  bind(viewFolder, v, 'peakX', 'view', { min: 0, max: 1, step: 0.01, label: 'peak across' });
+  // the hills' frame; the massif places its summit with `summit across frame`
+  bind(viewFolder, v, 'peakX', 'view', { min: 0, max: 1, step: 0.01, label: 'peak across (hills)' });
   bind(viewFolder, v, 'peakY', 'view', { min: 0, max: 1, step: 0.01, label: 'peak down' });
   bind(viewFolder, v, 'pixel', 'view', {
     label: 'buffer scale',
@@ -1651,12 +1783,15 @@ function* buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): W
     inset + rng.value() * span,
   ]);
   const peakDenom = 2 * peaks.radius ** 2;
+  // the massif draws its peaks too (and ignores them), so the colour draws after the terrain stay the seed's
+  const massifAt = config.terrain.style === 'massif' ? massifField(rng, grid1) : undefined;
   /**
    * The summed terms at density-1 coordinates (fx, fy): each layer's term,
    * then the peaks' term, added left to right from 0 (as a reduce over the
    * terms would), so the sum is the same to the last bit.
    */
   const rawAt = (fx: number, fy: number): number => {
+    if (massifAt) return massifAt(fx, fy);
     let sum = 0;
     for (const l of layers) {
       const v = rng.noise2D(fx + l.offset, fy + l.offset, l.freq);
@@ -1682,9 +1817,10 @@ function* buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): W
     return raw.map((h) => ((h - lo) / (hi - lo || 1)) * stretch);
   };
   // stretched by k like the footprint, so slopes (levels per cell) keep their value
-  const height = yield* field(grid, k, (config.terrain.levels - 1) * k);
+  const levels1 = terrainLevels();
+  const height = yield* field(grid, k, (levels1 - 1) * k);
   const top = Int32Array.from(height, Math.round);
-  const top1 = k === 1 ? top : Int32Array.from(runToEnd(field(grid1, 1, config.terrain.levels - 1)), Math.round);
+  const top1 = k === 1 ? top : Int32Array.from(runToEnd(field(grid1, 1, levels1 - 1)), Math.round);
   const at = (x: number, y: number) =>
     height[Math.min(grid - 1, Math.max(0, x)) + grid * Math.min(grid - 1, Math.max(0, y))];
   const gx = new Float32Array(n);
@@ -1697,6 +1833,41 @@ function* buildTerrain(rng: typeof Random, { k, grid, levels }: DensityScale): W
     if ((y & 31) === 31) yield 0.9 + (0.1 * y) / grid;
   }
   return { grid, levels, k, height, top, top1, gx, gy };
+}
+
+/**
+ * The massif's raw height at density-1 (fx, fy), about 0 to 1 (see
+ * `MassifLayer`). It reads the seeded noise only, never a draw: the summit's
+ * jitter and the spurs' slant come from the noise at fixed far-off points.
+ */
+function massifField(rng: typeof Random, grid1: number): (fx: number, fy: number) => number {
+  const m = config.terrain.massif;
+  const g = grid1 - 1;
+  const sx = (m.x + 0.04 * rng.noise2D(311.1, 17.9, 1)) * g;
+  const sy = (m.y + 0.04 * rng.noise2D(17.9, 311.1, 1)) * g;
+  const slant = (rng.noise2D(523.7, 523.7, 1) < 0 ? -1 : 1) * m.slant;
+  const ridged = (v: number) => 1 - Math.abs(v);
+  return (fx, fy) => {
+    const dx = fx - sx + m.warp * rng.noise2D(fx + 101.3, fy + 101.3, 0.035);
+    const dy = fy - sy + m.warp * rng.noise2D(fx + 203.7, fy + 203.7, 0.035);
+    // a: across the frame (screen u); b: toward the viewer (screen depth)
+    const a = (dx - dy) / R2;
+    const b = (dx + dy) / R2;
+    const r = Math.hypot(a / m.length, b / m.width);
+    const body = r < 1 ? (1 - r) ** m.shape : 0;
+    // spurs: stripes down the fall line (slow along b), slanted
+    const along = a + slant * b;
+    const spur =
+      (ridged(rng.noise2D(along + 307.1, 0.3 * b + 307.1, m.spurScale)) +
+        0.5 * ridged(rng.noise2D(along + 409.3, 0.3 * b + 409.3, 2.1 * m.spurScale))) /
+      1.5;
+    const jag =
+      ridged(rng.noise2D(fx + 601.9, fy + 601.9, 0.12)) + 0.5 * ridged(rng.noise2D(fx + 701.3, fy + 701.3, 0.25));
+    const foot = ridged(rng.noise2D(fx + 809.1, fy + 809.1, 0.05));
+    // gullies cut deepest mid-flank: none at the crest (the skyline stays one ridge) or the foot
+    const cut = m.spurs * (1 - spur) * Math.min(1, 2.5 * (1 - body));
+    return body * (1 - cut) + m.jag * Math.sqrt(body) * jag + m.foothills * foot;
+  };
 }
 
 /**
@@ -2230,11 +2401,13 @@ function materialField(terrain: Terrain, visible: Uint8Array): Material {
   // slope in levels per density-1 cell
   const reach = Math.max(1, Math.round(m.reach * R));
   const steepness = new Float32Array(n);
+  // the massif has its own thresholds (see `config.colour.material.massif`)
+  const { gentle, steep: steepAt } = config.terrain.style === 'massif' ? m.massif : m;
   for (let y = 0; y < side; y++) {
     for (let x = 0; x < side; x++) {
       const gx = (at(x + reach, y) - at(x - reach, y)) / ((2 * reach) / R);
       const gy = (at(x, y + reach) - at(x, y - reach)) / ((2 * reach) / R);
-      steepness[x + side * y] = smoothstep(m.gentle, Math.max(m.gentle + 1e-3, m.steep), Math.hypot(gx, gy));
+      steepness[x + side * y] = smoothstep(gentle, Math.max(gentle + 1e-3, steepAt), Math.hypot(gx, gy));
     }
   }
 
@@ -3071,6 +3244,7 @@ function* viewFrame(terrain: Terrain, size: number): Work<{ frame: Frame; visibl
   const s = new Float32Array(n);
   const sFoot = new Float32Array(n);
   const near: number[] = [];
+  const peakX = config.terrain.style === 'massif' ? config.terrain.massif.across : config.view.peakX;
   for (let y = 0; y < grid; y++) {
     for (let x = 0; x < grid; x++) {
       const c = x + grid * y;
@@ -3100,7 +3274,7 @@ function* viewFrame(terrain: Terrain, size: number): Work<{ frame: Frame; visibl
     const bottom = s[peak] + (1 - config.view.peakY) * span;
     // a near-edge top's upper corner sits ~0.36 above its centre
     const covered = near.every((c) => Math.abs(u[c] - cx) > half + k || s[c] - 0.4 > bottom);
-    const score = Math.abs((u[peak] - cx + half) / span - config.view.peakX) + Math.abs(cx / k) * 1e-4;
+    const score = Math.abs((u[peak] - cx + half) / span - peakX) + Math.abs(cx / k) * 1e-4;
     const pick = { cx, peak, score, covered };
     if (!best || (pick.covered && !best.covered) || (pick.covered === best.covered && score < best.score)) {
       best = pick;
