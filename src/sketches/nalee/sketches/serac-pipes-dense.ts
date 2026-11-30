@@ -2198,8 +2198,32 @@ function materialField(terrain: Terrain, visible: Uint8Array): Material {
       (height[i + grid] * (1 - ax) + height[i + grid + 1] * ax) * ay;
     return h / k;
   };
+  // Only the density-1 columns' heights are read (exact at whole k), and the
+  // points between are a Catmull-Rom surface through them: so every density
+  // sees one surface. (Reading the dense heights between would give density 1
+  // flat facets whose creases gather the water into grid lines.)
+  const side1 = Math.round(grid1) + 1;
+  const h1 = new Float32Array(side1 * side1);
+  for (let y = 0; y < side1; y++) for (let x = 0; x < side1; x++) h1[x + side1 * y] = heightAt(x, y);
+  const h1At = (x: number, y: number) =>
+    h1[Math.min(side1 - 1, Math.max(0, x)) + side1 * Math.min(side1 - 1, Math.max(0, y))];
+  const cr = (a: number, b: number, c: number, d: number, t: number) =>
+    b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
   const h = new Float32Array(n);
-  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) h[x + side * y] = heightAt(x / R, y / R);
+  const row = [0, 0, 0, 0];
+  for (let y = 0; y < side; y++) {
+    const y0 = Math.floor(y / R);
+    const ty = y / R - y0;
+    for (let x = 0; x < side; x++) {
+      const x0 = Math.floor(x / R);
+      const tx = x / R - x0;
+      for (let j = 0; j < 4; j++) {
+        const yy = y0 - 1 + j;
+        row[j] = cr(h1At(x0 - 1, yy), h1At(x0, yy), h1At(x0 + 1, yy), h1At(x0 + 2, yy), tx);
+      }
+      h[x + side * y] = cr(row[0], row[1], row[2], row[3], ty);
+    }
+  }
   const at = (x: number, y: number) =>
     h[Math.min(side - 1, Math.max(0, x)) + side * Math.min(side - 1, Math.max(0, y))];
 
