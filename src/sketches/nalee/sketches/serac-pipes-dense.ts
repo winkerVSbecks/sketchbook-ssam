@@ -72,6 +72,10 @@ import type { Node3, Rng, Walker3 } from '../nalee-3d';
  * come off one rampensau ramp (`generateColorRamp`) run dark to light from the
  * basins up, so at high density many thin bands read as a hypsometric gradient
  * (see `config.colour.ramp`). `pico8` is the parent's hue sweep, unchanged.
+ * The ramp opens on the `muted` preset, the colour world of a photograph of a
+ * mountain massif: a narrow, low-chroma sweep from warm rust-grey basins to
+ * pale sage-grey peaks under a cream sky (`config.colour.sky`); the `vivid`
+ * preset and the derived sky give back the look before it.
  *
  * The high-density fork of `serac-pipes.ts`: it opens at density 3 with one
  * canvas pixel per buffer pixel (pipes ~1.7 px across, the weave), keeps the
@@ -91,6 +95,9 @@ const SIZE = 1080;
 type ColourMode = 'ramp' | 'pico8';
 type GroundMode = 'band' | 'single';
 type RampSpace = 'oklch' | 'hsl';
+type SkyMode = 'colour' | 'derived';
+/** A named set of ramp values, or `custom` once any of them is moved off every preset. */
+type RampPresetName = 'muted' | 'vivid' | 'custom';
 
 /** The ramp's easing choices, all rising from 0 to 1, so a rising range stays rising. */
 const EASINGS = {
@@ -101,6 +108,78 @@ const EASINGS = {
   'in-out sine': (x: number) => -(Math.cos(Math.PI * x) - 1) / 2,
 };
 type EasingName = keyof typeof EASINGS;
+
+/** The ramp values a preset sets; bands and the pinned start hue are left alone. */
+type RampPreset = {
+  hueFrom: number;
+  hueTo: number;
+  hueCycles: number;
+  hueEasing: EasingName;
+  satStart: number;
+  satEnd: number;
+  satEasing: EasingName;
+  lightStart: number;
+  lightEnd: number;
+  lightEasing: EasingName;
+  space: RampSpace;
+};
+
+/**
+ * `muted` is read off the reference photograph (OKLCH, rock below the sky
+ * line): its pixels sit at hue 60–130 (three quarters of them 75–120), chroma
+ * 0.01–0.03, L 0.40 (deciles' darkest) to 0.74 (lightest), the darks warm
+ * (rust-grey, h ~65–85) and the mid and pale rock cooler (sage-grey, h ~95–115).
+ * The engine's own shading then pulls every shadow toward violet and every
+ * highlight toward a warm yellow (a drawn sage at h 120 reads near h 100), so
+ * the ramp is aimed past the photo's hues: the seed's start hue is held to
+ * 60–80 (rust-grey) and the ramp turns +61° (0.17 of a turn) to the peaks
+ * (121–141, sage-grey to grey-green): every seed stays in that one family.
+ * Chroma 0.026 → 0.032 (sat × 0.4), near the photo's, so the hue reads as a
+ * tint of grey. Light 0.46 → 0.78 is the photo's rock range; the engine's
+ * shading still widens it (rendered L ~0.26–0.87), and the peaks stay under
+ * the sky (L 0.91).
+ *
+ * `vivid` is the ramp as it was before the preset: the whole wheel for the
+ * start hue, a third of a turn, rich lowlands to pale near-white peaks.
+ */
+const RAMP_PRESETS: Record<Exclude<RampPresetName, 'custom'>, RampPreset> = {
+  muted: {
+    hueFrom: 60,
+    hueTo: 80,
+    hueCycles: 0.17,
+    hueEasing: 'linear',
+    satStart: 0.065,
+    satEnd: 0.08,
+    satEasing: 'linear',
+    lightStart: 0.46,
+    lightEnd: 0.78,
+    lightEasing: 'linear',
+    space: 'oklch',
+  },
+  vivid: {
+    hueFrom: 0,
+    hueTo: 360,
+    hueCycles: 1 / 3,
+    hueEasing: 'linear',
+    satStart: 0.36,
+    satEnd: 0.12,
+    satEasing: 'linear',
+    lightStart: 0.45,
+    lightEnd: 0.95,
+    lightEasing: 'linear',
+    space: 'oklch',
+  },
+};
+
+/** The preset whose every value `ramp` holds, or `custom`. */
+function presetOf(ramp: RampPreset): RampPresetName {
+  const names = Object.keys(RAMP_PRESETS) as Exclude<RampPresetName, 'custom'>[];
+  const keys = Object.keys(RAMP_PRESETS.muted) as (keyof RampPreset)[];
+  return names.find((name) => keys.every((k) => RAMP_PRESETS[name][k] === ramp[k])) ?? 'custom';
+}
+
+/** The cream of the reference photograph's sky: the mean of its sky pixels, OKLCH L 0.91, C 0.026, h 79. */
+const PHOTO_SKY = '#ebe0cf';
 
 /** One octave of the height field; its term is `amp × n(x·freq, y·freq)`, n in [-1, 1]. */
 type NoiseLayer = {
@@ -198,26 +277,19 @@ const config = {
      * `rampPalette`). Bands split at quantiles of the continuous height, so any
      * count gets like shares of the ground.
      *
-     * Defaults: 12 bands; light 0.45 → 0.95 (band 0 at 0.45 leaves the ground
-     * its full 0.12 darken above the 0.30 floor, and the peaks near white read
-     * as the lit tops); saturation 0.36 → 0.12 (chroma 0.144 → 0.048: rich
-     * lowlands, pale peaks, like a relief map's tints); a third of a turn of hue
-     * (120°), so a seed's ramp crosses two or three named hues and not the whole
-     * wheel; linear easings (the bands already take equal shares).
+     * Defaults: 12 bands and the `muted` preset (see `RAMP_PRESETS`): the
+     * seeded start hue lands in `hueFrom`–`hueTo` (the seed's draw scaled
+     * into that range; 0–360 is the whole wheel, as the `vivid` preset and
+     * the ramp before it), so every seed opens in one muted family. Band 0 at
+     * L 0.46 leaves the ground its full 0.12 darken above the 0.30 floor.
+     * `preset` names the preset the values match, `custom` once moved off.
      */
     ramp: {
+      preset: 'muted' as RampPresetName,
       bands: 12,
       seededHue: true,
       startHue: 140,
-      hueCycles: 1 / 3,
-      hueEasing: 'linear' as EasingName,
-      satStart: 0.36,
-      satEnd: 0.12,
-      satEasing: 'linear' as EasingName,
-      lightStart: 0.45,
-      lightEnd: 0.95,
-      lightEasing: 'linear' as EasingName,
-      space: 'oklch' as RampSpace,
+      ...RAMP_PRESETS.muted,
     },
     bands: 5,
     /** Start hue drawn per seed, or pinned to `startHue`. */
@@ -263,9 +335,15 @@ const config = {
      * column's band; its two walls take the band at each pixel's own height,
      * so a tall step or the skirt crosses bands as the riser pipes on it do.
      * `single`: every box in band 0's shade (the terrain readout), as before.
-     * Either way the background follows band 0's shade.
      */
     groundMode: 'band' as GroundMode,
+    /**
+     * The empty sky behind the terrain. `colour`: `skyColour`, its own colour
+     * (default the reference photo's cream). `derived`: as before, pale or
+     * dark after band 0's ground shade, tinted with its hue (see `backTone`).
+     */
+    sky: 'colour' as SkyMode,
+    skyColour: PHOTO_SKY,
   },
   view: {
     /**
@@ -486,7 +564,8 @@ function rampColour([h, sat, l]: [number, number, number], space: RampSpace) {
 /**
  * The ramp bands: one `generateColorRamp`, band 0 (the basins) first. The
  * start hue is the seed's first colour draw (the sweep's start hue, so both
- * modes open on the same hue) unless pinned; the ramp draws nothing else.
+ * modes open on the same hue) scaled into `hueFrom`–`hueTo`, unless pinned;
+ * the ramp draws nothing else.
  *
  * Dark low, light high, always: each band's OKLCH L is clamped up to the band
  * below's (a cumulative maximum, hue kept, never a re-sort, so the ramp's hue
@@ -499,7 +578,8 @@ function rampColour([h, sat, l]: [number, number, number], space: RampSpace) {
 function rampPalette(draws: ColourDraws): Palette {
   const cfg = config.colour.ramp;
   const total = Math.max(1, Math.round(cfg.bands));
-  const start = cfg.seededHue ? draws[0] * 360 : cfg.startHue;
+  // 0–360 is draws[0] × 360 exactly, the start hue before the range existed
+  const start = cfg.seededHue ? cfg.hueFrom + draws[0] * (cfg.hueTo - cfg.hueFrom) : cfg.startHue;
   const ramp = generateColorRamp({
     total,
     // hStartCenter 1 puts hStart on band 0, and the ramp then travels −hCycles
@@ -582,10 +662,17 @@ const DEFAULTS = structuredClone(config);
  * kept; the colour mode it lacks starts at the new default, ramp) and the next
  * save writes v3. v4 added `colour.groundMode` the same way: an older store
  * is read once (the ground mode starts at the new default, by band) and the
- * next save writes v4.
+ * next save writes v4. v5 added the ramp preset, the seeded hue range and
+ * the sky; an older store is read once the same way. Its ramp values were
+ * stored only where they differed from the old defaults (the `vivid` preset),
+ * so they now land on the `muted` ones, and the sky starts at the cream.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v4';
-const OLD_STORAGE_KEYS = ['sketchbook-ssam:serac-pipes-dense:v3', 'sketchbook-ssam:serac-pipes-dense:v2'];
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v5';
+const OLD_STORAGE_KEYS = [
+  'sketchbook-ssam:serac-pipes-dense:v4',
+  'sketchbook-ssam:serac-pipes-dense:v3',
+  'sketchbook-ssam:serac-pipes-dense:v2',
+];
 const overridden = Boolean(import.meta.env.VITE_PIPES_CONFIG || frozenSeed);
 
 function loadStored() {
@@ -735,7 +822,6 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   let groundColor: Color;
   /** The ground by band: the bands, and each band's ground shade. */
   let groundBands: GroundBands;
-  let bg: ReturnType<typeof rgb>;
   /** The last finished frame, which the canvas shows while a new one is made. */
   let shown: HTMLCanvasElement | null = null;
   /** The timing key the work running now is counted under, and when it last started counting. */
@@ -823,8 +909,6 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     groundColor = hexColor(terrainHex);
     // band 0's shade is the terrain colour; each tuple made once, so `rampOf` caches it
     groundBands = { bands, colors: bandHex.map((hex) => hexColor(terrainOf(hex))) };
-    const backColor = hexColor(backTone(terrainHex));
-    bg = rgb(backColor[0], backColor[1], backColor[2]);
   }
 
   /**
@@ -833,7 +917,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
    */
   function* drawStage(): Work {
     enter('clear');
-    clear(target, bg);
+    const { sky, skyColour } = config.colour;
+    const backColor = hexColor(sky === 'derived' ? backTone(palette.terrainHex) : skyColour);
+    clear(target, rgb(backColor[0], backColor[1], backColor[2]));
     enter('ground');
     let groundZ: Float32Array | null = null;
     if (config.colour.ground) {
@@ -1094,18 +1180,40 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const rampFolder = colourFolder.addFolder({ title: 'ramp' });
   const r = c.ramp;
   const easings = { options: Object.fromEntries(Object.keys(EASINGS).map((name) => [name, name])) };
+  // a preset writes its values into the controls below; moving one of them
+  // off every preset shows `custom`, and picking `custom` changes nothing
+  r.preset = presetOf(r);
+  rampFolder
+    .addBinding(r, 'preset', {
+      options: { 'muted (photo)': 'muted', 'vivid (before)': 'vivid', custom: 'custom' },
+    })
+    .on('change', () => {
+      if (muted || r.preset === 'custom') return;
+      Object.assign(r, RAMP_PRESETS[r.preset]);
+      refresh();
+      start('colour');
+      saveStored();
+    });
+  const bindRamp = (key: string, opts: Options = {}) =>
+    bind(rampFolder, r, key, 'colour', opts).on('change', () => {
+      if (muted) return;
+      r.preset = presetOf(r);
+      refresh();
+    });
   bind(rampFolder, r, 'bands', 'colour', { min: 1, max: 48, step: 1 });
   bind(rampFolder, r, 'seededHue', 'colour', { label: 'hue per seed' });
-  bind(rampFolder, r, 'startHue', 'colour', { min: 0, max: 360, step: 1, label: 'start hue' });
-  bind(rampFolder, r, 'hueCycles', 'colour', { min: -1.5, max: 1.5, step: 0.01, label: 'hue cycles' });
-  bind(rampFolder, r, 'hueEasing', 'colour', { ...easings, label: 'hue easing' });
-  bind(rampFolder, r, 'satStart', 'colour', { min: 0, max: 1, step: 0.01, label: 'sat basins' });
-  bind(rampFolder, r, 'satEnd', 'colour', { min: 0, max: 1, step: 0.01, label: 'sat peaks' });
-  bind(rampFolder, r, 'satEasing', 'colour', { ...easings, label: 'sat easing' });
-  bind(rampFolder, r, 'lightStart', 'colour', { min: 0, max: 1, step: 0.01, label: 'light basins' });
-  bind(rampFolder, r, 'lightEnd', 'colour', { min: 0, max: 1, step: 0.01, label: 'light peaks' });
-  bind(rampFolder, r, 'lightEasing', 'colour', { ...easings, label: 'light easing' });
-  bind(rampFolder, r, 'space', 'colour', { options: { oklch: 'oklch', hsl: 'hsl' }, label: 'read as' });
+  bindRamp('hueFrom', { min: 0, max: 360, step: 1, label: 'seed hue from' });
+  bindRamp('hueTo', { min: 0, max: 360, step: 1, label: 'seed hue to' });
+  bind(rampFolder, r, 'startHue', 'colour', { min: 0, max: 360, step: 1, label: 'pinned hue' });
+  bindRamp('hueCycles', { min: -1.5, max: 1.5, step: 0.005, label: 'hue cycles' });
+  bindRamp('hueEasing', { ...easings, label: 'hue easing' });
+  bindRamp('satStart', { min: 0, max: 1, step: 0.01, label: 'sat basins' });
+  bindRamp('satEnd', { min: 0, max: 1, step: 0.01, label: 'sat peaks' });
+  bindRamp('satEasing', { ...easings, label: 'sat easing' });
+  bindRamp('lightStart', { min: 0, max: 1, step: 0.01, label: 'light basins' });
+  bindRamp('lightEnd', { min: 0, max: 1, step: 0.01, label: 'light peaks' });
+  bindRamp('lightEasing', { ...easings, label: 'light easing' });
+  bindRamp('space', { options: { oklch: 'oklch', hsl: 'hsl' }, label: 'read as' });
   // pico8 mode: the parent's hue sweep, unchanged
   const sweepFolder = colourFolder.addFolder({ title: 'pico8 sweep' });
   bind(sweepFolder, c, 'bands', 'colour', { min: 1, max: 12, step: 1 });
@@ -1134,6 +1242,16 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     options: { 'by band': 'band', 'single shade': 'single' },
     label: 'ground colour',
   });
+  const skyBinding = bind(colourFolder, c, 'sky', 'draw', {
+    options: { colour: 'colour', 'from ground': 'derived' },
+  });
+  const skyColourBinding = colourFolder.addBinding(c, 'skyColour', { label: 'sky colour' });
+  onInput(skyColourBinding, 'draw');
+  const showSky = () => {
+    skyColourBinding.hidden = c.sky !== 'colour';
+  };
+  showSky();
+  skyBinding.on('change', showSky);
 
   const viewFolder = pane.addFolder({ title: 'View', expanded: false });
   const v = config.view;
