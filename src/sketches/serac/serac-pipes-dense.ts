@@ -4,8 +4,8 @@ import Random from 'canvas-sketch-util/random';
 import { clampChroma, clampRgb, formatHex, oklch } from 'culori';
 import { generateColorRamp } from 'rampensau';
 import { Pane } from 'tweakpane';
-import { logColors } from '../../../colors';
-import { pico8 } from '../../../colors/found';
+import { logColors } from '../../colors';
+import { pico8 } from '../../colors/found';
 import {
   bayerAt,
   clamp,
@@ -23,10 +23,10 @@ import {
   shadeEdges,
   SIN,
   sphere,
-} from '../../../pixel-engine';
-import type { Color, PixelTarget, Vec3 } from '../../../pixel-engine';
-import { DIRECTIONS, makeWalker3 } from '../nalee-3d';
-import type { Node3, Rng, Walker3 } from '../nalee-3d';
+} from '../../pixel-engine';
+import type { Color, PixelTarget, Vec3 } from '../../pixel-engine';
+import { DIRECTIONS, makeWalker3 } from '../nalee/nalee-3d';
+import type { Node3, Rng, Walker3 } from '../nalee/nalee-3d';
 
 /**
  * Nalee pipes over a layered-noise landscape, after Matt DesLauriers' Serac:
