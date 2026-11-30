@@ -530,11 +530,12 @@ const config = {
       soften: 0.25,
       /**
        * The massif's own slope thresholds: it is about twice as steep as the
-       * hills (30 levels to their 16), so at theirs most of it is rock and
-       * the frame goes dark; at these about as much reads gentle as on the
-       * hills. The tones and drainage are shared.
+       * hills (30 levels to their 16), so at theirs 53–62% of the frame is
+       * rock and it goes dark; at these 24–34% is (the hills: 42–52%), and
+       * lit scree and gullies show between the rock faces. The tones and
+       * drainage are shared.
        */
-      massif: { gentle: 1, steep: 2.4 },
+      massif: { gentle: 0.8, steep: 1.8 },
     },
     /** Draw the solid ground boxes. */
     ground: true,
