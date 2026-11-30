@@ -75,7 +75,11 @@ import type { Node3, Rng, Walker3 } from '../nalee-3d';
  * The ramp opens on the `muted` preset, the colour world of a photograph of a
  * mountain massif: a narrow, low-chroma sweep from warm rust-grey basins to
  * pale sage-grey peaks under a cream sky (`config.colour.sky`); the `vivid`
- * preset and the derived sky give back the look before it.
+ * preset and the derived sky give back the look before it. Each stroke's
+ * colour is then moved a little in lightness and hue, the same all along the
+ * stroke, by a streak field that strokes side by side share, plus a grain of
+ * their own, so slopes read as streaked scree down the fall line
+ * (`config.colour.streaks`; amount 0 is the look before).
  *
  * The high-density fork of `serac-pipes.ts`: it opens at density 3 with one
  * canvas pixel per buffer pixel (pipes ~1.7 px across, the weave), keeps the
@@ -326,6 +330,21 @@ const config = {
     /** Steps either side of flat, and the OKLCH lightness of one step (±0.06 L in all). */
     shadeSteps: 3,
     shadeStep: 0.02,
+    /**
+     * Streaks: every stroke's colour is moved by its own small, fixed amount,
+     * the same all along the stroke, so neighbouring strokes differ and the
+     * slopes read as streaked scree running down the fall line. The shift is
+     * a streak field plus a per-stroke grain. The field is value noise read at
+     * the stroke's middle, `width` density-1 cells across the stroke's axis and
+     * `length` along it, so strokes side by side share a streak a few cells
+     * wide at any density (a dense stroke alone is too thin to show). `grain`
+     * is the share of each stroke's own random shift. `amount` is the largest
+     * OKLCH lightness shift either way, `hue` the largest hue shift in
+     * degrees; both 0 is the look before streaks. Field offsets and grain come
+     * from a hash of the seed (see `streakShifts`), not the seeded streams, so
+     * terrain, strokes and colours keep their draws.
+     */
+    streaks: { amount: 0.15, hue: 10, width: 2.5, length: 12, grain: 0.3 },
     /** Draw the solid ground boxes. */
     ground: true,
     /**
@@ -666,9 +685,12 @@ const DEFAULTS = structuredClone(config);
  * the sky; an older store is read once the same way. Its ramp values were
  * stored only where they differed from the old defaults (the `vivid` preset),
  * so they now land on the `muted` ones, and the sky starts at the cream.
+ * v6 added `colour.streaks`; an older store is read once the same way, and
+ * its strokes take the new default streaks.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v5';
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v6';
 const OLD_STORAGE_KEYS = [
+  'sketchbook-ssam:serac-pipes-dense:v5',
   'sketchbook-ssam:serac-pipes-dense:v4',
   'sketchbook-ssam:serac-pipes-dense:v3',
   'sketchbook-ssam:serac-pipes-dense:v2',
@@ -884,26 +906,43 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const lit = hillshade(terrain);
     yield 0.1;
     const shaded = new Map<string, Color>();
-    const colorOf = (n: Node3): Color => {
+    const { amount, hue } = config.colour.streaks;
+    const streaky = amount !== 0 || hue !== 0;
+    const shifts = streaky ? streakShifts(walkers, skin, terrain, config.seed) : null;
+    yield 0.12;
+    /** A cell's colour on stroke `w`: its band, hillshaded, then moved by the stroke's streak shift. */
+    const colorOf = (n: Node3, w: number): Color => {
       const hex = bandHex[bands.of(n)];
       const step = lit[n.x + terrain.grid * n.y];
-      const key = `${hex}${step}`;
+      // quantised, so strokes share colour tuples (and `rampOf` caches them)
+      const key = shifts ? `${hex}${step}:${shifts.l[w]}:${shifts.h[w]}` : `${hex}${step}`;
       let c = shaded.get(key);
       if (!c) {
-        c = hexColor(shiftLightness(hex, step * config.colour.shadeStep));
+        const dl = step * config.colour.shadeStep;
+        c = hexColor(
+          shifts
+            ? shiftColour(
+                hex,
+                dl + (shifts.l[w] / STREAK_LEVELS) * amount,
+                (shifts.h[w] / STREAK_LEVELS) * hue,
+              )
+            : shiftLightness(hex, dl),
+        );
         shaded.set(key, c);
       }
       return c;
     };
     info.bands = palette.bandNames.join('\n');
     info.terrain = terrainHex;
-    const making = primitivesOf(walkers.length, (n) => toPipe(walkers[n], skin, terrain, colorOf));
+    const making = primitivesOf(walkers.length, (n) =>
+      toPipe(walkers[n], skin, terrain, (node) => colorOf(node, n)),
+    );
     for (let r = making.next(); ; r = making.next()) {
       if (r.done) {
         prims = r.value;
         break;
       }
-      yield 0.1 + 0.9 * r.value;
+      yield 0.12 + 0.88 * r.value;
     }
     console.log('serac-pipes skin cells', skin.count, 'strokes', walkers.length);
     groundColor = hexColor(terrainHex);
@@ -1241,6 +1280,13 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   bind(colourFolder, c, 'shadeStep', 'colour', { min: 0, max: 0.08, step: 0.005, label: 'shade per step' });
   bind(colourFolder, c, 'shadeFull', 'colour', { min: 0.05, max: 2, step: 0.05, label: 'full-shade slope' });
   bind(colourFolder, c, 'shadeReach', 'colour', { min: 1, max: 8, step: 1, label: 'shade reach' });
+  // no `step`: a stepped slider snaps to a grid anchored on its opening value (see the ramp sliders)
+  const streakFolder = colourFolder.addFolder({ title: 'streaks' });
+  bind(streakFolder, c.streaks, 'amount', 'colour', { min: 0, max: 0.4, label: 'lightness ±' });
+  bind(streakFolder, c.streaks, 'hue', 'colour', { min: 0, max: 30, label: 'hue ±°' });
+  bind(streakFolder, c.streaks, 'width', 'colour', { min: 0.25, max: 8, label: 'width (cells)' });
+  bind(streakFolder, c.streaks, 'length', 'colour', { min: 1, max: 40, label: 'length (cells)' });
+  bind(streakFolder, c.streaks, 'grain', 'colour', { min: 0, max: 1, label: 'own share' });
   bind(colourFolder, c, 'ground', 'draw');
   bind(colourFolder, c, 'groundMode', 'draw', {
     options: { 'by band': 'band', 'single shade': 'single' },
@@ -1871,6 +1917,80 @@ function hillshade(terrain: Terrain): Int8Array {
 function shiftLightness(hex: string, dl: number): string {
   const c = oklch(hex)!;
   return formatHex(clampRgb({ ...c, l: Math.min(1, Math.max(0, c.l + dl)) }));
+}
+
+/** `hex` with its OKLCH lightness moved by `dl` and its hue by `dh` degrees, clamped into sRGB. */
+function shiftColour(hex: string, dl: number, dh: number): string {
+  if (dh === 0) return shiftLightness(hex, dl);
+  const c = oklch(hex)!;
+  return formatHex(
+    clampRgb({ ...c, l: Math.min(1, Math.max(0, c.l + dl)), h: (c.h ?? 0) + dh }),
+  );
+}
+
+/** Streak shifts are whole steps in [−STREAK_LEVELS, STREAK_LEVELS], scaled by the amount. */
+const STREAK_LEVELS = 16;
+
+/** FNV-1a over the string's UTF-16 units: the seed as a 32-bit number. */
+function hashString(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+/** A 32-bit integer mix (lowbias32): equal inputs give equal outputs, near ones far apart. */
+function mix32(x: number): number {
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+/** Each stroke's streak shift as whole steps in [−STREAK_LEVELS, STREAK_LEVELS]: lightness and hue. */
+type StreakShifts = { l: Int8Array; h: Int8Array };
+
+/**
+ * Every stroke's streak shift. Per stroke: a field value, value noise read at
+ * the stroke's middle in density-1 cells (so the streaks keep their place and
+ * size at any density), `width` cells per noise cell across the stroke's axis
+ * and `length` along it; plus a grain, the stroke's own random value (a
+ * triangular sum of two uniforms for lightness, so most strokes stay near the
+ * field). Mixed as (1 − grain)·field + grain·own. Lightness and hue read
+ * fields at different offsets. Everything random is a hash of the seed and the
+ * stroke's index: no draw from any seeded stream.
+ */
+function streakShifts(walkers: Walker3[], skin: Skin, terrain: Terrain, seed: string): StreakShifts {
+  const { width, length, grain } = config.colour.streaks;
+  const seedHash = hashString(seed);
+  const k = terrain.k;
+  // per-seed field offsets, in noise cells
+  const off = (salt: number) => (mix32(seedHash ^ salt) / 2 ** 32) * 997;
+  const [ox, oy, hx, hy] = [off(0x51), off(0x52), off(0x53), off(0x54)];
+  const field = (across: number, along: number, x0: number, y0: number) =>
+    // value noise sits mostly near its middle: spread it, then hold it to [−1, 1]
+    Math.max(-1, Math.min(1, (noise(across / width + x0, along / length + y0) * 2 - 1) * 1.6));
+  const u = (v: number) => (v & 0xffff) / 0xffff;
+  const n = walkers.length;
+  const l = new Int8Array(n);
+  const h = new Int8Array(n);
+  for (let w = 0; w < n; w++) {
+    const path = walkers[w].path;
+    const a = path[0];
+    const b = path[path.length - 1];
+    // the middle, in density-1 cells; the stroke runs along x or y (or is one cell)
+    const mx = (skin.x[a] + skin.x[b]) / 2 / k;
+    const my = (skin.y[a] + skin.y[b]) / 2 / k;
+    const alongX = skin.x[a] !== skin.x[b];
+    const [across, along] = alongX ? [my, mx] : [mx, my];
+    const r1 = mix32(seedHash ^ mix32(2 * w + 1));
+    const r2 = mix32(r1 ^ 0x9e3779b9);
+    const ownL = u(r1) + u(r1 >>> 16) - 1;
+    const ownH = 2 * u(r2) - 1;
+    const fl = field(across, along, ox, oy);
+    const fh = field(across, along, hx, hy);
+    l[w] = Math.round(((1 - grain) * fl + grain * ownL) * STREAK_LEVELS);
+    h[w] = Math.round(((1 - grain) * fh + grain * ownH) * STREAK_LEVELS);
+  }
+  return { l, h };
 }
 
 /** Top level of a column, or −1 off the grid. */
