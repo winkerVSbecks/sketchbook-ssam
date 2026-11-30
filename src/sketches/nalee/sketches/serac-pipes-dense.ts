@@ -1194,6 +1194,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
       start('colour');
       saveStored();
     });
+  // No `step` on the preset's fractional values: Tweakpane snaps a stepped
+  // value to a grid anchored on the value the pane opened with, and writes the
+  // snapped value back on refresh, so picking `vivid` from `muted` would land
+  // on 0.335 cycles, not 1/3, and no longer match the look before the preset.
   const bindRamp = (key: string, opts: Options = {}) =>
     bind(rampFolder, r, key, 'colour', opts).on('change', () => {
       if (muted) return;
@@ -1205,13 +1209,13 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   bindRamp('hueFrom', { min: 0, max: 360, step: 1, label: 'seed hue from' });
   bindRamp('hueTo', { min: 0, max: 360, step: 1, label: 'seed hue to' });
   bind(rampFolder, r, 'startHue', 'colour', { min: 0, max: 360, step: 1, label: 'pinned hue' });
-  bindRamp('hueCycles', { min: -1.5, max: 1.5, step: 0.005, label: 'hue cycles' });
+  bindRamp('hueCycles', { min: -1.5, max: 1.5, label: 'hue cycles' });
   bindRamp('hueEasing', { ...easings, label: 'hue easing' });
-  bindRamp('satStart', { min: 0, max: 1, step: 0.01, label: 'sat basins' });
-  bindRamp('satEnd', { min: 0, max: 1, step: 0.01, label: 'sat peaks' });
+  bindRamp('satStart', { min: 0, max: 1, label: 'sat basins' });
+  bindRamp('satEnd', { min: 0, max: 1, label: 'sat peaks' });
   bindRamp('satEasing', { ...easings, label: 'sat easing' });
-  bindRamp('lightStart', { min: 0, max: 1, step: 0.01, label: 'light basins' });
-  bindRamp('lightEnd', { min: 0, max: 1, step: 0.01, label: 'light peaks' });
+  bindRamp('lightStart', { min: 0, max: 1, label: 'light basins' });
+  bindRamp('lightEnd', { min: 0, max: 1, label: 'light peaks' });
   bindRamp('lightEasing', { ...easings, label: 'light easing' });
   bindRamp('space', { options: { oklch: 'oklch', hsl: 'hsl' }, label: 'read as' });
   // pico8 mode: the parent's hue sweep, unchanged
