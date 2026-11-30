@@ -79,7 +79,9 @@ import type { Node3, Rng, Walker3 } from '../nalee-3d';
  * colour is then moved a little in lightness and hue, the same all along the
  * stroke, by a streak field that strokes side by side share, plus a grain of
  * their own, so slopes read as streaked scree down the fall line
- * (`config.colour.streaks`; amount 0 is the look before).
+ * (`config.colour.streaks`; amount 0 is the look before). Last, distant
+ * terrain fades toward the sky colour by its depth, as far ridges do in haze
+ * (`config.colour.haze`; amount 0 is the look before).
  *
  * The high-density fork of `serac-pipes.ts`: it opens at density 3 with one
  * canvas pixel per buffer pixel (pipes ~1.7 px across, the weave), keeps the
@@ -363,6 +365,16 @@ const config = {
      */
     sky: 'colour' as SkyMode,
     skyColour: PHOTO_SKY,
+    /**
+     * Haze: every drawn pixel (ground, pipes and their edges) is mixed toward
+     * the sky colour by its distance from the viewer, the depth the engine
+     * keeps per pixel. Distance is read as a share of the frame's own depth
+     * range, 0 at the nearest drawn pixel and 1 at the farthest, so it means
+     * the same at any density or zoom. Nothing is mixed nearer than `start`;
+     * from there the mix rises linearly to `amount` at the farthest pixel.
+     * `amount` 0 skips the pass: the look before haze. The sky is untouched.
+     */
+    haze: { amount: 0.4, start: 0.35 },
   },
   view: {
     /**
@@ -686,10 +698,12 @@ const DEFAULTS = structuredClone(config);
  * stored only where they differed from the old defaults (the `vivid` preset),
  * so they now land on the `muted` ones, and the sky starts at the cream.
  * v6 added `colour.streaks`; an older store is read once the same way, and
- * its strokes take the new default streaks.
+ * its strokes take the new default streaks. v7 added `colour.haze`; an older
+ * store is read once the same way, and takes the new default haze.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v6';
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v7';
 const OLD_STORAGE_KEYS = [
+  'sketchbook-ssam:serac-pipes-dense:v6',
   'sketchbook-ssam:serac-pipes-dense:v5',
   'sketchbook-ssam:serac-pipes-dense:v4',
   'sketchbook-ssam:serac-pipes-dense:v3',
@@ -974,6 +988,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     info.groundShows = groundZ ? groundShowing(target.zb, groundZ) : 'ground off';
     enter('edges');
     shadeEdges(target);
+    enter('haze');
+    const { amount, start } = config.colour.haze;
+    if (amount > 0) hazeOver(target, backColor, amount, start);
     enter('present');
     present(target);
   }
@@ -981,7 +998,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   type Stage = 'terrain' | 'view' | 'strokes' | 'colour' | 'draw';
   const order: Stage[] = ['terrain', 'view', 'strokes', 'colour', 'draw'];
   /** The draw stage's parts, timed apart. */
-  const DRAW_PARTS = ['clear', 'ground', 'pipes', 'edges', 'present'];
+  const DRAW_PARTS = ['clear', 'ground', 'pipes', 'edges', 'haze', 'present'];
   const work: Record<Stage, () => Work> = {
     terrain: buildTerrainStage,
     view: buildViewStage,
@@ -1305,6 +1322,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   };
   showSky();
   skyBinding.on('change', showSky);
+  // no slider steps: Tweakpane would snap them to a grid anchored on the opening value
+  const hazeFolder = colourFolder.addFolder({ title: 'haze' });
+  bind(hazeFolder, c.haze, 'amount', 'draw', { min: 0, max: 1 });
+  bind(hazeFolder, c.haze, 'start', 'draw', { min: 0, max: 0.95, label: 'starts at' });
 
   const viewFolder = pane.addFolder({ title: 'View', expanded: false });
   const v = config.view;
@@ -2226,6 +2247,40 @@ function radixPass(word: Uint32Array, shift: number, from: Uint32Array, to: Uint
  * are at their thinnest (MIN_PIPE_PX) and cells keep shrinking, it falls
  * toward none, and the picture becomes solid colour bands.
  */
+/**
+ * Atmospheric haze, a pass over the finished buffer: each drawn pixel is mixed
+ * toward `sky` (per sRGB channel) by `amount × ramp`, where the ramp is 0 up
+ * to `start` of the way from the nearest drawn depth to the farthest and rises
+ * linearly to 1 at the farthest. Empty (sky) pixels are left alone.
+ */
+function hazeOver(t: PixelTarget, sky: Color, amount: number, start: number) {
+  const { zb, pix } = t;
+  let near = -Infinity;
+  let far = Infinity;
+  for (let i = 0; i < zb.length; i++) {
+    const d = zb[i];
+    if (d < -1e8) continue;
+    if (d > near) near = d;
+    if (d < far) far = d;
+  }
+  const span = (near - far) * (1 - start);
+  if (!(span > 0)) return;
+  // weight = amount × (from − d) / span, where `from` is the depth the fade starts at
+  const from = near - (near - far) * start;
+  const perDepth = amount / span;
+  const [sr, sg, sb] = sky;
+  for (let i = 0; i < zb.length; i++) {
+    const d = zb[i];
+    if (d < -1e8 || d >= from) continue;
+    const w = (from - d) * perDepth;
+    const p = pix[i];
+    const r = p & 255;
+    const g = (p >> 8) & 255;
+    const b = (p >> 16) & 255;
+    pix[i] = rgb(r + (sr - r) * w + 0.5, g + (sg - g) * w + 0.5, b + (sb - b) * w + 0.5);
+  }
+}
+
 function groundShowing(zb: Float32Array, groundZ: Float32Array): string {
   let ground = 0;
   let bare = 0;
