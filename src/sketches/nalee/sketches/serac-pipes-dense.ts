@@ -77,7 +77,10 @@ import type { Node3, Rng, Walker3 } from '../nalee-3d';
  * pale sage-grey peaks under a pale sky tinted from the ramp itself, so it
  * changes with each seed's colours (`config.colour.sky`; the photo's fixed
  * cream is the `colour` option); the `vivid` preset and the `from ground` sky
- * give back the look before it. Each stroke's
+ * give back the look before it. By default a cell's place on the ramp is
+ * its material, not its height: steep rock dark, gentle ground mid, and
+ * drainage lines and the fans under long slopes palest, as in the photo
+ * (`config.colour.source`; `height` gives back the bands by height). Each stroke's
  * colour is then moved a little in lightness and hue, the same all along the
  * stroke, by a streak field that strokes side by side share, plus a grain of
  * their own, so slopes read as streaked scree down the fall line
@@ -110,6 +113,8 @@ type RampSpace = 'oklch' | 'hsl';
 type SkyMode = 'palette' | 'colour' | 'derived';
 /** Which band's hue the `palette` sky takes (see `paletteSky`). */
 type SkyHue = 'dark' | 'light' | 'complement';
+/** What picks a cell's place on the ramp: its material (slope and drainage) or its height. */
+type ColourSource = 'material' | 'height';
 /** A named set of ramp values, or `custom` once any of them is moved off every preset. */
 type RampPresetName = 'muted' | 'vivid' | 'custom';
 
@@ -423,6 +428,44 @@ const config = {
      * terrain, strokes and colours keep their draws.
      */
     streaks: { amount: 0.15, hue: 10, width: 2.5, length: 12, grain: 0.3 },
+    /**
+     * What sets a cell's band, its place along the ramp. `height` is the
+     * bands by height, dark low and light high, as before. `material` (the
+     * default) follows what the ground is made of, as in the reference
+     * photograph: steep rock towards the dark end, gentle ground towards the
+     * pale end, and drainage lines, where much uphill ground flows through,
+     * palest. Ground and pipes read the same value. See `materialField`.
+     */
+    source: 'material' as ColourSource,
+    /**
+     * The material value, 0 (the ramp's dark end) to 1 (its pale end), on a
+     * grid of density-1 quarter cells, so it is the same at every density.
+     * Slope is levels per density-1 cell read over ±`reach` cells: below
+     * `gentle` the ground is gentle and sits at `gentleTone`, above `steep`
+     * it is rock and sits at `steepTone`, smoothly between. Drainage is the
+     * uphill area, in density-1 cells, that flows through a point (water
+     * split among the lower neighbours by slope, so it spreads on open
+     * slopes and gathers in gullies); at `drainage` cells a point is
+     * halfway to pale, over `drainSoft` doublings either side, and drainage
+     * lifts it towards 1 by up to `drainStrength`. `soften` blurs the result
+     * by that many density-1 cells, softening every transition. On the
+     * default terrain slope runs ~0.3 (10th percentile) to ~1.5 (90th), so
+     * about half the frame is steep; a point's own area is 1/16 cell and
+     * ~3% of points gather over 3 cells, the gullies and the fans under
+     * long slopes. Gentle tone 0.6 keeps summits and open ground mid-ramp,
+     * so only drained ground reaches the pale end.
+     */
+    material: {
+      gentle: 0.5,
+      steep: 1.2,
+      gentleTone: 0.6,
+      steepTone: 0.05,
+      reach: 1,
+      drainage: 3,
+      drainSoft: 1,
+      drainStrength: 1,
+      soften: 0.25,
+    },
     /** Draw the solid ground boxes. */
     ground: true,
     /**
@@ -815,9 +858,12 @@ const DEFAULTS = structuredClone(config);
  * way, and takes the new default shadow and slope shade. v9 added the
  * `palette` sky (its hue, lightness and chroma) as the default; an older store
  * is read once the same way, and opens on it unless it chose `from ground`.
+ * v10 added `colour.source` and `colour.material`, colour by material as the
+ * default; an older store is read once the same way, and opens on it.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v9';
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v10';
 const OLD_STORAGE_KEYS = [
+  'sketchbook-ssam:serac-pipes-dense:v9',
   'sketchbook-ssam:serac-pipes-dense:v8',
   'sketchbook-ssam:serac-pipes-dense:v7',
   'sketchbook-ssam:serac-pipes-dense:v6',
@@ -949,6 +995,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const info = {
     progress: '',
     bands: '',
+    material: '',
     terrain: '',
     sky: '',
     drawMs: 0,
@@ -1033,7 +1080,14 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     const ramp = config.colour.mode === 'ramp';
     palette = ramp ? rampPalette(draws) : pico8Palette(draws);
     const { bandHex, terrainHex } = palette;
-    const bands = heightBands(terrain, visible, bandHex.length, ramp);
+    const byMaterial = config.colour.source === 'material';
+    const material = byMaterial ? materialField(terrain, visible) : null;
+    const bands = material
+      ? materialBands(material, terrain, bandHex.length)
+      : heightBands(terrain, visible, bandHex.length, ramp);
+    info.material = material
+      ? `steep ${(100 * material.steepShare).toFixed(0)}% · drainage ${(100 * material.drainShare).toFixed(0)}%`
+      : 'by height';
     yield 0.05;
     const lit = hillshade(terrain);
     yield 0.1;
@@ -1080,9 +1134,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
       yield 0.12 + 0.88 * r.value;
     }
     console.log('serac-pipes skin cells', skin.count, 'strokes', walkers.length);
+    if (material) console.log('serac-pipes material', info.material);
     groundColor = hexColor(terrainHex);
     // band 0's shade is the terrain colour; each tuple made once, so `rampOf` caches it
-    groundBands = { bands, colors: bandHex.map((hex) => hexColor(terrainOf(hex))) };
+    groundBands = { bands, colors: bandHex.map((hex) => hexColor(terrainOf(hex))), wallsByColumn: byMaterial };
   }
 
   /**
@@ -1363,6 +1418,28 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const modeBinding = bind(colourFolder, c, 'mode', 'colour', {
     options: { ramp: 'ramp', 'pico8 sweep': 'pico8' },
   });
+  // what places a cell on the ramp: its material (slope and drainage) or its height
+  const sourceBinding = bind(colourFolder, c, 'source', 'colour', {
+    options: { 'material (photo)': 'material', 'height (before)': 'height' },
+    label: 'colour by',
+  });
+  // no `step` on the fractional ones: a stepped slider snaps to a grid anchored on its opening value
+  const materialFolder = colourFolder.addFolder({ title: 'material' });
+  const mat = c.material;
+  bind(materialFolder, mat, 'gentle', 'colour', { min: 0, max: 2, label: 'gentle below' });
+  bind(materialFolder, mat, 'steep', 'colour', { min: 0.05, max: 3, label: 'steep above' });
+  bind(materialFolder, mat, 'gentleTone', 'colour', { min: 0, max: 1, label: 'gentle tone' });
+  bind(materialFolder, mat, 'steepTone', 'colour', { min: 0, max: 1, label: 'steep tone' });
+  bind(materialFolder, mat, 'reach', 'colour', { min: 0.5, max: 6, label: 'slope reach' });
+  bind(materialFolder, mat, 'drainage', 'colour', { min: 1, max: 400, label: 'drainage (cells)' });
+  bind(materialFolder, mat, 'drainSoft', 'colour', { min: 0.1, max: 4, label: 'drainage soft' });
+  bind(materialFolder, mat, 'drainStrength', 'colour', { min: 0, max: 1, label: 'drainage strength' });
+  bind(materialFolder, mat, 'soften', 'colour', { min: 0, max: 4, label: 'soften (cells)' });
+  const showSource = () => {
+    materialFolder.hidden = c.source !== 'material';
+  };
+  showSource();
+  sourceBinding.on('change', showSource);
   // ramp mode: one rampensau ramp, basins dark to peaks light
   const rampFolder = colourFolder.addFolder({ title: 'ramp' });
   const r = c.ramp;
@@ -1527,6 +1604,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   const readout = pane.addFolder({ title: 'Readout' });
   readout.addBinding(info, 'progress', { readonly: true });
   readout.addBinding(info, 'bands', { readonly: true, multiline: true, rows: 8, label: 'bands low→high' });
+  readout.addBinding(info, 'material', { readonly: true });
   readout.addBinding(info, 'terrain', { readonly: true });
   readout.addBinding(info, 'sky', { readonly: true });
   readout.addBinding(info, 'density', { readonly: true, label: 'density (lattice)' });
@@ -2064,6 +2142,182 @@ function smoothBands(terrain: Terrain, visible: Uint8Array, count: number): Band
     (_, i) => sorted[Math.floor(((i + 1) / count) * sorted.length)] ?? Infinity,
   );
   return bandsOn(terrain, edges, (c) => height[c] / k, (z) => z / k);
+}
+
+/** Material samples per density-1 cell along each axis (see `materialField`). */
+const MATERIAL_RES = 4;
+/**
+ * How sharply drainage favours the steepest way down: each lower neighbour
+ * gets water in proportion to (drop / distance)^this. 1 spreads it like a
+ * sheet; large values send it all down one line, as on a grid (D8), with
+ * gullies stuck to the grid's axes and diagonals. 4 gathers clear lines that
+ * still follow the slope.
+ */
+const DRAIN_EXPONENT = 4;
+
+/**
+ * A terrain's material: per dense column, 0 (the ramp's dark end) to 1 (its
+ * pale end), and the share of in-frame columns that are steep and that are
+ * drainage, for the readout.
+ */
+type Material = { value: Float32Array; steepShare: number; drainShare: number };
+
+/**
+ * The material value (see `config.colour.material`). Everything is worked
+ * out on its own grid, MATERIAL_RES points per density-1 cell over the whole
+ * footprint, whatever the density, from the dense height read back in
+ * density-1 levels; so slope, drainage and the blur measure the same ground
+ * at density 1, 3 or 12, and the bands stay where they are (the density
+ * keeps the composition). Each dense column then reads the grid bilinearly.
+ *
+ * - Slope: central differences over ±`reach` density-1 cells.
+ * - Drainage: every point starts with its own area and, highest first,
+ *   passes all it holds to its lower neighbours (of eight) in proportion to
+ *   (drop / distance)^DRAIN_EXPONENT, so pits and the footprint's edges keep
+ *   theirs. The footprint is wider than the frame, so ground running in from
+ *   off the frame still counts.
+ */
+function materialField(terrain: Terrain, visible: Uint8Array): Material {
+  const { k, grid, height } = terrain;
+  const m = config.colour.material;
+  const R = MATERIAL_RES;
+  const grid1 = (grid - 1) / k;
+  const side = Math.round(grid1 * R) + 1;
+  const n = side * side;
+  /** Dense height at density-1 position (fx, fy), in density-1 levels. */
+  const heightAt = (fx: number, fy: number): number => {
+    const x = Math.min(grid - 1, fx * k);
+    const y = Math.min(grid - 1, fy * k);
+    const x0 = Math.min(grid - 2, Math.floor(x));
+    const y0 = Math.min(grid - 2, Math.floor(y));
+    const ax = x - x0;
+    const ay = y - y0;
+    const i = x0 + grid * y0;
+    const h =
+      (height[i] * (1 - ax) + height[i + 1] * ax) * (1 - ay) +
+      (height[i + grid] * (1 - ax) + height[i + grid + 1] * ax) * ay;
+    return h / k;
+  };
+  const h = new Float32Array(n);
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) h[x + side * y] = heightAt(x / R, y / R);
+  const at = (x: number, y: number) =>
+    h[Math.min(side - 1, Math.max(0, x)) + side * Math.min(side - 1, Math.max(0, y))];
+
+  // slope in levels per density-1 cell
+  const reach = Math.max(1, Math.round(m.reach * R));
+  const steepness = new Float32Array(n);
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const gx = (at(x + reach, y) - at(x - reach, y)) / ((2 * reach) / R);
+      const gy = (at(x, y + reach) - at(x, y - reach)) / ((2 * reach) / R);
+      steepness[x + side * y] = smoothstep(m.gentle, Math.max(m.gentle + 1e-3, m.steep), Math.hypot(gx, gy));
+    }
+  }
+
+  // drainage, in density-1 cells of uphill area
+  const area = new Float64Array(n).fill(1 / (R * R));
+  const order = Uint32Array.from({ length: n }, (_, i) => i).sort((a, b) => h[b] - h[a] || a - b);
+  const NX = [1, -1, 0, 0, 1, 1, -1, -1];
+  const NY = [0, 0, 1, -1, 1, -1, 1, -1];
+  const weight = new Float64Array(8);
+  for (const i of order) {
+    const x = i % side;
+    const y = (i - x) / side;
+    let total = 0;
+    for (let d = 0; d < 8; d++) {
+      const nx = x + NX[d];
+      const ny = y + NY[d];
+      weight[d] = 0;
+      if (nx < 0 || ny < 0 || nx >= side || ny >= side) continue;
+      const drop = h[i] - h[nx + side * ny];
+      if (drop <= 0) continue;
+      weight[d] = (drop / (d < 4 ? 1 : Math.SQRT2)) ** DRAIN_EXPONENT;
+      total += weight[d];
+    }
+    if (total === 0) continue;
+    for (let d = 0; d < 8; d++) {
+      if (weight[d] > 0) area[x + NX[d] + side * (y + NY[d])] += (area[i] * weight[d]) / total;
+    }
+  }
+  const mid = Math.log2(Math.max(1e-6, m.drainage));
+  const soft = Math.max(1e-3, m.drainSoft);
+  const value = new Float32Array(n);
+  const drained = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const base = m.gentleTone + (m.steepTone - m.gentleTone) * steepness[i];
+    drained[i] = smoothstep(mid - soft, mid + soft, Math.log2(area[i]));
+    value[i] = base + (1 - base) * m.drainStrength * drained[i];
+  }
+  const soft1 = Math.round(m.soften * R);
+  if (soft1 > 0) for (let pass = 0; pass < 2; pass++) boxBlur(value, side, soft1);
+
+  // each dense column reads the grid bilinearly
+  const out = new Float32Array(grid * grid);
+  let inFrame = 0;
+  let steep = 0;
+  let drain = 0;
+  const read = (f: Float32Array, gx: number, gy: number) => {
+    const x0 = Math.min(side - 2, Math.floor(gx));
+    const y0 = Math.min(side - 2, Math.floor(gy));
+    const ax = gx - x0;
+    const ay = gy - y0;
+    const j = x0 + side * y0;
+    return (
+      (f[j] * (1 - ax) + f[j + 1] * ax) * (1 - ay) + (f[j + side] * (1 - ax) + f[j + side + 1] * ax) * ay
+    );
+  };
+  for (let y = 0; y < grid; y++) {
+    const gy = Math.min(side - 1, (y / k) * R);
+    for (let x = 0; x < grid; x++) {
+      const gx = Math.min(side - 1, (x / k) * R);
+      const c = x + grid * y;
+      out[c] = Math.min(1, Math.max(0, read(value, gx, gy)));
+      if (visible[c] !== 1) continue;
+      inFrame++;
+      if (read(steepness, gx, gy) > 0.5) steep++;
+      if (read(drained, gx, gy) > 0.5) drain++;
+    }
+  }
+  return { value: out, steepShare: steep / (inFrame || 1), drainShare: drain / (inFrame || 1) };
+}
+
+/** A separable box blur of radius `r` samples over a side × side field, in place, edges clamped. */
+function boxBlur(f: Float32Array, side: number, r: number) {
+  const line = new Float32Array(side);
+  const width = 2 * r + 1;
+  for (let pass = 0; pass < 2; pass++) {
+    const step = pass === 0 ? 1 : side;
+    const next = pass === 0 ? side : 1;
+    for (let l = 0; l < side; l++) {
+      const o = l * next;
+      for (let i = 0; i < side; i++) line[i] = f[o + i * step];
+      let sum = 0;
+      for (let i = -r; i <= r; i++) sum += line[Math.min(side - 1, Math.max(0, i))];
+      for (let i = 0; i < side; i++) {
+        f[o + i * step] = sum / width;
+        sum += line[Math.min(side - 1, i + r + 1)] - line[Math.max(0, i - r)];
+      }
+    }
+  }
+}
+
+/**
+ * Bands by material, for `count` colours: a column's band is its material
+ * value's share of the ramp, the same for its top and every riser cell and
+ * ground wall under it (a wall is a step face, steep ground itself, and
+ * reads as its column). `topHeight` returns the material value, so `at`
+ * of it is the band.
+ */
+function materialBands(material: Material, terrain: Terrain, count: number): Bands {
+  const { grid } = terrain;
+  const { value } = material;
+  const at = (v: number) => Math.min(count - 1, Math.max(0, Math.floor(v * count)));
+  return {
+    of: ({ x, y }) => at(value[x + grid * y]),
+    at,
+    topHeight: (c) => value[c],
+    levelHeight: () => 0,
+  };
 }
 
 function bandsOn(
@@ -2646,7 +2900,7 @@ function* drawGround(
 }
 
 /** The ground coloured by band: the terrain's bands and each band's ground shade (see `terrainOf`). */
-type GroundBands = { bands: Bands; colors: Color[] };
+type GroundBands = { bands: Bands; colors: Color[]; wallsByColumn?: boolean };
 
 /**
  * Per buffer pixel, the ground sample that won it: which face (0 none, else
@@ -2749,12 +3003,13 @@ function shadeGroundByBand(t: PixelTarget, g: GroundScratch, terrain: Terrain, p
   const { width: W, pix } = t;
   const ramps = paint.colors.map(rampOf);
   const { at, levelHeight } = paint.bands;
+  const byColumn = paint.wallsByColumn === true;
   const mid = (terrain.levels - 1) / 2;
   const { face, na, nb, band } = g;
   for (let i = 0; i < face.length; i++) {
     const f = face[i];
     if (!f) continue;
-    const ramp = ramps[f === 1 ? band[i] : at(levelHeight(nb[i] / 9 + mid))];
+    const ramp = ramps[f === 1 || byColumn ? band[i] : at(levelHeight(nb[i] / 9 + mid))];
     const grain = noise(na[i], nb[i]);
     const ix = i % W;
     const iy = (i - ix) / W;
