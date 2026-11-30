@@ -81,7 +81,11 @@ import type { Node3, Rng, Walker3 } from '../nalee-3d';
  * their own, so slopes read as streaked scree down the fall line
  * (`config.colour.streaks`; amount 0 is the look before). Last, distant
  * terrain fades toward the sky colour by its depth, as far ridges do in haze
- * (`config.colour.haze`; amount 0 is the look before).
+ * (`config.colour.haze`; amount 0 is the look before). Before the haze,
+ * slopes take a broad hillshade and the terrain casts soft shadows from a low
+ * sun, with one broad shadow band across it, darkening and cooling a little
+ * as the photo's shade does (`config.colour.shadow`; the `subtle` slope shade
+ * and both strengths 0 are the look before).
  *
  * The high-density fork of `serac-pipes.ts`: it opens at density 3 with one
  * canvas pixel per buffer pixel (pipes ~1.7 px across, the weave), keeps the
@@ -184,6 +188,41 @@ function presetOf(ramp: RampPreset): RampPresetName {
   const names = Object.keys(RAMP_PRESETS) as Exclude<RampPresetName, 'custom'>[];
   const keys = Object.keys(RAMP_PRESETS.muted) as (keyof RampPreset)[];
   return names.find((name) => keys.every((k) => RAMP_PRESETS[name][k] === ramp[k])) ?? 'custom';
+}
+
+/** A named set of slope-shade values, or `custom` once any of them is moved off every preset. */
+type ShadePresetName = 'broad' | 'subtle' | 'custom';
+
+/**
+ * The hillshade's values (see `hillshade`): reach in density-1 cells, full-shade
+ * slope, steps, L per step, and whether its light turns with the cast shadow's sun.
+ */
+type ShadePreset = {
+  shadeReach: number;
+  shadeFull: number;
+  shadeSteps: number;
+  shadeStep: number;
+  shadeSun: boolean;
+};
+
+/**
+ * `subtle` is the hillshade as it was: slopes read over ±2 cells, ±0.06 L in
+ * all, lit from the engine's own light. `broad` reads them over ±5 cells, so
+ * whole flanks shade as one rather than each knoll, spans ±0.15 L, so a flank
+ * turned from the light reads as in shade, as in the reference photograph,
+ * and is lit from the cast shadow's sun (`config.colour.shadow.sun`), so
+ * slope shade and cast shadow agree.
+ */
+const SHADE_PRESETS: Record<Exclude<ShadePresetName, 'custom'>, ShadePreset> = {
+  broad: { shadeReach: 5, shadeFull: 0.6, shadeSteps: 6, shadeStep: 0.025, shadeSun: true },
+  subtle: { shadeReach: 2, shadeFull: 0.5, shadeSteps: 3, shadeStep: 0.02, shadeSun: false },
+};
+
+/** The shade preset whose every value `c` holds, or `custom`. */
+function shadePresetOf(c: ShadePreset): ShadePresetName {
+  const names = Object.keys(SHADE_PRESETS) as Exclude<ShadePresetName, 'custom'>[];
+  const keys = Object.keys(SHADE_PRESETS.broad) as (keyof ShadePreset)[];
+  return names.find((name) => keys.every((k) => SHADE_PRESETS[name][k] === c[k])) ?? 'custom';
 }
 
 /** The cream of the reference photograph's sky: the mean of its sky pixels, OKLCH L 0.91, C 0.026, h 79. */
@@ -327,13 +366,43 @@ const config = {
      */
     darken: 0.12,
     minL: 0.3,
-    /** Hillshade: gradient reach in cells, so slopes are read at hill scale, not cell noise. */
-    shadeReach: 2,
-    /** Slope (levels per cell) toward or away from the light that gets the full shift. */
-    shadeFull: 0.5,
-    /** Steps either side of flat, and the OKLCH lightness of one step (±0.06 L in all). */
-    shadeSteps: 3,
-    shadeStep: 0.02,
+    /**
+     * Hillshade (see `SHADE_PRESETS`): `shadeReach` is the gradient reach in
+     * cells, so slopes are read at hill scale, not cell noise; `shadeFull` the
+     * slope (levels per cell) toward or away from the light that gets the full
+     * shift; `shadeSteps` the steps either side of flat and `shadeStep` the
+     * OKLCH lightness of one; `shadeSun` lights it from the shadow's sun, not
+     * the engine's light. `shadePreset` names the preset they match.
+     */
+    shadePreset: 'broad' as ShadePresetName,
+    ...SHADE_PRESETS.broad,
+    /**
+     * Cast shadow, a pass over the finished buffer before the haze (so far
+     * shadows fade with distance). A sun `sun` degrees round from the engine's
+     * own light (0: shadows fall where the engine already shades; 90, the
+     * default, a side light that leaves whole flanks in shade) and `height`
+     * degrees up; a point is in shade when the terrain toward the sun, within
+     * `reach` density-1 cells, rises above the sun's line. `softness` is the
+     * penumbra as a slope (levels per cell) either side of the sun's: wide
+     * and soft at 0.3, hard near 0. A slope turned from the sun more steeply
+     * than its height shades itself, so whole flanks go dark. Shade multiplies
+     * each pixel down by up to `strength` (ratios between pipes and ground
+     * hold, so they stay apart) and keeps a little more of its blue and green
+     * by `cool`, as the photo's shadows cool. `band` adds one broad soft
+     * shadow across the terrain, as a passing cloud's: a low-frequency seeded
+     * stripe `width` cells across, running `angle` degrees from the x axis
+     * (0 runs down-right on screen), darkening by up to its own `strength`.
+     * Both strengths 0 skip the pass: the look before.
+     */
+    shadow: {
+      strength: 0.45,
+      sun: 90,
+      height: 24,
+      softness: 0.25,
+      reach: 24,
+      cool: 0.1,
+      band: { strength: 0.15, width: 10, angle: 0 },
+    },
     /**
      * Streaks: every stroke's colour is moved by its own small, fixed amount,
      * the same all along the stroke, so neighbouring strokes differ and the
@@ -701,10 +770,14 @@ const DEFAULTS = structuredClone(config);
  * so they now land on the `muted` ones, and the sky starts at the cream.
  * v6 added `colour.streaks`; an older store is read once the same way, and
  * its strokes take the new default streaks. v7 added `colour.haze`; an older
- * store is read once the same way, and takes the new default haze.
+ * store is read once the same way, and takes the new default haze. v8
+ * added `colour.shadow` and `colour.shadePreset`, and the hillshade's
+ * defaults moved to the `broad` preset; an older store is read once the same
+ * way, and takes the new default shadow and slope shade.
  */
-const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v7';
+const STORAGE_KEY = 'sketchbook-ssam:serac-pipes-dense:v8';
 const OLD_STORAGE_KEYS = [
+  'sketchbook-ssam:serac-pipes-dense:v7',
   'sketchbook-ssam:serac-pipes-dense:v6',
   'sketchbook-ssam:serac-pipes-dense:v5',
   'sketchbook-ssam:serac-pipes-dense:v4',
@@ -990,6 +1063,10 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
     info.groundShows = groundZ ? groundShowing(target.zb, groundZ) : 'ground off';
     enter('edges');
     shadeEdges(target);
+    enter('shadow');
+    const { strength, cool, band } = config.colour.shadow;
+    // before the haze, so far shadows fade with distance; both strengths 0 is the look before
+    if (strength > 0 || band.strength > 0) shadeOver(target, terrain, shadeField(terrain, config.seed), cool);
     enter('haze');
     const { amount, start } = config.colour.haze;
     if (amount > 0) hazeOver(target, backColor, amount, start);
@@ -1000,7 +1077,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   type Stage = 'terrain' | 'view' | 'strokes' | 'colour' | 'draw';
   const order: Stage[] = ['terrain', 'view', 'strokes', 'colour', 'draw'];
   /** The draw stage's parts, timed apart. */
-  const DRAW_PARTS = ['clear', 'ground', 'pipes', 'edges', 'haze', 'present'];
+  const DRAW_PARTS = ['clear', 'ground', 'pipes', 'edges', 'shadow', 'haze', 'present'];
   const work: Record<Stage, () => Work> = {
     terrain: buildTerrainStage,
     view: buildViewStage,
@@ -1298,10 +1375,53 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   PICO8_NAMES.forEach((name, i) => bind(excludeFolder, c.exclude, name, 'colour', { label: `${i} ${name}` }));
   bind(colourFolder, c, 'darken', 'colour', { min: 0, max: 0.5, step: 0.01, label: 'terrain darken' });
   bind(colourFolder, c, 'minL', 'colour', { min: 0, max: 0.9, step: 0.01, label: 'terrain floor L' });
-  bind(colourFolder, c, 'shadeSteps', 'colour', { min: 0, max: 6, step: 1, label: 'shade steps' });
-  bind(colourFolder, c, 'shadeStep', 'colour', { min: 0, max: 0.08, step: 0.005, label: 'shade per step' });
-  bind(colourFolder, c, 'shadeFull', 'colour', { min: 0.05, max: 2, step: 0.05, label: 'full-shade slope' });
-  bind(colourFolder, c, 'shadeReach', 'colour', { min: 1, max: 8, step: 1, label: 'shade reach' });
+  // slope shade: a preset writes its values into the sliders under it, as the ramp's does
+  const shadeFolder = colourFolder.addFolder({ title: 'slope shade' });
+  c.shadePreset = shadePresetOf(c);
+  shadeFolder
+    .addBinding(c, 'shadePreset', {
+      options: { 'broad (photo)': 'broad', 'subtle (before)': 'subtle', custom: 'custom' },
+      label: 'preset',
+    })
+    .on('change', () => {
+      if (muted || c.shadePreset === 'custom') return;
+      Object.assign(c, SHADE_PRESETS[c.shadePreset]);
+      refresh();
+      start('colour');
+      saveStored();
+    });
+  // the fractional ones have no `step`, so a preset's values are not snapped off it
+  const bindShade = (key: string, opts: Options) =>
+    bind(shadeFolder, c, key, 'colour', opts).on('change', () => {
+      if (muted) return;
+      c.shadePreset = shadePresetOf(c);
+      refresh();
+    });
+  bindShade('shadeSteps', { min: 0, max: 12, step: 1, label: 'shade steps' });
+  bindShade('shadeStep', { min: 0, max: 0.08, label: 'shade per step' });
+  bindShade('shadeFull', { min: 0.05, max: 2, label: 'full-shade slope' });
+  bindShade('shadeReach', { min: 1, max: 12, step: 1, label: 'shade reach' });
+  bindShade('shadeSun', { label: 'lit by sun' });
+  // cast shadow and band: draw-only, so moving them never rebuilds the strokes
+  const shadowFolder = colourFolder.addFolder({ title: 'shadow' });
+  const sh = c.shadow;
+  bind(shadowFolder, sh, 'strength', 'draw', { min: 0, max: 0.8 });
+  // the sun also lights the slope shade when it follows the sun, so it rebuilds the colours then
+  shadowFolder
+    .addBinding(sh, 'sun', { min: -180, max: 180, label: 'sun turn °' })
+    .on('change', (ev: { last?: boolean }) => {
+      if (muted || ev.last === false) return;
+      start(c.shadeSun ? 'colour' : 'draw');
+      saveStored();
+    });
+  bind(shadowFolder, sh, 'height', 'draw', { min: 2, max: 80, label: 'sun height °' });
+  bind(shadowFolder, sh, 'softness', 'draw', { min: 0, max: 1 });
+  bind(shadowFolder, sh, 'reach', 'draw', { min: 2, max: 60, label: 'reach (cells)' });
+  bind(shadowFolder, sh, 'cool', 'draw', { min: 0, max: 0.5 });
+  const bandFolder = shadowFolder.addFolder({ title: 'band' });
+  bind(bandFolder, sh.band, 'strength', 'draw', { min: 0, max: 0.6 });
+  bind(bandFolder, sh.band, 'width', 'draw', { min: 2, max: 40, label: 'width (cells)' });
+  bind(bandFolder, sh.band, 'angle', 'draw', { min: -90, max: 90, label: 'angle °' });
   // no `step`: a stepped slider snaps to a grid anchored on its opening value (see the ramp sliders)
   const streakFolder = colourFolder.addFolder({ title: 'streaks' });
   bind(streakFolder, c.streaks, 'amount', 'colour', { min: 0, max: 0.4, label: 'lightness ±' });
@@ -1922,7 +2042,8 @@ const LIGHT: [number, number] = (() => {
 function hillshade(terrain: Terrain): Int8Array {
   const { grid } = terrain;
   const out = new Int8Array(grid * grid);
-  const { shadeFull: full, shadeSteps: steps } = config.colour;
+  const { shadeFull: full, shadeSteps: steps, shadeSun } = config.colour;
+  const [lx, ly] = shadeSun ? sunDirection() : LIGHT;
   // reach is in density-1 cells; the slope it reads is levels per cell, the same at any density
   const reach = Math.max(1, Math.round(config.colour.shadeReach * terrain.k));
   const h = (x: number, y: number) =>
@@ -1932,7 +2053,7 @@ function hillshade(terrain: Terrain): Int8Array {
       const gx = (h(x + reach, y) - h(x - reach, y)) / (2 * reach);
       const gy = (h(x, y + reach) - h(x, y - reach)) / (2 * reach);
       // the ground faces down its gradient: toward −g
-      const facing = -(gx * LIGHT[0] + gy * LIGHT[1]) / full;
+      const facing = -(gx * lx + gy * ly) / full;
       out[x + grid * y] = Math.round(Math.max(-1, Math.min(1, facing)) * steps);
     }
   }
@@ -2280,6 +2401,137 @@ function hazeOver(t: PixelTarget, sky: Color, amount: number, start: number) {
     const g = (p >> 8) & 255;
     const b = (p >> 16) & 255;
     pix[i] = rgb(r + (sr - r) * w + 0.5, g + (sg - g) * w + 0.5, b + (sb - b) * w + 0.5);
+  }
+}
+
+/**
+ * Per point of a coarse grid over the columns (`stride` dense columns apart,
+ * about three per density-1 cell), how much of the shade it takes, 0–1: the
+ * cast shadow and the band, combined as two layers of shade (1 − (1−a)(1−b)).
+ *
+ * Cast shadow: from the point, march toward the sun over the continuous height
+ * field in steps of half a density-1 cell, out to `reach`, keeping the
+ * steepest rise seen (height gained over distance, levels per cell: one level
+ * is one cell in world space). The point is lit while that horizon stays under
+ * the sun's slope tan(height) and shaded once it is above, the change spread
+ * over ±`softness` of slope: a near ridge gives a sharp edge, a far one a
+ * wide soft one, as a sun of some size does. Heights and distances are dense
+ * levels and cells, so slopes, and the shadows, are the same at any density.
+ *
+ * Band: value noise read across a stripe direction (`width` density-1 cells
+ * per noise cell) and slowly along it (eight times longer), offset per seed by
+ * a hash, so it is a soft stripe or two across the frame, never a draw from a
+ * seeded stream; only its upper part shades (smoothstep 0.5–0.7).
+ */
+type ShadeField = { field: Float32Array; side: number; stride: number };
+
+/** The shadow's sun in the ground plane: the engine's light turned `sun` degrees (unit, toward the sun). */
+function sunDirection(): [number, number] {
+  const a = (config.colour.shadow.sun * Math.PI) / 180;
+  const [lx, ly] = LIGHT;
+  return [lx * Math.cos(a) - ly * Math.sin(a), lx * Math.sin(a) + ly * Math.cos(a)];
+}
+
+function shadeField(terrain: Terrain, seed: string): ShadeField {
+  const { grid, k, height } = terrain;
+  const { strength, sun, height: elevation, softness, reach, band } = config.colour.shadow;
+  const stride = Math.max(1, Math.round(k / 3));
+  const side = Math.ceil((grid - 1) / stride) + 1;
+  const field = new Float32Array(side * side);
+  const [dx, dy] = sunDirection();
+  const tanSun = Math.tan((elevation * Math.PI) / 180);
+  const soft = Math.max(1e-3, softness);
+  const step = 0.5 * k;
+  const steps = Math.max(1, Math.round(reach / 0.5));
+  /** Continuous height at a fractional column, or NaN off the grid. */
+  const heightAt = (x: number, y: number): number => {
+    if (x < 0 || y < 0 || x > grid - 1 || y > grid - 1) return NaN;
+    const x0 = Math.min(grid - 2, Math.floor(x));
+    const y0 = Math.min(grid - 2, Math.floor(y));
+    const fx = x - x0;
+    const fy = y - y0;
+    const i = x0 + grid * y0;
+    return (
+      (height[i] * (1 - fx) + height[i + 1] * fx) * (1 - fy) +
+      (height[i + grid] * (1 - fx) + height[i + grid + 1] * fx) * fy
+    );
+  };
+  const seedHash = hashString(seed);
+  const off = (salt: number) => (mix32(seedHash ^ salt) / 2 ** 32) * 997;
+  const [bx, by] = [off(0x61), off(0x62)];
+  const ba = (band.angle * Math.PI) / 180;
+  const [bc, bs] = [Math.cos(ba), Math.sin(ba)];
+  for (let gy = 0; gy < side; gy++) {
+    for (let gx = 0; gx < side; gx++) {
+      const x = Math.min(grid - 1, gx * stride);
+      const y = Math.min(grid - 1, gy * stride);
+      let cast = 0;
+      if (strength > 0) {
+        const h0 = heightAt(x, y);
+        let horizon = -Infinity;
+        for (let s = 1; s <= steps; s++) {
+          const t = s * step;
+          const h = heightAt(x + dx * t, y + dy * t);
+          if (Number.isNaN(h)) break;
+          const rise = (h - h0) / t;
+          if (rise > horizon) horizon = rise;
+        }
+        cast = strength * smoothstep(tanSun - soft, tanSun + soft, horizon);
+      }
+      let striped = 0;
+      if (band.strength > 0) {
+        // density-1 cells, so the band keeps its place and size at any density
+        const ux = x / k;
+        const uy = y / k;
+        const along = ux * bc + uy * bs;
+        const across = -ux * bs + uy * bc;
+        striped = band.strength * smoothstep(0.5, 0.7, noise(across / band.width + bx, along / (8 * band.width) + by));
+      }
+      field[gx + side * gy] = 1 - (1 - cast) * (1 - striped);
+    }
+  }
+  return { field, side, stride };
+}
+
+/**
+ * Shades every drawn pixel by the shade field at the ground point under it.
+ * The pixel's world position comes back from its screen position and its
+ * engine depth: with u = (x − y)/√2 and v = (x + y)/√2, the engine puts the
+ * pixel at s = v·sin − z·cos down the screen and depth d = v·cos + z·sin, so
+ * v = s·sin + d·cos. The field is read bilinearly there, and the pixel is
+ * multiplied by 1 − shade, keeping `cool` more of its blue and 0.4 × `cool`
+ * more of its green, so shade darkens and cools a little but never turns violet.
+ */
+function shadeOver(t: PixelTarget, terrain: Terrain, shade: ShadeField, cool: number) {
+  const { width: W, zb, pix, originX, originY, scale } = t;
+  const { field, side, stride } = shade;
+  const mid = (terrain.grid - 1) / 2;
+  const max = side - 1;
+  for (let i = 0; i < zb.length; i++) {
+    const d = zb[i];
+    if (d < -1e8) continue;
+    const ix = i % W;
+    const iy = (i - ix) / W;
+    const u = (ix + 0.5 - originX) / scale;
+    const s = (iy + 0.5 - originY) / scale;
+    const v = s * SIN + d * COS;
+    const fx = Math.max(0, Math.min(max, ((u + v) / R2 + mid) / stride));
+    const fy = Math.max(0, Math.min(max, ((v - u) / R2 + mid) / stride));
+    const x0 = Math.min(max - 1, Math.floor(fx));
+    const y0 = Math.min(max - 1, Math.floor(fy));
+    const ax = fx - x0;
+    const ay = fy - y0;
+    const j = x0 + side * y0;
+    const k =
+      (field[j] * (1 - ax) + field[j + 1] * ax) * (1 - ay) +
+      (field[j + side] * (1 - ax) + field[j + side + 1] * ax) * ay;
+    if (k <= 0) continue;
+    const p = pix[i];
+    pix[i] = rgb(
+      (p & 255) * (1 - k) + 0.5,
+      ((p >> 8) & 255) * (1 - k * (1 - 0.4 * cool)) + 0.5,
+      ((p >> 16) & 255) * (1 - k * (1 - cool)) + 0.5,
+    );
   }
 }
 
