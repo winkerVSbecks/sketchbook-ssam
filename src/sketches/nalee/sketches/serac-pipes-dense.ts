@@ -395,7 +395,7 @@ const config = {
      * Both strengths 0 skip the pass: the look before.
      */
     shadow: {
-      strength: 0.45,
+      strength: 0.35,
       sun: 90,
       height: 24,
       softness: 0.25,
