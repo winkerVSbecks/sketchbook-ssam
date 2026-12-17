@@ -1,31 +1,40 @@
 /**
- * Fields of Punjab: farmland from straight above. One tilted lattice covers the
- * canvas; `layout.ts` cuts it into plots and each plot is filled by its own
- * Nalee system (`fills.ts`), seeded by the plot's own place so that no plot
- * depends on another.
+ * Fields of Punjab: farmland from straight above. Drag it to see more.
+ * One tilted lattice covers the land; `layout.ts` cuts it into plots, a canvas of
+ * it at a time, and `land.ts` sets those side by side.
  *
- * Under its lines each plot is solid in a deeper shade of their colour, so bare
- * dirt shows only in the bunds and along the ways.
- *
- * Roads are filled too, by finer lines that keep turning. Laneways are too narrow.
+ * Each plot is filled by its own Nalee system (`fills.ts`), seeded by the plot's
+ * place, so it looks the same however it came into view. Under its lines each
+ * plot is solid in a deeper shade of their colour, so bare dirt shows only in the
+ * bunds and along the ways. Roads are filled too, by finer lines that keep
+ * turning. Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
- * `panel.ts` changes the seed and turns the grow-in on and off while it runs.
+ * `panel.ts` changes the seed, turns the grow-in on and off and moves the view.
  */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
-import Random from 'canvas-sketch-util/random';
-import eases from 'eases';
+import { attachPointer, clamp } from '../../ui';
+import type { PointerTarget, Pt } from '../../ui';
 import type { DomainToWorld } from '../nalee';
-import { buildFill, plotFillSpec, roadStretches } from './fills';
-import type { Fill, FillLine } from './fills';
-import { createFieldLayout, createTiltedLattice, plotPolygon } from './layout';
-import type { LatticeRect, Plot } from './layout';
-import { createOverlays, wayGrownAt } from './overlays';
+import { createLand } from './land';
+import type { LandTile } from './land';
+import { createTiltedLattice } from './layout';
+import { createOverlays } from './overlays';
+import type { Overlays } from './overlays';
 import { createPanel } from './panel';
 import type { PanelParams } from './panel';
+import {
+  boundsOf,
+  buildNow,
+  createFillWorkers,
+  drawPatch,
+  overlap,
+  plotPatches,
+  roadPatches,
+} from './patches';
+import type { Bounds, FillWorkers, Patch } from './patches';
 import { fieldPalette, overlayPalette } from './palette';
-import type { PlotColors } from './palette';
 
 /** The seed the panel starts from. */
 const SEED = 'punjab';
@@ -38,8 +47,13 @@ const TILT = 35;
  * this lattice, so it sets their size.
  */
 const PLAN_CELL = 4;
-/** Plots closer than this, in plan cells, count as neighbours: wider than a laneway. */
-const NEIGHBOUR_GAP = 3;
+/**
+ * How far the view moves from where it starts, in canvases each way: 2 gives land
+ * five canvases across. The land itself goes on, so no bare edge ever shows.
+ */
+const PAN_REACH = 2;
+/** Plots this close outside the view, in canvas units, have their lines built ahead. */
+const READY_MARGIN = 400;
 /** How much is planted, 0 to 1: the share of boundary stretches and plot corners with trees or bushes. */
 const PLANTING_DENSITY = 0.06;
 /** Switch a layer off here. A plant's shadow goes with it. */
@@ -52,228 +66,160 @@ const LAYERS = {
 
 /** The picture is finished at this playhead and holds for the rest of the loop. */
 const GROWN_AT = 0.7;
-/** Share of the growing time that one plot takes; the rest staggers the plots. */
-const PLOT_SPAN = 0.45;
-/** How far a plot's solid colour stays clear of its edge, in plan cells. */
-const UNDERLAY_INSET = 0.5;
-/** Share of the growing time that a plot's underlay takes to come up, ahead of its lines. */
-const UNDERLAY_SPAN = 0.12;
+/** Room for a tree and its shadow, in plan cells: plants this far off may reach into view. */
+const PLANT_REACH = 8;
 
-/** Whether only a bund or a laneway lies between two plots. */
-const areNeighbours = (a: LatticeRect, b: LatticeRect) =>
-  a.x < b.x + b.w + NEIGHBOUR_GAP &&
-  b.x < a.x + a.w + NEIGHBOUR_GAP &&
-  a.y < b.y + b.h + NEIGHBOUR_GAP &&
-  b.y < a.y + a.h + NEIGHBOUR_GAP;
-
-/**
- * Picks each plot's colours among those its neighbours of the same kind use
- * least, so plots side by side stay apart.
- */
-function colorPlots(plots: Plot[], seed: string): PlotColors[] {
-  const rng = Random.createRandom(seed);
-  const picked: PlotColors[] = [];
-  plots.forEach((plot) => {
-    const options = fieldPalette.plots[plot.kind];
-    const taken = picked.filter((_, i) => areNeighbours(plot, plots[i]));
-    const uses = options.map((option) => taken.filter((other) => other === option).length);
-    const fewest = Math.min(...uses);
-    picked.push(rng.pick(options.filter((_, i) => uses[i] === fewest)));
-  });
-  return picked;
+/** A tile of land with all that is drawn on it. */
+interface SceneTile {
+  plots: Patch[];
+  roads: Patch[];
+  overlays: Overlays;
 }
 
-/** Makes a plot's outline the current path. */
-function traceOutline(context: CanvasRenderingContext2D, outline: Point[]) {
-  context.beginPath();
-  outline.forEach(([x, y]) => context.lineTo(x, y));
-  context.closePath();
+/** What is drawn within some bounds. */
+interface Content {
+  tiles: SceneTile[];
+  plots: Patch[];
+  roads: Patch[];
 }
 
-/** A plot or a stretch of road with its lines, ready to draw at any growth. */
-interface Patch extends LatticeRect {
-  fill: Fill;
-  /** The finished lines, one path for each colour. */
-  paths: { color: string; path: Path2D }[];
-  /** Solid beneath the lines; a road's is drawn by its overlay. */
-  underlay?: string;
-  /** Furrows run past the underlay's edge, and are clipped to it. */
-  clipped: boolean;
-  /** Growth at which it starts, and how much growth it takes. */
-  delay: number;
-  span: number;
+interface Scene {
+  /**
+   * Draws what the view holds at `pan`, at a growth of 0 to 1. Returns whether all
+   * of it, and the land around it, is built.
+   */
+  draw(growth: number, pan: Pt): boolean;
+  /** Builds all that shows at `pan` before returning. */
+  finish(pan: Pt): void;
 }
 
-function tracePoints(path: Path2D, { points }: FillLine) {
-  path.moveTo(points[0], points[1]);
-  // A walker boxed in at birth has one node: a hair of length makes the caps draw a dot.
-  if (points.length === 2) path.lineTo(points[0] + 0.0025, points[1]);
-  for (let i = 2; i < points.length; i += 2) path.lineTo(points[i], points[i + 1]);
-}
+const missingIn = ({ plots, roads }: Content) => [...plots, ...roads].filter(({ fill }) => !fill);
 
-function createPaths({ lines }: Fill): Patch['paths'] {
-  const paths = new Map<string, Path2D>();
-  lines.forEach((line) => {
-    const path = paths.get(line.color) ?? new Path2D();
-    paths.set(line.color, path);
-    tracePoints(path, line);
-  });
-  return [...paths].map(([color, path]) => ({ color, path }));
-}
-
-/** Draws each line up to `progress` of its length. Expects the context in plan cells. */
-function drawLines(context: CanvasRenderingContext2D, { fill, paths }: Patch, progress: number) {
-  if (progress <= 0) return;
-  context.lineWidth = fill.lineWidth;
-  context.lineCap = 'round';
-  context.lineJoin = 'round';
-
-  if (progress === 1) {
-    context.setLineDash([]);
-    paths.forEach(({ color, path }) => {
-      context.strokeStyle = color;
-      context.stroke(path);
-    });
-    return;
-  }
-  fill.lines.forEach((line) => {
-    const path = new Path2D();
-    tracePoints(path, line);
-    const length = Math.max(1, line.length);
-    context.strokeStyle = line.color;
-    context.setLineDash([length * progress, length * 2]);
-    context.stroke(path);
-  });
-}
-
-/** Moves the context's origin to a patch's corner and its axes onto the plan's, in plan cells. */
-function enterPatch(context: CanvasRenderingContext2D, { x, y }: Patch, toWorld: DomainToWorld) {
-  const [originX, originY] = toWorld(x, y);
-  const [rightX, rightY] = toWorld(x + 1, y);
-  const [downX, downY] = toWorld(x, y + 1);
-  context.transform(
-    rightX - originX,
-    rightY - originY,
-    downX - originX,
-    downY - originY,
-    originX,
-    originY,
-  );
-}
-
-function drawPatch(
-  context: CanvasRenderingContext2D,
-  patch: Patch,
-  toWorld: DomainToWorld,
-  growth: number,
-) {
-  const { w, h, underlay, clipped, delay, span } = patch;
-  context.save();
-  enterPatch(context, patch, toWorld);
-  if (underlay) {
-    traceOutline(context, plotPolygon({ x: 0, y: 0, w, h }, UNDERLAY_INSET));
-    context.globalAlpha = eases.sineInOut(progressOf(growth, delay, UNDERLAY_SPAN));
-    context.fillStyle = underlay;
-    context.fill();
-    context.globalAlpha = 1;
-    if (clipped) context.clip();
-  }
-  drawLines(context, patch, eases.sineInOut(progressOf(growth, delay, span)));
-  context.restore();
-}
-
-const progressOf = (growth: number, delay: number, span: number) =>
-  Math.min(1, Math.max(0, (growth - delay) / span));
-
-/** Builds the picture from a seed; the function it returns draws it at a growth of 0 to 1. */
-function createScene(props: SketchProps, seed: string): (growth: number) => void {
-  const { context, width, height } = props;
+function createScene(props: SketchProps, seed: string, workers: FillWorkers): Scene {
+  const { context, width, height, pixelRatio } = props;
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
-  const layout = createFieldLayout({
-    seed,
-    cols,
-    rows,
-    plantingDensity: PLANTING_DENSITY,
-  });
-  const { plots, ways } = layout;
-  const plotColors = colorPlots(plots, seed);
+  const toLattice = (x: number, y: number): Point => {
+    const [originX, originY] = toWorld(0, 0);
+    const [u, v] = [(x - originX) / PLAN_CELL, (y - originY) / PLAN_CELL];
+    return [u * Math.cos(tilt) + v * Math.sin(tilt), v * Math.cos(tilt) - u * Math.sin(tilt)];
+  };
+  const land = createLand({ seed, cols, rows, plantingDensity: PLANTING_DENSITY });
 
-  const inView = ({ x, y, w, h }: LatticeRect) => {
-    const corners = plotPolygon({ x, y, w, h }, 0).map(([cornerX, cornerY]) =>
-      toWorld(cornerX, cornerY),
-    );
-    const xs = corners.map(([cornerX]) => cornerX);
-    const ys = corners.map(([, cornerY]) => cornerY);
-    return (
-      Math.max(...xs) > -PLAN_CELL &&
-      Math.min(...xs) < width + PLAN_CELL &&
-      Math.max(...ys) > -PLAN_CELL &&
-      Math.min(...ys) < height + PLAN_CELL
-    );
+  const sceneTiles = new WeakMap<LandTile, SceneTile>();
+  const sceneTile = (tile: LandTile): SceneTile => {
+    const made = sceneTiles.get(tile);
+    if (made) return made;
+    const tileToWorld: DomainToWorld = (x, y) => toWorld(tile.x + x, tile.y + y);
+    const scene: SceneTile = {
+      plots: plotPatches(tile, toWorld, fieldPalette),
+      roads: LAYERS.roads ? roadPatches(tile, toWorld, overlayPalette) : [],
+      overlays: createOverlays({
+        seed: tile.seed,
+        layout: tile.layout,
+        toWorld: tileToWorld,
+        cell: PLAN_CELL,
+        palette: overlayPalette,
+      }),
+    };
+    sceneTiles.set(tile, scene);
+    return scene;
   };
 
-  const fields = plots.flatMap((plot, index): Patch[] => {
-    if (!inView(plot)) return [];
-    const { underlay, lines } = plotColors[index];
-    const spec = plotFillSpec(plot, seed, lines);
-    const fill = buildFill(spec);
-    // Plots start in a ragged wave down the lattice.
-    const ragged = Random.createRandom(`${spec.seed}/delay`).value();
-    const wave = 0.75 * ((plot.y + plot.h / 2) / rows) + 0.25 * ragged;
-    const { x, y, w, h } = plot;
-    return [
-      {
-        ...{ x, y, w, h, underlay, fill },
-        paths: createPaths(fill),
-        clipped: plot.kind === 'earth',
-        delay: wave * (1 - PLOT_SPAN),
-        span: PLOT_SPAN,
-      },
-    ];
-  });
+  const load = (bounds: Bounds): Content => {
+    const { x, y, w, h } = bounds;
+    const corners = [toLattice(x, y), toLattice(x + w, y), toLattice(x + w, y + h)];
+    const area = boundsOf([...corners, toLattice(x, y + h)]);
+    const tiles = land
+      .tilesIn({
+        x: area.x - PLANT_REACH,
+        y: area.y - PLANT_REACH,
+        w: area.w + 2 * PLANT_REACH,
+        h: area.h + 2 * PLANT_REACH,
+      })
+      .map(sceneTile);
+    // Both ways round, as the land is tilted to the bounds. A cell's grace for line width.
+    const within = (patch: Patch) =>
+      overlap(patch.bounds, bounds) &&
+      overlap(patch, { x: area.x - 1, y: area.y - 1, w: area.w + 2, h: area.h + 2 });
+    return {
+      tiles,
+      plots: tiles.flatMap(({ plots }) => plots.filter(within)),
+      roads: tiles.flatMap(({ roads }) => roads.filter(within)),
+    };
+  };
 
-  // A road's lines start once it has run out to its full length.
-  const squiggles = ways
-    .filter((way) => LAYERS.roads && way.kind === 'road')
-    .flatMap((road) => {
-      const delay = wayGrownAt(road, layout);
-      return roadStretches(road, seed, overlayPalette.roadLines)
-        .filter(inView)
-        .map(({ x, y, w, h, spec }): Patch => {
-          const fill = buildFill(spec);
-          const paths = createPaths(fill);
-          return { x, y, w, h, fill, paths, clipped: false, delay, span: 1 - delay };
-        });
+  const paint = ({ tiles, plots, roads }: Content, growth: number) => {
+    const drawOverlay = (layer: keyof Overlays) => {
+      if (LAYERS[layer]) tiles.forEach(({ overlays }) => overlays[layer](context, growth));
+    };
+    drawOverlay('laneways');
+    drawOverlay('roads');
+    roads.forEach((patch) => drawPatch(context, patch, toWorld, growth));
+    plots.forEach((patch) => drawPatch(context, patch, toWorld, growth));
+    drawOverlay('bushes');
+    drawOverlay('trees');
+  };
+
+  // Whole device pixels, so nothing shimmers as it moves.
+  const snap = (v: number) => Math.round(v * pixelRatio) / pixelRatio;
+  const inView = ({ x, y }: Pt, margin = 0) =>
+    load({
+      x: snap(x) - margin,
+      y: snap(y) - margin,
+      w: width + 2 * margin,
+      h: height + 2 * margin,
     });
 
-  const overlays = createOverlays({
-    seed,
-    layout,
-    toWorld,
-    cell: PLAN_CELL,
-    palette: overlayPalette,
-  });
+  return {
+    draw: (growth, pan) => {
+      const shown = inView(pan);
+      const missing = [...missingIn(shown), ...missingIn(inView(pan, READY_MARGIN))];
+      workers.want(missing);
 
-  return (growth: number) => {
-    context.fillStyle = fieldPalette.ground;
-    context.fillRect(0, 0, width, height);
-    if (LAYERS.laneways) overlays.laneways(context, growth);
-    if (LAYERS.roads) overlays.roads(context, growth);
-    squiggles.forEach((patch) => drawPatch(context, patch, toWorld, growth));
-    fields.forEach((patch) => drawPatch(context, patch, toWorld, growth));
-    if (LAYERS.bushes) overlays.bushes(context, growth);
-    if (LAYERS.trees) overlays.trees(context, growth);
+      context.fillStyle = fieldPalette.ground;
+      context.fillRect(0, 0, width, height);
+      context.save();
+      context.translate(-snap(pan.x), -snap(pan.y));
+      paint(shown, growth);
+      context.restore();
+      return missing.length === 0;
+    },
+    finish: (pan) => buildNow(missingIn(inView(pan))),
   };
 }
 
 export const sketch = (props: SketchProps) => {
-  const { wrap } = props;
+  const { wrap, canvas, width, height } = props;
   const params: PanelParams = { seed: SEED, animate: ANIMATE };
-  let draw = createScene(props, params.seed);
+  /** Where the view is on the land, from where it starts, in canvas units. */
+  const pan: Pt = { x: 0, y: 0 };
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
   let settled = false;
+
+  /** Has the loop draw again, or draws at once if it is paused. */
+  const redraw = () => {
+    settled = false;
+    if (wrap.states.paused) props.render();
+  };
+
+  const workers = createFillWorkers(redraw);
+  const createFinished = () => {
+    const made = createScene(props, params.seed, workers);
+    made.finish(pan);
+    return made;
+  };
+  let scene = createFinished();
+
+  const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
+  /** Moves the view, as far as it goes. */
+  const panTo = ({ x, y }: Pt) => {
+    pan.x = clamp(x, -reach.x, reach.x);
+    pan.y = clamp(y, -reach.y, reach.y);
+    panel.refreshPan();
+    redraw();
+  };
 
   /** Draws again: from bare ground if the picture grows in, otherwise finished. */
   const restart = () => {
@@ -286,18 +232,48 @@ export const sketch = (props: SketchProps) => {
     wrap.states.timeResetted = true;
   };
 
-  const removePanel = createPanel({
+  const panel = createPanel({
     params,
     onSeed: () => {
-      draw = createScene(props, params.seed);
+      panTo({ x: 0, y: 0 });
+      scene = createFinished();
       restart();
     },
     onAnimate: restart,
+    pan: {
+      value: pan,
+      reach,
+      onPan: redraw,
+      onReset: () => panTo({ x: 0, y: 0 }),
+    },
   });
+
+  /** Where the pointer took hold, and where the view was then. */
+  let held: { at: Pt; pan: Pt } | undefined;
+  const dragging: PointerTarget = {
+    pointerDown: (at) => {
+      held = { at, pan: { ...pan } };
+      return false;
+    },
+    pointerMove: (at) => {
+      if (!held) return false;
+      // The land follows the pointer, so the view goes the other way.
+      panTo({ x: held.pan.x + held.at.x - at.x, y: held.pan.y + held.at.y - at.y });
+      return false;
+    },
+    pointerUp: () => {
+      held = undefined;
+      return false;
+    },
+    cursorAt: () => (held ? 'grabbing' : 'grab'),
+  };
+  const detachPointer = attachPointer(canvas, dragging, () => [width, height]);
 
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
-      removePanel();
+      panel();
+      detachPointer();
+      workers.dispose();
       wrap.dispose();
     });
     import.meta.hot.accept(() => wrap.hotReload());
@@ -308,16 +284,16 @@ export const sketch = (props: SketchProps) => {
   // With animate on, the shared runner (`src/index.ts`) also writes a second,
   // part-grown export about two seconds later.
   import.meta.hot?.on('mcp:export', () => {
-    draw(1);
+    scene.finish(pan);
+    scene.draw(1, pan);
     props.exportFrame();
   });
 
   wrap.render = ({ playhead }: SketchProps) => {
     if (params.animate) {
-      draw(Math.min(1, playhead / GROWN_AT));
+      scene.draw(Math.min(1, playhead / GROWN_AT), pan);
     } else if (!settled) {
-      draw(1);
-      settled = true;
+      settled = scene.draw(1, pan);
     }
   };
 };

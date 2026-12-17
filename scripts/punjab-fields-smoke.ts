@@ -1,7 +1,8 @@
 /**
  * Node smoke test for the pure logic of `src/sketches/punjab-fields/`, no canvas
- * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings, and
- * `fills.ts`, the Nalee lines of each plot and road.
+ * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
+ * `land.ts`, which sets many side by side, and `fills.ts`, the Nalee lines of
+ * each plot and road.
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -11,6 +12,8 @@ import Random from 'canvas-sketch-util/random';
 import { clipDomain, makeDomain } from '../src/sketches/nalee/domain';
 import { buildFill, plotFillSpec, roadStretches } from '../src/sketches/punjab-fields/fills';
 import type { Fill, FillSpec } from '../src/sketches/punjab-fields/fills';
+import { createLand } from '../src/sketches/punjab-fields/land';
+import type { Land, LandTile } from '../src/sketches/punjab-fields/land';
 import {
   createFieldLayout,
   createTiltedLattice,
@@ -382,6 +385,73 @@ test('the stretches of a road share one lattice and leave no gap between them', 
       assert.equal(new Set(stretches.map(({ spec }) => spec.seed)).size, stretches.length);
     }
   });
+});
+
+console.log('land');
+
+const { cols: COLS, rows: ROWS } = lattice;
+const makeLand = (seed = 'wheat') => createLand({ seed, cols: COLS, rows: ROWS });
+/** The area `size` cells each way from a point. */
+const around = (x: number, y: number, size = 10): LatticeRect => ({
+  x: x - size,
+  y: y - size,
+  w: 2 * size,
+  h: 2 * size,
+});
+/** Bounds about two tiles out from the origin on every side. */
+const WIDE = around(COLS / 2, ROWS / 2, 2 * COLS);
+/** A tile's plots and ways, on the land's lattice. */
+const onLand = ({ x, y, layout }: LandTile): LatticeRect[] =>
+  [...layout.plots, ...layout.ways].map((r) => ({ ...r, x: x + r.x, y: y + r.y }));
+
+test('the tile at the origin is the plan of the bare seed, with roads added past its edge', () => {
+  const [tile, ...others] = makeLand().tilesIn({ x: 0, y: 0, w: COLS, h: ROWS });
+  const plan = createFieldLayout({ seed: 'wheat', cols: COLS, rows: ROWS });
+  assert.equal(others.length, 0);
+  assert.deepEqual([tile.x, tile.y, tile.seed], [0, 0, 'wheat']);
+  assert.deepEqual(tile.layout.plots, plan.plots);
+  assert.deepEqual(tile.layout.plantings, plan.plantings);
+  assert.deepEqual(tile.layout.ways.slice(0, plan.ways.length), plan.ways);
+  assert.equal(tile.layout.ways.length, plan.ways.length + 2);
+});
+
+test('plots and ways tile the land on both sides of the origin, with no overlaps or gaps', () => {
+  const all = makeLand().tilesIn(WIDE).flatMap(onLand);
+  const covered = all.map((r) => {
+    const w = Math.min(r.x + r.w, WIDE.x + WIDE.w) - Math.max(r.x, WIDE.x);
+    const h = Math.min(r.y + r.h, WIDE.y + WIDE.h) - Math.max(r.y, WIDE.y);
+    return Math.max(0, w) * Math.max(0, h);
+  });
+  all.forEach((a, i) => all.slice(i + 1).forEach((b) => assert.ok(!overlaps(a, b))));
+  assert.equal(sum(covered), area(WIDE));
+});
+
+test('no two tiles share a seed, so no two are alike', () => {
+  const tiles = makeLand().tilesIn(WIDE);
+  assert.ok(tiles.length > 12);
+  assert.equal(new Set(tiles.map(({ seed }) => seed)).size, tiles.length);
+  const plans = tiles.map(({ layout }) => JSON.stringify(layout.plots));
+  assert.equal(new Set(plans).size, tiles.length);
+});
+
+test('a tile and its fills are the same whichever way it was reached, even once dropped', () => {
+  const [farX, farY] = [3 * COLS, -2 * ROWS];
+  const tileAt = (land: Land) => land.tilesIn(around(farX, farY, 1))[0];
+  const firstFills = ({ seed, layout }: LandTile) =>
+    layout.plots.slice(0, 3).map((plot) => buildFill(plotFillSpec(plot, seed, COLORS)));
+
+  const direct = tileAt(makeLand());
+  const land = makeLand();
+  for (let i = 0; i <= 10; i++) land.tilesIn(around((farX * i) / 10, (farY * i) / 10, COLS));
+  const wandered = tileAt(land);
+  assert.deepEqual(wandered, direct);
+
+  // Far enough to push it out.
+  for (let i = 1; i <= 40; i++) land.tilesIn(around(farX, farY + i * ROWS));
+  const back = tileAt(land);
+  assert.notEqual(back, wandered, 'it was dropped');
+  assert.deepEqual(back, direct);
+  assert.deepEqual(firstFills(back), firstFills(direct));
 });
 
 console.log(`\n${passed} tests passed`);

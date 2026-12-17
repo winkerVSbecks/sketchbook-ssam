@@ -1,9 +1,11 @@
 /**
  * Control panel for the fields: the seed, a button for a new one, and whether
- * the picture grows in. It is a page element over the canvas, so no export shows it.
+ * the picture grows in. A sketch that pans also gets a pad to move
+ * the view with and a button to reset it. It is a page element over the canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
+import type { Coord } from '../nalee';
 
 export interface PanelParams {
   seed: string;
@@ -15,10 +17,27 @@ interface PanelConfig {
   params: PanelParams;
   onSeed: () => void;
   onAnimate: () => void;
+  /** Left out, the panel has no pan controls. */
+  pan?: PanControl;
 }
 
-/** Builds the panel and returns a function that removes it. */
-export function createPanel({ params, onSeed, onAnimate }: PanelConfig): () => void {
+interface PanControl {
+  /** Where the view is. The pad writes to this object. */
+  value: Coord;
+  /** How far it goes from 0 each way: the pad covers exactly this. */
+  reach: Coord;
+  onPan: () => void;
+  onReset: () => void;
+}
+
+/** Call it to remove the panel. */
+export interface Panel {
+  (): void;
+  /** Shows a pan that changed elsewhere. Also fires `onPan`. */
+  refreshPan(): void;
+}
+
+export function createPanel({ params, onSeed, onAnimate, pan }: PanelConfig): Panel {
   const container = document.createElement('div');
   Object.assign(container.style, {
     position: 'fixed',
@@ -42,9 +61,24 @@ export function createPanel({ params, onSeed, onAnimate }: PanelConfig): () => v
     seedField.refresh();
   });
   pane.addBinding(params, 'animate', { label: 'animate' }).on('change', onAnimate);
+  // The pad counts y downwards, as the canvas does: its dot moves as the view does.
+  const axis = (reach: number) => ({ min: -reach, max: reach, step: 1 });
+  const panField =
+    pan &&
+    pane.addBinding(pan, 'value', {
+      label: 'pan',
+      picker: 'inline',
+      x: axis(pan.reach.x),
+      y: axis(pan.reach.y),
+    });
+  if (pan) {
+    panField.on('change', pan.onPan);
+    pane.addButton({ title: 'reset view' }).on('click', pan.onReset);
+  }
 
-  return () => {
+  const remove = () => {
     pane.dispose();
     container.remove();
   };
+  return Object.assign(remove, { refreshPan: () => panField?.refresh() });
 }
