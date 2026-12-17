@@ -3,9 +3,12 @@
  * canvas; `layout.ts` cuts it into plots and each plot is filled by its own
  * Nalee system, on a finer lattice that divides the plan's cells.
  *
- *   green  every node, dense dark lines
+ *   green  every node, dense lines
  *   crop   every node, lighter and thinner, straight runs
  *   earth  every other row, joined at alternate ends: a ploughman's path
+ *
+ * Under its lines each plot is solid in a deeper shade of their colour, so bare
+ * dirt shows only in the bunds and along the ways.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
  */
@@ -48,6 +51,8 @@ const LAYERS = {
 const GROWN_AT = 0.7;
 /** Share of the growing time that one plot takes; the rest staggers the plots. */
 const PLOT_SPAN = 0.45;
+/** Share of the growing time that a plot's underlay takes to come up, ahead of its lines. */
+const UNDERLAY_SPAN = 0.12;
 
 interface Fill {
   /** Nodes per `walkerCount` (Nalee starts two walkers for each): fewer make shorter lines. */
@@ -99,6 +104,23 @@ function closeBreaks(pts: Point[], [alongX, alongY]: Point): Point[] {
     ay + (ay - by) / 2,
   ];
   return [beyond(pts[0], pts[1]), ...pts, beyond(pts[last], pts[last - 1])];
+}
+
+/** Lays a plot's solid colour, faded in by `opacity`. */
+function drawUnderlay(
+  context: CanvasRenderingContext2D,
+  outline: Point[],
+  color: string,
+  opacity: number,
+) {
+  if (opacity <= 0) return;
+  context.save();
+  context.globalAlpha = opacity;
+  context.fillStyle = color;
+  context.beginPath();
+  outline.forEach(([x, y]) => context.lineTo(x, y));
+  context.fill();
+  context.restore();
 }
 
 /** Draws a walker's line up to `progress` of its length. */
@@ -185,8 +207,17 @@ export const sketch = (props: SketchProps) => {
         drawGrowingLine(ctx, walker, line, eases.sineInOut(t));
       },
     };
-    const inks = Random.pick(palette.inks[plot.kind]);
-    return [createNaleeSystem(nodes, config, areaToWorld, inks, palette.ground)];
+    const { underlay, lines } = Random.pick(palette.plots[plot.kind]);
+    const drawLines = createNaleeSystem(nodes, config, areaToWorld, lines, underlay);
+    const outline = plotPolygon(area).map(([x, y]) => areaToWorld(x, y));
+
+    return [
+      (growth: number) => {
+        const t = Math.min(1, Math.max(0, (growth - delay) / UNDERLAY_SPAN));
+        drawUnderlay(context, outline, underlay, eases.sineInOut(t));
+        drawLines({ ...props, playhead: growth });
+      },
+    ];
   });
 
   const overlays = createOverlays({
@@ -202,7 +233,7 @@ export const sketch = (props: SketchProps) => {
     context.fillRect(0, 0, width, height);
     if (LAYERS.laneways) overlays.laneways(context, growth);
     if (LAYERS.roads) overlays.roads(context, growth);
-    fields.forEach((drawField) => drawField({ ...props, playhead: growth }));
+    fields.forEach((drawField) => drawField(growth));
     if (LAYERS.bushes) overlays.bushes(context, growth);
     if (LAYERS.trees) overlays.trees(context, growth);
   };
