@@ -1,7 +1,7 @@
 /**
  * Fields of Punjab: farmland from straight above. One tilted lattice covers the
  * canvas; `layout.ts` cuts it into plots and each plot is filled by its own
- * Nalee system on the lattice nodes inside it.
+ * Nalee system, on a finer lattice that divides the plan's cells.
  *
  *   green  every node, dense dark lines
  *   crop   every node, lighter and thinner, straight runs
@@ -14,17 +14,28 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
 import { clipDomain, createNaleeSystem, makeDomain } from '../nalee';
-import type { Config, Node, Walker } from '../nalee';
+import type { Config, DomainToWorld, Node, Walker } from '../nalee';
 import { createFieldLayout, createTiltedLattice, plotPolygon } from './layout';
-import type { Plot, PlotKind } from './layout';
+import type { LatticeRect, PlotKind } from './layout';
 import { createOverlays } from './overlays';
 import { createFieldPalette, createOverlayPalette } from './palette';
 
 const SEED = 'punjab';
 /** Angle of the whole patchwork, in degrees. */
 const TILT = 35;
-/** Lattice spacing in canvas units. */
-const CELL = 8;
+/**
+ * Spacing of the plan in canvas units: plots, ways and plants are laid out on
+ * this lattice, so it sets their size.
+ */
+const PLAN_CELL = 8;
+/** Spacing of the lines in canvas units. `PLAN_CELL` must be a whole multiple of it. */
+const CELL = 4;
+/** Line width as a share of `CELL`, picked from this range per plot. */
+const LINE_WEIGHT: Record<PlotKind, [number, number]> = {
+  green: [0.7, 0.84],
+  crop: [0.42, 0.6],
+  earth: [0.5, 0.65],
+};
 /** Switch a layer off here. A plant's shadow goes with it. */
 const LAYERS = {
   roads: true,
@@ -39,8 +50,6 @@ const GROWN_AT = 0.7;
 const PLOT_SPAN = 0.45;
 
 interface Fill {
-  /** Line width as a share of the cell, picked from this range per plot. */
-  weight: [number, number];
   /** Nodes per `walkerCount` (Nalee starts two walkers for each): fewer make shorter lines. */
   nodesPerWalker: [number, number];
   /** Chance that a plot's walkers all run straight, with no squiggly ones. */
@@ -48,16 +57,16 @@ interface Fill {
 }
 
 const FILLS: Record<PlotKind, Fill> = {
-  green: { weight: [0.7, 0.84], nodesPerWalker: [30, 90], flat: 0.5 },
-  crop: { weight: [0.42, 0.6], nodesPerWalker: [40, 120], flat: 1 },
-  earth: { weight: [0.5, 0.65], nodesPerWalker: [400, 800], flat: 1 },
+  green: { nodesPerWalker: [60, 180], flat: 0.5 },
+  crop: { nodesPerWalker: [80, 240], flat: 1 },
+  earth: { nodesPerWalker: [800, 1600], flat: 1 },
 };
 
 /**
  * Keeps every other row along the plot's long side, plus one node joining each
  * pair of rows at alternate ends, so a walker can only plough up and down.
  */
-function furrows(nodes: Node[], plot: Plot): Node[] {
+function furrows(nodes: Node[], plot: LatticeRect): Node[] {
   const lengthwise = plot.w >= plot.h;
   const start = lengthwise ? plot.x + 1 : plot.y + 1;
   const end = lengthwise ? plot.x + plot.w - 1 : plot.y + plot.h - 1;
@@ -134,32 +143,37 @@ export const sketch = (props: SketchProps) => {
   const palette = createFieldPalette();
 
   const tilt = (TILT * Math.PI) / 180;
-  const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: CELL, tilt });
+  const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
   const layout = createFieldLayout({ seed: SEED, cols, rows });
   const { plots } = layout;
-  const domain = makeDomain([cols, rows], toWorld);
+  /** Line cells to one plan cell. */
+  const fineness = PLAN_CELL / CELL;
 
   const inView = ({ worldX, worldY }: Node) =>
     worldX > -CELL && worldX < width + CELL && worldY > -CELL && worldY < height + CELL;
 
   const fields = plots.flatMap((plot) => {
-    const inside = clipDomain(domain, plotPolygon(plot));
+    // The plot on its own fine lattice, counted from its corner.
+    const area: LatticeRect = { x: 0, y: 0, w: plot.w * fineness, h: plot.h * fineness };
+    const areaToWorld: DomainToWorld = (x, y) =>
+      toWorld(plot.x + x / fineness, plot.y + y / fineness);
+    const inside = clipDomain(makeDomain([area.w, area.h], areaToWorld), plotPolygon(area));
     if (!inside.some(inView)) return [];
 
-    const nodes = plot.kind === 'earth' ? furrows(inside, plot) : inside;
-    const { weight, nodesPerWalker, flat } = FILLS[plot.kind];
-    const lineWidth = CELL * Random.range(...weight);
+    const nodes = plot.kind === 'earth' ? furrows(inside, area) : inside;
+    const { nodesPerWalker, flat } = FILLS[plot.kind];
+    const lineWidth = CELL * Random.range(...LINE_WEIGHT[plot.kind]);
     // Plots start in a ragged wave down the lattice.
     const wave = 0.75 * ((plot.y + plot.h / 2) / rows) + 0.25 * Random.value();
     const delay = wave * (1 - PLOT_SPAN);
 
     // One cell along the plot's long side, in canvas units.
-    const [originX, originY] = toWorld(0, 0);
-    const [unitX, unitY] = plot.w >= plot.h ? toWorld(1, 0) : toWorld(0, 1);
+    const [originX, originY] = areaToWorld(0, 0);
+    const [unitX, unitY] = area.w >= area.h ? areaToWorld(1, 0) : areaToWorld(0, 1);
     const along: Point = [unitX - originX, unitY - originY];
 
     const config: Config = {
-      resolution: [cols, rows],
+      resolution: [area.w, area.h],
       size: CELL,
       stepSize: CELL - lineWidth,
       walkerCount: Math.max(1, Math.round(nodes.length / Random.range(...nodesPerWalker))),
@@ -172,14 +186,14 @@ export const sketch = (props: SketchProps) => {
       },
     };
     const inks = Random.pick(palette.inks[plot.kind]);
-    return [createNaleeSystem(nodes, config, toWorld, inks, palette.ground)];
+    return [createNaleeSystem(nodes, config, areaToWorld, inks, palette.ground)];
   });
 
   const overlays = createOverlays({
     seed: SEED,
     layout,
     toWorld,
-    cell: CELL,
+    cell: PLAN_CELL,
     palette: createOverlayPalette(),
   });
 
