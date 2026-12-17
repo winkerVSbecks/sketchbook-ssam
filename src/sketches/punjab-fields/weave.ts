@@ -67,7 +67,7 @@ interface Fill {
 
 const FILLS: Record<PlotKind, Fill> = {
   green: { spacing: 4, weight: [0.7, 0.84], nodesPerWalker: [60, 180], flat: 0.5 },
-  crop: { spacing: 8, weight: [0.64, 0.74], nodesPerWalker: [300, 650], flat: 1 },
+  crop: { spacing: 8, weight: [6 / 8, 7 / 8], nodesPerWalker: [300, 650], flat: 1 },
   earth: { spacing: 6, weight: [0.4, 0.52], nodesPerWalker: [800, 1600], flat: 1 },
 };
 
@@ -159,11 +159,12 @@ function drawGrowingLine(
   walker: Walker,
   pts: Point[],
   progress: number,
+  lineWidth = walker.size - walker.stepSize,
 ) {
   if (progress <= 0) return;
 
   context.strokeStyle = walker.color;
-  context.lineWidth = walker.size - walker.stepSize;
+  context.lineWidth = lineWidth;
   context.lineCap = 'round';
   context.lineJoin = 'round';
 
@@ -290,6 +291,7 @@ function createScene(props: SketchProps, seed: string): (growth: number) => void
     const [originX, originY] = areaToWorld(0, 0);
     const [unitX, unitY] = area.w >= area.h ? areaToWorld(1, 0) : areaToWorld(0, 1);
     const along: Point = [unitX - originX, unitY - originY];
+    const cropLineWidths = plot.kind === 'crop' ? new Map<Walker, number>() : undefined;
 
     const naleeConfig: Config = {
       resolution: [area.w, area.h],
@@ -302,11 +304,18 @@ function createScene(props: SketchProps, seed: string): (growth: number) => void
       pathStyle: (ctx, walker, pts, growth) => {
         const t = Math.min(1, Math.max(0, (growth - delay) / PLOT_SPAN));
         const line = isFurrow ? closeBreaks(pts, along) : pts;
-        drawGrowingLine(ctx, walker, line, eases.sineInOut(t));
+        drawGrowingLine(ctx, walker, line, eases.sineInOut(t), cropLineWidths?.get(walker));
       },
     };
     const { underlay, lines } = plotColors[index];
     const drawLines = createNaleeSystem(nodes, naleeConfig, areaToWorld, lines, underlay);
+    if (cropLineWidths) {
+      // Sample each run once, without advancing the scene's random stream.
+      const widths = Random.createRandom(`${seed}:crop-width:${plot.x}:${plot.y}`);
+      for (const walker of drawLines.walkers) {
+        cropLineWidths.set(walker, spacing * widths.range(...weight));
+      }
+    }
 
     return [
       (growth: number) => {
