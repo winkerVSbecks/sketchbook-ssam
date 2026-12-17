@@ -46,22 +46,22 @@ function plotColors(hue: number, saturation: number, targets: Targets): PlotColo
 export function createFieldPalette(): FieldPalette {
   const greens = [
     // Sunlit yellow-green, kelly, emerald and shaded bottle green.
-    plotColors(134, 0.85, { high: 5, mid: 2.6, low: 2 }),
-    plotColors(142, 0.85, { high: 8, mid: 4, low: 3 }),
-    plotColors(150, 0.9, { high: 9, mid: 4.3, low: 3.2 }),
-    plotColors(148, 0.9, { high: 13.5, mid: 6.8, low: 5.2 }),
+    plotColors(135, 0.58, { high: 6.2, mid: 3.7, low: 3 }),
+    plotColors(140, 0.58, { high: 8, mid: 4.6, low: 3.6 }),
+    plotColors(145, 0.5, { high: 9, mid: 5, low: 3.9 }),
+    plotColors(146, 0.52, { high: 13, mid: 7.4, low: 5.8 }),
   ];
   const crops = [
-    // Mustard in flower, and a greener, lemon plot.
-    plotColors(96, 0.95, { high: 2.4, mid: 1.6, low: 1.4 }),
-    plotColors(103, 0.95, { high: 2.2, mid: 1.45, low: 1.3 }),
+    // Mustard in flower, and a paler, slightly greener plot.
+    plotColors(92, 0.69, { high: 2.6, mid: 1.8, low: 1.58 }),
+    plotColors(96, 0.69, { high: 2.4, mid: 1.68, low: 1.48 }),
   ];
   const earths = [
-    plotColors(58, 0.4, { high: 3.4, mid: 2.4, low: 2 }),
-    plotColors(66, 0.35, { high: 3, mid: 2.1, low: 1.8 }),
+    plotColors(64, 0.34, { high: 3.4, mid: 2.4, low: 2 }),
+    plotColors(72, 0.28, { high: 3, mid: 2.1, low: 1.8 }),
   ];
 
-  const [, , dirt] = inks(DIRT_HUE, 0.5, { high: 9, mid: 4.5, low: 2.05 });
+  const [, , dirt] = inks(DIRT_HUE, 0.4, { high: 9, mid: 4.5, low: 2.05 });
 
   return {
     ground: dirt,
@@ -85,7 +85,7 @@ export interface OverlayPalette {
 
 /** Draws on the shared random generator, so call it after the fills are made. */
 export function createOverlayPalette(): OverlayPalette {
-  const [, track, way] = inks(DIRT_HUE, 0.45, { high: 9, mid: 2.8, low: 1.65 });
+  const [, track, way] = inks(DIRT_HUE, 0.36, { high: 9, mid: 2.8, low: 1.65 });
   const [canopy, bush] = inks(150, 0.6, { high: 13, mid: 6.5, low: 3 });
   const [, , straw] = inks(60, 0.35, { high: 9, mid: 4.5, low: 1.25 });
   const [shadow] = inks(155, 0.4, { high: 16, mid: 9, low: 5 });
