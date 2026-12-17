@@ -19,9 +19,10 @@ import eases from 'eases';
 import { clipDomain, createNaleeSystem, makeDomain } from '../nalee';
 import type { Config, DomainToWorld, Node, Walker } from '../nalee';
 import { createFieldLayout, createTiltedLattice, plotPolygon } from './layout';
-import type { LatticeRect, PlotKind } from './layout';
+import type { LatticeRect, Plot, PlotKind } from './layout';
 import { createOverlays } from './overlays';
-import { createFieldPalette, createOverlayPalette } from './palette';
+import { fieldPalette, overlayPalette } from './palette';
+import type { PlotColors } from './palette';
 
 const SEED = 'punjab';
 /** Set to true to grow the picture in; false shows it finished, drawn once. */
@@ -41,6 +42,8 @@ const LINE_WEIGHT: Record<PlotKind, [number, number]> = {
   crop: [0.42, 0.6],
   earth: [0.5, 0.65],
 };
+/** Plots closer than this, in plan cells, count as neighbours: wider than a laneway. */
+const NEIGHBOUR_GAP = 3;
 /** Switch a layer off here. A plant's shadow goes with it. */
 const LAYERS = {
   roads: true,
@@ -108,6 +111,29 @@ function closeBreaks(pts: Point[], [alongX, alongY]: Point): Point[] {
   return [beyond(pts[0], pts[1]), ...pts, beyond(pts[last], pts[last - 1])];
 }
 
+/** Whether only a bund or a laneway lies between two plots. */
+const areNeighbours = (a: LatticeRect, b: LatticeRect) =>
+  a.x < b.x + b.w + NEIGHBOUR_GAP &&
+  b.x < a.x + a.w + NEIGHBOUR_GAP &&
+  a.y < b.y + b.h + NEIGHBOUR_GAP &&
+  b.y < a.y + a.h + NEIGHBOUR_GAP;
+
+/**
+ * Picks each plot's colours among those its neighbours of the same kind use
+ * least, so plots side by side stay apart. Draws on the shared generator.
+ */
+function colorPlots(plots: Plot[]): PlotColors[] {
+  const picked: PlotColors[] = [];
+  plots.forEach((plot) => {
+    const options = fieldPalette.plots[plot.kind];
+    const taken = picked.filter((_, i) => areNeighbours(plot, plots[i]));
+    const uses = options.map((option) => taken.filter((other) => other === option).length);
+    const fewest = Math.min(...uses);
+    picked.push(Random.pick(options.filter((_, i) => uses[i] === fewest)));
+  });
+  return picked;
+}
+
 /** Lays a plot's solid colour, faded in by `opacity`. */
 function drawUnderlay(
   context: CanvasRenderingContext2D,
@@ -164,19 +190,19 @@ export const sketch = (props: SketchProps) => {
   }
 
   Random.setSeed(SEED);
-  const palette = createFieldPalette();
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
   const layout = createFieldLayout({ seed: SEED, cols, rows });
   const { plots } = layout;
+  const plotColors = colorPlots(plots);
   /** Line cells to one plan cell. */
   const fineness = PLAN_CELL / CELL;
 
   const inView = ({ worldX, worldY }: Node) =>
     worldX > -CELL && worldX < width + CELL && worldY > -CELL && worldY < height + CELL;
 
-  const fields = plots.flatMap((plot) => {
+  const fields = plots.flatMap((plot, index) => {
     // The plot on its own fine lattice, counted from its corner.
     const area: LatticeRect = { x: 0, y: 0, w: plot.w * fineness, h: plot.h * fineness };
     const areaToWorld: DomainToWorld = (x, y) =>
@@ -209,7 +235,7 @@ export const sketch = (props: SketchProps) => {
         drawGrowingLine(ctx, walker, line, eases.sineInOut(t));
       },
     };
-    const { underlay, lines } = Random.pick(palette.plots[plot.kind]);
+    const { underlay, lines } = plotColors[index];
     const drawLines = createNaleeSystem(nodes, config, areaToWorld, lines, underlay);
     const outline = plotPolygon(area).map(([x, y]) => areaToWorld(x, y));
 
@@ -227,11 +253,11 @@ export const sketch = (props: SketchProps) => {
     layout,
     toWorld,
     cell: PLAN_CELL,
-    palette: createOverlayPalette(),
+    palette: overlayPalette,
   });
 
   const draw = (growth: number) => {
-    context.fillStyle = palette.ground;
+    context.fillStyle = fieldPalette.ground;
     context.fillRect(0, 0, width, height);
     if (LAYERS.laneways) overlays.laneways(context, growth);
     if (LAYERS.roads) overlays.roads(context, growth);
@@ -260,7 +286,6 @@ export const settings: SketchSettings = {
   framesFormat: ['mp4'],
   playFps: 60,
   exportFps: 60,
-  attributes: { colorSpace: 'display-p3' },
 };
 
 ssam(sketch as Sketch<'2d'>, settings);

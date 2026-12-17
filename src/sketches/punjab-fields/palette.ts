@@ -1,12 +1,38 @@
 /**
- * Field colours, all off `cuspPalette`: one palette per hue, its contrast
- * targets set per plot kind so green comes out deep, crop straw and earth quiet.
- * The dirt between plots is darker than any plot's lines, so it divides them.
+ * Field colours: Varun's own palette, used as given. Every colour in the sketch
+ * is one of these; only the plants' shadows are laid on with alpha.
+ *
+ * Source: https://okpalette.color.pizza/
  */
-import { cuspPalette } from '../../colors/cusphanger';
 import type { PlotKind, WayKind } from './layout';
 
-type Targets = { high: number; mid: number; low: number };
+const OK = {
+  asphalt: '#170C03',
+  woodgrain: '#946231',
+  creamedCaramel: '#B69993',
+  caramelEssence: '#DFB269',
+  vinaigrette: '#EFDCB1',
+  magnoliaPetal: '#F6EEE4',
+  yellowChalk: '#EEF9A9',
+  honeysuckle: '#E4E561',
+  juicyLime: '#B7D570',
+  rosemarried: '#819B48',
+  lusciousLemongrass: '#51772A',
+  overgrownTemple: '#346721',
+  jungleJam: '#255619',
+  realmOfTheUnderworld: '#1F4816',
+  lindwormGreen: '#0E2408',
+  bimiGreen: '#4F6220',
+  tempestInATeapot: '#313B3D',
+  blackStallion: '#031114',
+} as const;
+
+export interface PlotColors {
+  /** Solid beneath the lines: a deeper shade, so no dirt shows between them. */
+  underlay: string;
+  /** The plot's lines mix these. */
+  lines: string[];
+}
 
 export interface FieldPalette {
   /** Shadowed dirt: shows only in the bunds and along the ways. */
@@ -15,62 +41,31 @@ export interface FieldPalette {
   plots: Record<PlotKind, PlotColors[]>;
 }
 
-export interface PlotColors {
-  /** Solid beneath the lines: a deeper shade of their hue, so no dirt shows between them. */
-  underlay: string;
-  /** The plot's lines mix these. */
-  lines: string[];
-}
-
-const DIRT_HUE = 62;
-
-/** A single-hue palette on light ground, as [high, mid, low]. Unshuffled, so the hue is the one asked for. */
-function inks(hue: number, saturation: number, targets: Targets): string[] {
-  const { fg } = cuspPalette({
-    hue,
-    saturation,
-    targets,
-    count: 1,
-    shuffle: false,
-    ground: 'light',
-  });
-  return fg.map(({ css }) => css);
-}
-
-/** A plot's colours: the darkest tier lies under the two lighter ones. */
-function plotColors(hue: number, saturation: number, targets: Targets): PlotColors {
-  const [underlay, ...lines] = inks(hue, saturation, targets);
-  return { underlay, lines };
-}
-
-/** Draws on the shared random generator: seed it first. */
-export function createFieldPalette(): FieldPalette {
-  const greens = [
-    // Leaf green, olive and shaded bottle green.
-    plotColors(140, 0.45, { high: 9.2, mid: 6.2, low: 4.9 }),
-    plotColors(128, 0.46, { high: 7.4, mid: 5, low: 4 }),
-    plotColors(150, 0.38, { high: 11.5, mid: 7.8, low: 6.1 }),
-  ];
-  const crops = [
-    // Ripe straw, and a browner plot.
-    plotColors(93, 0.58, { high: 3, mid: 2.15, low: 1.85 }),
-    plotColors(87, 0.56, { high: 3.3, mid: 2.35, low: 2 }),
-  ];
-  const earths = [
-    plotColors(56, 0.32, { high: 4.2, mid: 3, low: 2.5 }),
-    plotColors(66, 0.26, { high: 3.8, mid: 2.7, low: 2.3 }),
-  ];
-
-  const [dirt] = inks(DIRT_HUE, 0.4, { high: 14.5, mid: 4.5, low: 2 });
-
-  return {
-    ground: dirt,
-    plots: { green: greens, crop: crops, earth: earths },
-  };
-}
+export const fieldPalette: FieldPalette = {
+  ground: OK.asphalt,
+  plots: {
+    green: [
+      { underlay: OK.lindwormGreen, lines: [OK.overgrownTemple, OK.jungleJam] },
+      { underlay: OK.realmOfTheUnderworld, lines: [OK.lusciousLemongrass, OK.overgrownTemple] },
+      { underlay: OK.jungleJam, lines: [OK.rosemarried, OK.lusciousLemongrass] },
+      { underlay: OK.lindwormGreen, lines: [OK.bimiGreen, OK.lusciousLemongrass] },
+      { underlay: OK.bimiGreen, lines: [OK.rosemarried] },
+    ],
+    crop: [
+      { underlay: OK.rosemarried, lines: [OK.honeysuckle, OK.juicyLime] },
+      { underlay: OK.caramelEssence, lines: [OK.yellowChalk, OK.honeysuckle] },
+      { underlay: OK.rosemarried, lines: [OK.yellowChalk, OK.honeysuckle] },
+    ],
+    earth: [
+      { underlay: OK.woodgrain, lines: [OK.caramelEssence, OK.creamedCaramel] },
+      { underlay: OK.creamedCaramel, lines: [OK.magnoliaPetal, OK.vinaigrette] },
+      { underlay: OK.woodgrain, lines: [OK.vinaigrette, OK.caramelEssence] },
+    ],
+  },
+};
 
 export interface OverlayPalette {
-  /** The strip of each kind of way: a little paler than the ground, a road more so. */
+  /** The strip of each kind of way, a step lighter than the ground. */
   ways: Record<WayKind, string>;
   /** The two tree tones. */
   canopy: string;
@@ -81,19 +76,11 @@ export interface OverlayPalette {
   shadowAlpha: number;
 }
 
-/** Draws on the shared random generator, so call it after the fills are made. */
-export function createOverlayPalette(): OverlayPalette {
-  const [laneway, road] = inks(DIRT_HUE, 0.36, { high: 12, mid: 9, low: 3.2 });
-  const [canopy, bush] = inks(146, 0.38, { high: 7.4, mid: 5, low: 3 });
-  const [, , straw] = inks(88, 0.36, { high: 9, mid: 4.5, low: 1.5 });
-  const [shadow] = inks(155, 0.4, { high: 18, mid: 9, low: 5 });
-
-  return {
-    ways: { road, laneway },
-    canopy,
-    straw,
-    bush,
-    shadow,
-    shadowAlpha: 0.7,
-  };
-}
+export const overlayPalette: OverlayPalette = {
+  ways: { road: OK.tempestInATeapot, laneway: OK.tempestInATeapot },
+  canopy: OK.realmOfTheUnderworld,
+  straw: OK.magnoliaPetal,
+  bush: OK.lusciousLemongrass,
+  shadow: OK.blackStallion,
+  shadowAlpha: 0.7,
+};
