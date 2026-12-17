@@ -1,0 +1,257 @@
+/**
+ * Node smoke test for `src/sketches/punjab-fields/layout.ts` — the seeded
+ * patchwork of plots, ways and plantings, pure logic with no canvas.
+ * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
+ */
+import assert from 'node:assert/strict';
+
+import { clipDomain, makeDomain } from '../src/sketches/nalee/domain';
+import {
+  createFieldLayout,
+  createTiltedLattice,
+  plotPolygon,
+} from '../src/sketches/punjab-fields/layout';
+import type {
+  FieldLayout,
+  LatticeRect,
+  PlotKind,
+  WayKind,
+} from '../src/sketches/punjab-fields/layout';
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  fn();
+  passed++;
+  console.log(`  ✓ ${name}`);
+}
+
+const TILT = (35 * Math.PI) / 180;
+const CANVAS = 1080;
+const lattice = createTiltedLattice({ width: CANVAS, height: CANVAS, cell: 8, tilt: TILT });
+const SEEDS = Array.from({ length: 40 }, (_, i) => `punjab-${i}`);
+const layouts = SEEDS.map((seed) =>
+  createFieldLayout({ seed, cols: lattice.cols, rows: lattice.rows }),
+);
+
+/** Runs a check on every seed, naming the seed that fails. */
+function everyLayout(check: (layout: FieldLayout) => void) {
+  layouts.forEach((layout, i) => {
+    try {
+      check(layout);
+    } catch (error) {
+      console.error(`seed ${SEEDS[i]}`);
+      throw error;
+    }
+  });
+}
+
+const area = (r: LatticeRect) => r.w * r.h;
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+const mean = (values: number[]) => sum(values) / values.length;
+const aspect = (r: LatticeRect) => Math.max(r.w, r.h) / Math.min(r.w, r.h);
+const overlaps = (a: LatticeRect, b: LatticeRect) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const strictlyInside = (r: LatticeRect, x: number, y: number) =>
+  x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
+const onEdge = (r: LatticeRect, x: number, y: number) =>
+  x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h && !strictlyInside(r, x, y);
+
+console.log('tilted lattice');
+
+test('the lattice covers every canvas corner at any tilt, with square cells', () => {
+  for (const tilt of [0, 0.3, TILT, Math.PI / 2, 2.5, -TILT]) {
+    const { cols, rows, toWorld } = createTiltedLattice({
+      width: 1080,
+      height: 720,
+      cell: 8,
+      tilt,
+    });
+    const [ox, oy] = toWorld(0, 0);
+    const [ax, ay] = toWorld(1, 0);
+    const [bx, by] = toWorld(0, 1);
+    const [ux, uy, vx, vy] = [ax - ox, ay - oy, bx - ox, by - oy];
+    assert.ok(Math.abs(Math.hypot(ux, uy) - 8) < 1e-9 && Math.abs(Math.hypot(vx, vy) - 8) < 1e-9);
+    for (const [cx, cy] of [
+      [0, 0],
+      [1080, 0],
+      [1080, 720],
+      [0, 720],
+    ]) {
+      const x = ((cx - ox) * ux + (cy - oy) * uy) / 64;
+      const y = ((cx - ox) * vx + (cy - oy) * vy) / 64;
+      assert.ok(x >= -1e-9 && x <= cols + 1e-9 && y >= -1e-9 && y <= rows + 1e-9);
+    }
+  }
+});
+
+console.log('plots and ways');
+
+test('every plot and way is an integer rectangle inside the lattice bounds', () => {
+  everyLayout(({ plots, ways, cols, rows }) => {
+    for (const r of [...plots, ...ways]) {
+      assert.ok([r.x, r.y, r.w, r.h].every(Number.isInteger));
+      assert.ok(r.w > 0 && r.h > 0);
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= cols && r.y + r.h <= rows);
+    }
+  });
+});
+
+test('plots and ways never overlap, and together tile the lattice', () => {
+  everyLayout(({ plots, ways, cols, rows }) => {
+    const all = [...plots, ...ways];
+    all.forEach((a, i) => all.slice(i + 1).forEach((b) => assert.ok(!overlaps(a, b))));
+    assert.equal(sum(all.map(area)), cols * rows);
+  });
+});
+
+test('roads are wider than laneways, and both kinds appear', () => {
+  everyLayout(({ ways }) => {
+    const widths = (kind: WayKind) =>
+      ways.filter((w) => w.kind === kind).map((w) => (w.along === 'x' ? w.h : w.w));
+    const [roads, laneways] = [widths('road'), widths('laneway')];
+    assert.ok(roads.length > 0 && laneways.length > 0);
+    assert.ok(Math.min(...roads) > Math.max(...laneways));
+  });
+});
+
+test('plots vary in size and aspect, with long thin strips and shared bunds', () => {
+  everyLayout(({ plots }) => {
+    const areas = plots.map(area);
+    assert.ok(Math.max(...areas) > 3 * Math.min(...areas), 'sizes vary');
+    assert.ok(plots.filter((p) => aspect(p) >= 4).length >= 3, 'has strips');
+    assert.ok(
+      plots.some((p) => aspect(p) < 1.6),
+      'has squarish plots',
+    );
+    const shared = plots.some((a) =>
+      plots.some((b) => a.x + a.w === b.x && a.y < b.y + b.h && b.y < a.y + a.h),
+    );
+    assert.ok(shared, 'some neighbours share an edge');
+  });
+});
+
+test('clipping a Nalee domain per plot never gives two plots the same node', () => {
+  const { plots, cols, rows } = layouts[0];
+  const domain = makeDomain([cols, rows], lattice.toWorld);
+  const seen = new Set<string>();
+  for (const plot of plots) {
+    const nodes = clipDomain(domain, plotPolygon(plot));
+    assert.equal(nodes.length, (plot.w - 1) * (plot.h - 1));
+    for (const node of nodes) {
+      assert.ok(strictlyInside(plot, node.x, node.y));
+      assert.ok(!seen.has(node.id));
+      seen.add(node.id);
+    }
+  }
+});
+
+console.log('kinds');
+
+test('green is the clear majority by count and area, crop and earth both appear', () => {
+  everyLayout(({ plots }) => {
+    const share = (kind: PlotKind, weight: (r: LatticeRect) => number) =>
+      sum(plots.filter((p) => p.kind === kind).map(weight)) / sum(plots.map(weight));
+    const count = () => 1;
+    assert.ok(share('green', count) > 0.55 && share('green', area) > 0.55);
+    assert.ok(share('crop', count) > share('earth', count));
+    const earth = share('earth', count);
+    assert.ok(earth > 0.05 && earth < 0.15, `earth share ${earth}`);
+  });
+});
+
+test('same-kind plots sit together more often than a random assignment would', () => {
+  const excess = layouts.map(({ plots }) => {
+    const pairs = plots.flatMap((a, i) =>
+      plots.slice(i + 1).flatMap((b) => {
+        const touch = a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
+        return touch ? [a.kind === b.kind ? 1 : 0] : [];
+      }),
+    );
+    const n = plots.length;
+    const kinds: PlotKind[] = ['green', 'crop', 'earth'];
+    const expected = sum(
+      kinds.map((k) => {
+        const c = plots.filter((p) => p.kind === k).length;
+        return (c * (c - 1)) / (n * (n - 1));
+      }),
+    );
+    return mean(pairs) - expected;
+  });
+  assert.ok(mean(excess) > 0.1, `mean excess ${mean(excess).toFixed(3)}`);
+});
+
+console.log('plantings');
+
+test('plantings are distinct lattice points in bounds, outside every plot interior', () => {
+  everyLayout(({ plots, plantings, cols, rows }) => {
+    assert.equal(new Set(plantings.map((p) => `${p.x},${p.y}`)).size, plantings.length);
+    for (const { x, y } of plantings) {
+      assert.ok(Number.isInteger(x) && Number.isInteger(y));
+      assert.ok(x >= 0 && y >= 0 && x <= cols && y <= rows);
+      assert.ok(!plots.some((p) => strictlyInside(p, x, y)), `${x},${y} inside a plot`);
+    }
+  });
+});
+
+test('plantings stand on plot edges; only corner bushes stray, by one cell at most', () => {
+  everyLayout(({ plots, plantings }) => {
+    for (const { kind, site, x, y } of plantings) {
+      const reach = kind === 'bush' && site === 'corner' ? [-1, 0, 1] : [0];
+      assert.ok(
+        reach.some((dx) => reach.some((dy) => plots.some((p) => onEdge(p, x + dx, y + dy)))),
+        `${kind} at ${x},${y}`,
+      );
+    }
+  });
+});
+
+test('trees and bushes both line roads and laneways and gather at corners', () => {
+  everyLayout(({ ways, plots, plantings }) => {
+    for (const kind of ['tree', 'bush']) assert.ok(plantings.some((p) => p.kind === kind));
+    for (const site of ['road', 'laneway', 'corner']) {
+      assert.ok(
+        plantings.some((p) => p.site === site),
+        `some at a ${site}`,
+      );
+    }
+    for (const { site, x, y } of plantings) {
+      if (site === 'corner') {
+        const near = plots.some((p) =>
+          plotPolygon(p, 0).some(([cx, cy]) => Math.max(Math.abs(cx - x), Math.abs(cy - y)) <= 3),
+        );
+        assert.ok(near, `${x},${y} is near a corner`);
+      } else {
+        assert.ok(
+          ways.some((w) => w.kind === site && onEdge(w, x, y)),
+          `${x},${y} on a ${site}`,
+        );
+      }
+    }
+  });
+});
+
+console.log('determinism');
+
+test('the same seed gives the same layout, whatever else is drawn; another seed differs', () => {
+  const make = (seed: string) =>
+    JSON.stringify(createFieldLayout({ seed, cols: lattice.cols, rows: lattice.rows }));
+  const first = make('wheat');
+  make('mustard');
+  assert.equal(make('wheat'), first);
+  assert.notEqual(make('mustard'), first);
+});
+
+test('small and oblong lattices still give a valid layout', () => {
+  for (const [cols, rows] of [
+    [10, 10],
+    [40, 12],
+    [12, 90],
+    [300, 60],
+  ]) {
+    const { plots, ways } = createFieldLayout({ seed: 'small', cols, rows });
+    assert.ok(plots.length > 0);
+    assert.equal(sum([...plots, ...ways].map(area)), cols * rows);
+  }
+});
+
+console.log(`\n${passed} tests passed`);
