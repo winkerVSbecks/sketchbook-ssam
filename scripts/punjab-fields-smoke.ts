@@ -14,6 +14,7 @@ import {
 import type {
   FieldLayout,
   LatticeRect,
+  PlantingKind,
   PlotKind,
   WayKind,
 } from '../src/sketches/punjab-fields/layout';
@@ -193,31 +194,16 @@ test('plantings are distinct lattice points in bounds, outside every plot interi
   });
 });
 
-test('plantings stand on plot edges; only corner bushes stray, by one cell at most', () => {
-  everyLayout(({ plots, plantings }) => {
+test('every planting stands on a plot edge, along the site it names', () => {
+  everyLayout(({ plots, ways, plantings }) => {
     for (const { kind, site, x, y } of plantings) {
-      const reach = kind === 'bush' && site === 'corner' ? [-1, 0, 1] : [0];
-      assert.ok(
-        reach.some((dx) => reach.some((dy) => plots.some((p) => onEdge(p, x + dx, y + dy)))),
-        `${kind} at ${x},${y}`,
-      );
-    }
-  });
-});
-
-test('trees and bushes both line roads and laneways and gather at corners', () => {
-  everyLayout(({ ways, plots, plantings }) => {
-    for (const kind of ['tree', 'bush']) assert.ok(plantings.some((p) => p.kind === kind));
-    for (const site of ['road', 'laneway', 'corner']) {
-      assert.ok(
-        plantings.some((p) => p.site === site),
-        `some at a ${site}`,
-      );
-    }
-    for (const { site, x, y } of plantings) {
-      if (site === 'corner') {
-        const near = plots.some((p) =>
-          plotPolygon(p, 0).some(([cx, cy]) => Math.max(Math.abs(cx - x), Math.abs(cy - y)) <= 6),
+      const edges = plots.filter((p) => onEdge(p, x, y));
+      assert.ok(edges.length > 0, `${kind} at ${x},${y} is on an edge`);
+      if (site === 'bund') {
+        assert.ok(edges.length > 1, `${x},${y} is between plots`);
+      } else if (site === 'corner') {
+        const near = edges.some((p) =>
+          plotPolygon(p, 0).some(([cx, cy]) => Math.max(Math.abs(cx - x), Math.abs(cy - y)) <= 4),
         );
         assert.ok(near, `${x},${y} is near a corner`);
       } else {
@@ -228,6 +214,55 @@ test('trees and bushes both line roads and laneways and gather at corners', () =
       }
     }
   });
+});
+
+test('trees keep apart, and a way has a row on one side only', () => {
+  everyLayout(({ ways, plantings }) => {
+    const trees = plantings.filter((p) => p.kind === 'tree');
+    trees.forEach((a, i) =>
+      trees.slice(i + 1).forEach((b) => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 6)),
+    );
+    for (const way of ways) {
+      const across = plantings
+        .filter((p) => p.site === way.kind && onEdge(way, p.x, p.y))
+        // Not at its ends, where it meets another way.
+        .filter((p) =>
+          way.along === 'x'
+            ? p.x > way.x && p.x < way.x + way.w
+            : p.y > way.y && p.y < way.y + way.h,
+        )
+        .map((p) => (way.along === 'x' ? p.y : p.x));
+      assert.ok(new Set(across).size <= 1);
+    }
+  });
+});
+
+test('plantings are few by default: some trees and bushes, most boundaries empty', () => {
+  everyLayout(({ plantings }) => {
+    const count = (kind: PlantingKind) => plantings.filter((p) => p.kind === kind).length;
+    assert.ok(count('tree') >= 15 && count('tree') <= 45, `${count('tree')} trees`);
+    assert.ok(count('bush') >= 5 && count('bush') <= 45, `${count('bush')} bushes`);
+  });
+  for (const site of ['road', 'laneway', 'bund', 'corner']) {
+    assert.ok(
+      layouts.some(({ plantings }) => plantings.some((p) => p.site === site)),
+      `some at a ${site}`,
+    );
+  }
+});
+
+test('plantingDensity dials the plantings from none up and never moves a plot or way', () => {
+  for (const seed of SEEDS.slice(0, 8)) {
+    const [none, few, many] = [0, 0.06, 0.3].map((plantingDensity) =>
+      createFieldLayout({ seed, cols: lattice.cols, rows: lattice.rows, plantingDensity }),
+    );
+    assert.equal(none.plantings.length, 0);
+    assert.ok(many.plantings.length > 2 * few.plantings.length);
+    for (const { plots, ways } of [few, many]) {
+      assert.deepEqual(plots, none.plots);
+      assert.deepEqual(ways, none.ways);
+    }
+  }
 });
 
 console.log('determinism');

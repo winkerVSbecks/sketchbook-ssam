@@ -44,6 +44,8 @@ const LINE_WEIGHT: Record<PlotKind, [number, number]> = {
 };
 /** Plots closer than this, in plan cells, count as neighbours: wider than a laneway. */
 const NEIGHBOUR_GAP = 3;
+/** How much is planted, 0 to 1: the share of boundary stretches and plot corners with trees or bushes. */
+const PLANTING_DENSITY = 0.06;
 /** Switch a layer off here. A plant's shadow goes with it. */
 const LAYERS = {
   roads: true,
@@ -193,7 +195,12 @@ export const sketch = (props: SketchProps) => {
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
-  const layout = createFieldLayout({ seed: SEED, cols, rows });
+  const layout = createFieldLayout({
+    seed: SEED,
+    cols,
+    rows,
+    plantingDensity: PLANTING_DENSITY,
+  });
   const { plots } = layout;
   const plotColors = colorPlots(plots);
   /** Line cells to one plan cell. */

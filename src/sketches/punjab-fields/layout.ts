@@ -41,13 +41,12 @@ export interface Way extends LatticeRect {
 export type PlantingKind = 'tree' | 'bush';
 
 /**
- * One tree or bush at a lattice point, never strictly inside a plot. All stand
- * on a plot edge, except that bushes at a corner may stray one cell onto a way.
- * `site` is what it was planted along.
+ * One tree or bush, at a lattice point on a plot's edge and never strictly
+ * inside a plot. `site` is what it was planted along.
  */
 export interface Planting extends Coord {
   kind: PlantingKind;
-  site: WayKind | 'corner';
+  site: WayKind | 'bund' | 'corner';
 }
 
 export interface FieldLayout {
@@ -69,6 +68,12 @@ export interface FieldLayoutConfig {
    */
   roadWidth?: number;
   lanewayWidth?: number;
+  /**
+   * How much is planted, from 0 (nothing) to 1: the share of the stretches of
+   * road, laneway and bund that carry a short row, and of plots with a plant at
+   * a corner. Plots and ways stay the same whatever it is.
+   */
+  plantingDensity?: number;
 }
 
 export interface TiltedLatticeConfig {
@@ -111,6 +116,15 @@ const EARTH_SHARE = 0.1;
 const CROP_SHARE = 0.28;
 /** Earth and crop together never take more of the planted area than this. */
 const MAX_NON_GREEN_AREA = 0.4;
+/** Boundaries are planted by the stretch, each about this many cells long. */
+const STRETCH = 44;
+/** Share of the planted stretches, and of the planted corners, that get trees; the rest get bushes. */
+const TREE_SHARE = 0.6;
+/** Least distance between two trees, and between any other two plants, in cells. */
+const TREE_GAP = 6;
+const PLANT_GAP = 3;
+/** Places weighed up for each planting: more spread them more evenly over the land. */
+const SPREAD_CANDIDATES = 6;
 
 /** The smallest lattice, centred on the canvas, that covers it once tilted. */
 export function createTiltedLattice(config: TiltedLatticeConfig): TiltedLattice {
@@ -148,7 +162,7 @@ export function plotPolygon({ x, y, w, h }: LatticeRect, inset = 0.5): Point[] {
 }
 
 export function createFieldLayout(config: FieldLayoutConfig): FieldLayout {
-  const { seed, cols, rows, roadWidth = 3, lanewayWidth = 1 } = config;
+  const { seed, cols, rows, roadWidth = 3, lanewayWidth = 1, plantingDensity = 0.06 } = config;
   // Its own generator, so a sketch's draws from the shared one cannot shift the layout.
   const rng: Rng = Random.createRandom(seed);
 
@@ -157,7 +171,8 @@ export function createFieldLayout(config: FieldLayoutConfig): FieldLayout {
     laneway: lanewayWidth,
   });
   const plots = assignKinds(rects, rng);
-  const plantings = plant(plots, ways, cols, rows, rng);
+  // Last, so the density cannot shift the plots.
+  const plantings = plant(plots, ways, plantingDensity, rng);
 
   return { cols, rows, plots, ways, plantings };
 }
@@ -285,78 +300,127 @@ function assignKinds(rects: LatticeRect[], rng: Rng): Plot[] {
  * Plantings
  */
 
-function plant(plots: Plot[], ways: Way[], cols: number, rows: number, rng: Rng): Planting[] {
-  // What each lattice point is to the plots: in one, on an edge, or (absent) on a way.
-  const ground = new Map<string, 'inside' | 'edge'>();
-  const key = (x: number, y: number) => `${x},${y}`;
-  for (const { x, y, w, h } of plots) {
-    for (let j = y; j <= y + h; j++) {
-      for (let i = x; i <= x + w; i++) {
-        const edge = i === x || i === x + w || j === y || j === y + h;
-        ground.set(key(i, j), edge ? 'edge' : 'inside');
-      }
-    }
-  }
+/** Part of a boundary line: `length` cells along axis `along` from its start point. */
+interface Stretch extends Coord {
+  site: WayKind | 'bund';
+  along: 'x' | 'y';
+  length: number;
+}
 
-  const isEdge = (x: number, y: number) => ground.get(key(x, y)) === 'edge';
-  const besideEdge = (x: number, y: number) =>
-    [-1, 0, 1].some((dx) => [-1, 0, 1].some((dy) => isEdge(x + dx, y + dy)));
-
+function plant(plots: Plot[], ways: Way[], density: number, rng: Rng): Planting[] {
   const plantings: Planting[] = [];
-  // Drops points that are out of bounds, in a plot, out in a way or crowded. Rows
-  // keep strictly to plot edges, which leaves the mouths of side ways open.
+  // Drops points off the plot edges or crowded by another plant. Keeping to the
+  // edges leaves the mouths of side ways open.
   const add = (planting: Planting) => {
-    const { kind, site, x, y } = planting;
-    if (x < 0 || y < 0 || x > cols || y > rows || ground.get(key(x, y)) === 'inside') return;
-    const mayStray = kind === 'bush' && site === 'corner';
-    if (!isEdge(x, y) && !(mayStray && besideEdge(x, y))) return;
+    const { kind, x, y } = planting;
+    if (!plots.some((plot) => isOnEdge(plot, x, y))) return;
     const crowded = plantings.some((other) => {
-      const gap = kind === 'tree' && other.kind === 'tree' ? 6 : 3;
+      const gap = kind === 'tree' && other.kind === 'tree' ? TREE_GAP : PLANT_GAP;
       return Math.hypot(other.x - x, other.y - y) < gap;
     });
     if (!crowded) plantings.push(planting);
   };
 
-  ways.forEach((way) => plantRows(way, rng, add));
-  plantCorners(plots, rng, add);
+  // A share of the list, not a chance for each, so every seed is planted alike.
+  // Each pick is the candidate farthest from all earlier ones, to spread them out.
+  const picked: Coord[] = [];
+  const choose = <T>(items: T[], middle: (item: T) => Coord) => {
+    const count = Math.round(density * items.length);
+    const trees = Math.round(TREE_SHARE * count);
+    const left = rng.shuffle(items);
+    const clearance = (item: T) => {
+      const { x, y } = middle(item);
+      return Math.min(...picked.map((other) => Math.hypot(other.x - x, other.y - y)));
+    };
+    return Array.from({ length: count }, (_, i) => {
+      const distances = left.slice(0, SPREAD_CANDIDATES).map(clearance);
+      const [item] = left.splice(distances.indexOf(Math.max(...distances)), 1);
+      picked.push(middle(item));
+      const kind: PlantingKind = i < trees ? 'tree' : 'bush';
+      return { item, kind };
+    });
+  };
+
+  const boundaries = [...ways.map((way) => verge(way, rng)), ...bunds(plots)];
+  const stretchMiddle = ({ along, x, y, length }: Stretch): Coord =>
+    along === 'x' ? { x: x + length / 2, y } : { x, y: y + length / 2 };
+  const plotMiddle = ({ x, y, w, h }: Plot): Coord => ({ x: x + w / 2, y: y + h / 2 });
+
+  choose(boundaries.flatMap(cutStretches), stretchMiddle).forEach(({ item, kind }) =>
+    plantRow(item, kind, rng, add),
+  );
+  choose(plots, plotMiddle).forEach(({ item, kind }) => plantCorner(item, kind, rng, add));
   return plantings;
 }
 
 type AddPlanting = (planting: Planting) => void;
 
-/** Short rows along both verges: mostly trees, sometimes a closer hedge of bushes. */
-function plantRows(way: Way, rng: Rng, add: AddPlanting) {
-  const length = way.along === 'x' ? way.w : way.h;
-  const width = way.along === 'x' ? way.h : way.w;
+const isOnEdge = ({ x, y, w, h }: LatticeRect, px: number, py: number) =>
+  px >= x &&
+  px <= x + w &&
+  py >= y &&
+  py <= y + h &&
+  (px === x || px === x + w || py === y || py === y + h);
 
-  for (const side of [0, width]) {
-    // Walk the verge, alternating open stretches and rows.
-    let at = rng.rangeFloor(4, 48);
-    while (at < length) {
-      const kind: PlantingKind = rng.chance(0.7) ? 'tree' : 'bush';
-      const spacing = kind === 'tree' ? rng.rangeFloor(6, 11) : 4;
-      const count = rng.rangeFloor(3, 8);
-      for (let i = 0; i < count && at < length; i++, at += spacing) {
-        const [x, y] = way.along === 'x' ? [at, side] : [side, at];
-        add({ kind, site: way.kind, x: way.x + x, y: way.y + y });
+/** One side of a way. Only one is ever planted: rows on both would merge across so thin a line. */
+function verge({ kind: site, along, x, y, w, h }: Way, rng: Rng): Stretch {
+  const far = rng.chance(0.5);
+  return along === 'x'
+    ? { site, along, x, y: far ? y + h : y, length: w }
+    : { site, along, x: far ? x + w : x, y, length: h };
+}
+
+/** Every edge that two plots share. */
+function bunds(plots: Plot[]): Stretch[] {
+  return plots.flatMap((a) =>
+    plots.flatMap((b): Stretch[] => {
+      const left = Math.max(a.x, b.x);
+      const top = Math.max(a.y, b.y);
+      const across = Math.min(a.x + a.w, b.x + b.w) - left;
+      const down = Math.min(a.y + a.h, b.y + b.h) - top;
+      if (a.x + a.w === b.x && down > 0) {
+        return [{ site: 'bund', along: 'y', x: b.x, y: top, length: down }];
       }
-      at += rng.rangeFloor(28, 80);
-    }
+      if (a.y + a.h === b.y && across > 0) {
+        return [{ site: 'bund', along: 'x', x: left, y: b.y, length: across }];
+      }
+      return [];
+    }),
+  );
+}
+
+/** Cuts a boundary into stretches of about `STRETCH` cells; one too short for a row gives none. */
+function cutStretches(boundary: Stretch): Stretch[] {
+  const count = Math.round(boundary.length / STRETCH);
+  const length = Math.floor(boundary.length / count);
+  return Array.from({ length: count }, (_, i) => ({
+    ...boundary,
+    [boundary.along]: boundary[boundary.along] + i * length,
+    length,
+  }));
+}
+
+/** A short row somewhere along a stretch: three to six trees, or a few closer bushes. */
+function plantRow(stretch: Stretch, kind: PlantingKind, rng: Rng, add: AddPlanting) {
+  const { site, along, x, y, length } = stretch;
+  const spacing = kind === 'tree' ? rng.rangeFloor(TREE_GAP, TREE_GAP + 3) : PLANT_GAP + 1;
+  const most = Math.floor(length / spacing);
+  const count = Math.min(most, kind === 'tree' ? rng.rangeFloor(3, 7) : rng.rangeFloor(3, 6));
+  const start = rng.rangeFloor(0, length - (count - 1) * spacing);
+  for (let i = 0; i < count; i++) {
+    const at = start + i * spacing;
+    add({ kind, site, x: along === 'x' ? x + at : x, y: along === 'y' ? y + at : y });
   }
 }
 
-/** Loose clusters within six cells of some plot corners, spilling along the edges. */
-function plantCorners(plots: Plot[], rng: Rng, add: AddPlanting) {
-  // Every other cell: finer steps would land on an edge too rarely.
-  const stray = () => 2 * rng.rangeFloor(-3, 4);
-  for (const plot of plots) {
-    if (!rng.chance(0.3)) continue;
-    const [x, y] = rng.pick(plotPolygon(plot, 0));
-    // More tries than plants: many land in a plot or on each other and are dropped.
-    const tries = rng.rangeFloor(8, 18);
-    for (let i = 0; i < tries; i++) {
-      const kind: PlantingKind = rng.chance(0.3) ? 'tree' : 'bush';
-      add({ kind, site: 'corner', x: x + stray(), y: y + stray() });
-    }
+/** A lone tree at one of a plot's corners, or a bush or two running from it along an edge. */
+function plantCorner(plot: Plot, kind: PlantingKind, rng: Rng, add: AddPlanting) {
+  const right = rng.chance(0.5);
+  const bottom = rng.chance(0.5);
+  const x = right ? plot.x + plot.w : plot.x;
+  const y = bottom ? plot.y + plot.h : plot.y;
+  add({ kind, site: 'corner', x, y });
+  if (kind === 'bush' && rng.chance(0.5)) {
+    add({ kind, site: 'corner', x: x + (right ? -1 : 1) * (PLANT_GAP + 1), y });
   }
 }

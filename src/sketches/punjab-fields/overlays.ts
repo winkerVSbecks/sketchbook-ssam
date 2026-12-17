@@ -15,7 +15,7 @@ const REACH = 0.5;
 const SHADOW_ANGLE = (75 * Math.PI) / 180;
 const SHADOW_DIRECTION: Point = [Math.cos(SHADOW_ANGLE), Math.sin(SHADOW_ANGLE)];
 /** Shadow length of a tree and of a bush, in cells. */
-const TREE_SHADOW = 3;
+const TREE_SHADOW = 2.6;
 const BUSH_SHADOW = 0.8;
 
 /** Shares of the growing time: ways run out early, plants come up as the fields beside them fill. */
@@ -169,16 +169,16 @@ function strokeLine(context: CanvasRenderingContext2D, line: [Point, Point] | un
 
 /** A tree from above: one round crown, or a tight ring of three to five dots. */
 function treeDots(cell: number, rng: typeof Random): Dot[] {
-  if (rng.chance(0.3)) return [{ x: 0, y: 0, r: cell * rng.range(1.8, 2.3) }];
+  if (rng.chance(0.3)) return [{ x: 0, y: 0, r: cell * rng.range(1.6, 2) }];
   const count = rng.rangeFloor(3, 6);
   const turn = rng.range(0, Math.PI * 2);
-  const ring = cell * rng.range(1.1, 1.5);
+  const ring = cell * rng.range(0.95, 1.25);
   const outer = Array.from({ length: count }, (_, i) => {
     const angle = turn + (i / count) * Math.PI * 2;
     return {
       x: Math.cos(angle) * ring,
       y: Math.sin(angle) * ring,
-      r: cell * rng.range(1.1, 1.5),
+      r: cell * rng.range(0.95, 1.25),
     };
   });
   // The middle dot closes the hole a wide ring leaves.
