@@ -1,9 +1,10 @@
 /**
- * Field colours: Varun's own palette, used as given. Every colour in the sketch
- * is one of these; only the plants' shadows are laid on with alpha.
+ * Field colours: Varun's own palette, used as given, plus one brown mixed from
+ * two of them (`DERIVED`). Only the plants' shadows are laid on with alpha.
  *
  * Source: https://okpalette.color.pizza/
  */
+import { formatHex, interpolate } from 'culori';
 import type { PlotKind, WayKind } from './layout';
 
 const OK = {
@@ -26,6 +27,12 @@ const OK = {
   tempestInATeapot: '#313B3D',
   blackStallion: '#031114',
 } as const;
+
+/** Derived: not one of Varun's 18, but mixed from them. */
+const DERIVED = {
+  /** Road earth, 35% of the way from Asphalt to Woodgrain in OKLab: #3f2710. */
+  roadEarth: formatHex(interpolate([OK.asphalt, OK.woodgrain], 'oklab')(0.35)),
+};
 
 export interface PlotColors {
   /** Solid beneath the lines: a deeper shade, so no dirt shows between them. */
@@ -65,7 +72,7 @@ export const fieldPalette: FieldPalette = {
 };
 
 export interface OverlayPalette {
-  /** The strip of each kind of way, a step lighter than the ground. */
+  /** The strip of each kind of way: roads a step lighter than the ground, laneways the same. */
   ways: Record<WayKind, string>;
   /** The two tree tones. */
   canopy: string;
@@ -77,7 +84,7 @@ export interface OverlayPalette {
 }
 
 export const overlayPalette: OverlayPalette = {
-  ways: { road: OK.tempestInATeapot, laneway: OK.tempestInATeapot },
+  ways: { road: DERIVED.roadEarth, laneway: OK.asphalt },
   canopy: OK.realmOfTheUnderworld,
   straw: OK.magnoliaPetal,
   bush: OK.lusciousLemongrass,
