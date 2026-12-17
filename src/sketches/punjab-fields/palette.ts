@@ -1,6 +1,6 @@
 /**
  * Field colours, all off `cuspPalette`: one palette per hue, its contrast
- * targets set per plot kind so green comes out dark, crop light and earth pale.
+ * targets set per plot kind so green comes out deep, crop bright and earth quiet.
  */
 import { cuspPalette } from '../../colors/cusphanger';
 import type { PlotKind } from './layout';
@@ -32,21 +32,24 @@ function inks(hue: number, saturation: number, targets: Targets): string[] {
 /** Draws on the shared random generator: seed it first. */
 export function createFieldPalette(): FieldPalette {
   const greens = [
-    inks(140, 0.5, { high: 9, mid: 7, low: 5 }),
-    inks(130, 0.5, { high: 7, mid: 5.5, low: 4.2 }),
-    inks(150, 0.4, { high: 11, mid: 8.5, low: 6.5 }),
+    // Sunlit yellow-green, kelly, emerald and shaded bottle green.
+    inks(134, 0.85, { high: 3.1, mid: 2.6, low: 2.05 }),
+    inks(142, 0.85, { high: 5, mid: 4, low: 3.1 }),
+    inks(150, 0.9, { high: 6.6, mid: 5, low: 3.7 }),
+    inks(148, 0.9, { high: 10, mid: 8, low: 6.2 }),
   ];
   const crops = [
-    inks(95, 0.8, { high: 2.5, mid: 2.1, low: 1.75 }),
-    inks(88, 0.75, { high: 2.8, mid: 2.3, low: 1.95 }),
+    // Mustard in flower, and a greener, lemon plot.
+    inks(100, 0.95, { high: 1.75, mid: 1.5, low: 1.35 }),
+    inks(106, 0.95, { high: 1.7, mid: 1.45, low: 1.3 }),
   ];
   const earths = [
-    inks(55, 0.4, { high: 3.6, mid: 3.1, low: 2.6 }),
-    inks(65, 0.3, { high: 3.2, mid: 2.8, low: 2.4 }),
+    inks(65, 0.25, { high: 4.2, mid: 3.6, low: 3.1 }),
+    inks(80, 0.2, { high: 3.8, mid: 3.3, low: 2.8 }),
   ];
 
-  // The palette's own ground is paper; a faint wash against it is dry dirt.
-  const [, , dirt] = inks(DIRT_HUE, 0.3, { high: 9, mid: 4.5, low: 1.2 });
+  // Dusty enough to sit back: a pale ground glares between the lines and washes the greens out.
+  const [, , dirt] = inks(DIRT_HUE, 0.3, { high: 9, mid: 4.5, low: 1.75 });
 
   return {
     ground: dirt,
@@ -70,11 +73,10 @@ export interface OverlayPalette {
 
 /** Draws on the shared random generator, so call it after the fills are made. */
 export function createOverlayPalette(): OverlayPalette {
-  const { bg } = cuspPalette({ hue: DIRT_HUE, count: 1, shuffle: false, ground: 'light' });
-  const [, , track] = inks(DIRT_HUE, 0.3, { high: 9, mid: 4.5, low: 1.7 });
-  const [canopy, bush] = inks(145, 0.35, { high: 10, mid: 5, low: 3 });
-  const [, , straw] = inks(95, 0.5, { high: 9, mid: 4.5, low: 1.35 });
-  const [shadow] = inks(DIRT_HUE, 0.5, { high: 12, mid: 9, low: 5 });
+  const [, track, way] = inks(DIRT_HUE, 0.25, { high: 9, mid: 2.3, low: 1.4 });
+  const [canopy, bush] = inks(150, 0.6, { high: 13, mid: 6.5, low: 3 });
+  const [, , straw] = inks(60, 0.35, { high: 9, mid: 4.5, low: 1.25 });
+  const [shadow] = inks(155, 0.4, { high: 16, mid: 9, low: 5 });
 
-  return { way: bg.css, track, canopy, straw, bush, shadow, shadowAlpha: 0.4 };
+  return { way, track, canopy, straw, bush, shadow, shadowAlpha: 0.55 };
 }
