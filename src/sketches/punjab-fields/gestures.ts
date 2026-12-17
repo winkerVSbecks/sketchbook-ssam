@@ -25,6 +25,8 @@ interface GestureOptions {
 /** What Safari sends for a trackpad pinch, in place of a wheel event. */
 type SafariGestureEvent = UIEvent & { scale: number; clientX: number; clientY: number };
 
+/** The primary button's bit in `buttons`. */
+const PRIMARY = 1;
 /** Zoom per unit of wheel: Chrome sends 100 times the log of the pinch's scale. */
 const WHEEL_ZOOM = 0.01;
 /** The most one event counts for, so a notch of a mouse wheel with Ctrl held is a small step. */
@@ -57,7 +59,10 @@ export function attachGestures(
   const inRange = (zoom: number) => clamp(zoom, zoomRange.min, zoomRange.max);
 
   /** Where each pointer that is down is now. The first two move the view. */
-  const pointers = new Map<number, Pt>();
+  const pointers = new Map<number, Pt & { touch: boolean }>();
+  const isTouch = (e: PointerEvent) => e.pointerType === 'touch';
+  const track = (e: PointerEvent) =>
+    pointers.set(e.pointerId, { ...toCanvas(e), touch: isTouch(e) });
   /** The point between the two, and how far apart they are. One pointer is its own middle. */
   const hold = () => {
     const [a, b = a] = pointers.values();
@@ -79,22 +84,30 @@ export function attachGestures(
   };
 
   const onDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    // Ctrl and a click opens the context menu on a Mac, which may swallow the release.
+    if (e.button !== 0 || (e.ctrlKey && !isTouch(e))) return;
     canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, toCanvas(e));
+    track(e);
     takeHold();
+  };
+  // A cancelled touch counts as a lifted one: the view stays as it was last shown.
+  const onUp = (e: PointerEvent) => {
+    if (pointers.delete(e.pointerId)) takeHold();
   };
   const onMove = (e: PointerEvent) => {
     if (!grip || !pointers.has(e.pointerId)) return;
-    pointers.set(e.pointerId, toCanvas(e));
+    // The release can go missing. A finger that moves is down, whatever it reports.
+    if (!isTouch(e) && !(e.buttons & PRIMARY)) return onUp(e);
+    track(e);
     const { at, apart } = hold();
     const pinched = grip.apart > 0 && apart > 0;
     const zoom = pinched ? inRange((grip.zoom * apart) / grip.apart) : getView().zoom;
     onView(viewWith(grip.land, at, zoom, middle()));
   };
-  // A cancelled touch counts as a lifted one: the view stays as it was last shown.
-  const onUp = (e: PointerEvent) => {
-    if (pointers.delete(e.pointerId)) takeHold();
+  /** The window may never hear of a button let go while it is not in focus. */
+  const onBlur = () => {
+    for (const [id, { touch }] of pointers) if (!touch) pointers.delete(id);
+    takeHold();
   };
 
   const zoomBy = (factor: number, at: Pt) => {
@@ -126,6 +139,8 @@ export function attachGestures(
   canvas.addEventListener('pointermove', onMove, { signal });
   canvas.addEventListener('pointerup', onUp, { signal });
   canvas.addEventListener('pointercancel', onUp, { signal });
+  canvas.addEventListener('lostpointercapture', onUp, { signal });
+  window.addEventListener('blur', onBlur, { signal });
   canvas.addEventListener('wheel', onWheel, { signal, passive: false });
   for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
     canvas.addEventListener(type, onSafariGesture, { signal, passive: false });

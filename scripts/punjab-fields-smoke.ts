@@ -535,6 +535,8 @@ test('a tile and its fills are the same whichever way it was reached, even once 
  * on the canvas. `land` is what is under one, measured as the pan is.
  */
 function gestureRig() {
+  const page = new EventTarget();
+  Object.assign(globalThis, { window: page });
   const canvas = Object.assign(new EventTarget(), {
     style: {},
     setPointerCapture: () => {},
@@ -561,7 +563,10 @@ function gestureRig() {
       view.pan.y + (y - CANVAS / 2) / view.zoom,
     ],
     finger: (type: 'down' | 'move' | 'up' | 'cancel', pointerId: number, at: number[]) =>
-      send(`pointer${type}`, at, { pointerId }),
+      send(`pointer${type}`, at, { pointerId, pointerType: 'touch' }),
+    mouse: (type: string, at: number[], more: object = {}) =>
+      send(type, at, { pointerId: 1, pointerType: 'mouse', buttons: 1, ...more }),
+    blur: () => page.dispatchEvent(new Event('blur')),
     wheel: (deltaY: number, ctrlKey: boolean, at: number[]) =>
       send('wheel', at, { deltaY, deltaMode: 0, ctrlKey }),
     safari: (type: string, scale: number, at: number[]) => send(`gesture${type}`, at, { scale }),
@@ -583,6 +588,47 @@ test('one finger drags the land with it, and a cancelled touch leaves the view a
   finger('cancel', 1, [0, 0]);
   finger('move', 1, [900, 900]);
   assert.deepEqual(view(), before);
+});
+
+test('a mouse drag ends when its button is no longer down, even if never told so', () => {
+  type Rig = ReturnType<typeof gestureRig>;
+  const endings: [string, (rig: Rig) => void][] = [
+    ['no button held', ({ mouse }) => mouse('pointermove', [900, 900], { buttons: 0 })],
+    ['only the right button held', ({ mouse }) => mouse('pointermove', [900, 900], { buttons: 2 })],
+    ['pointercancel', ({ mouse }) => mouse('pointercancel', [900, 900])],
+    ['lostpointercapture', ({ mouse }) => mouse('lostpointercapture', [900, 900])],
+    ['the window loses focus', ({ blur }) => blur()],
+  ];
+  for (const [name, end] of endings) {
+    const rig = gestureRig();
+    const held = rig.land([200, 300]);
+    rig.mouse('pointerdown', [200, 300]);
+    rig.mouse('pointermove', [420, 110]);
+    assertNear(rig.land([420, 110]), held);
+    const before = rig.view();
+    end(rig);
+    rig.mouse('pointermove', [700, 600]);
+    assert.deepEqual(rig.view(), before, name);
+  }
+});
+
+test('only a plain press of the primary button starts a mouse drag', () => {
+  for (const press of [{ button: 2, buttons: 2 }, { button: 1, buttons: 4 }, { ctrlKey: true }]) {
+    const { mouse, view } = gestureRig();
+    const before = view();
+    mouse('pointerdown', [200, 300], press);
+    mouse('pointermove', [420, 110]);
+    assert.deepEqual(view(), before, JSON.stringify(press));
+  }
+});
+
+test('a finger drags on whatever buttons it reports, and when the window loses focus', () => {
+  const { finger, blur, land } = gestureRig();
+  const held = land([200, 300]);
+  finger('down', 1, [200, 300]);
+  blur();
+  finger('move', 1, [420, 110]);
+  assertNear(land([420, 110]), held);
 });
 
 test('the land under two fingers stays under them as they spread and drift', () => {
