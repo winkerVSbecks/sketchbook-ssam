@@ -241,7 +241,9 @@ function createRoadSquiggle(
     size: ROAD_CELL,
     stepSize: ROAD_CELL * (1 - ROAD_LINE_WEIGHT),
     walkerCount: Math.max(1, Math.round(nodes.length / ROAD_NODES_PER_WALKER)),
-    flat: false,
+    walkerType: 'turning',
+    flat: false, // required, but has no effect on turning walkers
+    quiet: true,
     padding: 0,
     pathStyle: (ctx, walker, pts, growth) => {
       const t = Math.min(1, Math.max(0, (growth - startsAt) / (1 - startsAt)));
@@ -301,6 +303,7 @@ function createScene(props: SketchProps, seed: string): (growth: number) => void
       stepSize: CELL - lineWidth,
       walkerCount: Math.max(1, Math.round(nodes.length / Random.range(...nodesPerWalker))),
       flat: Random.chance(flat),
+      quiet: true,
       padding: 0,
       pathStyle: (ctx, walker, pts, growth) => {
         const t = Math.min(1, Math.max(0, (growth - delay) / PLOT_SPAN));
