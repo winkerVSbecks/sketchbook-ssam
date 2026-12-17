@@ -1,7 +1,7 @@
 /**
  * Fields of Punjab: farmland from straight above. One tilted lattice covers the
  * canvas; `layout.ts` cuts it into plots and each plot is filled by its own
- * Nalee system, on a finer lattice that divides the plan's cells.
+ * Nalee system, on a lattice of its own: the plan's, or one that divides its cells.
  *
  *   green  every node, dense lines
  *   crop   every node, lighter and thinner, straight runs
@@ -50,7 +50,7 @@ const LINE_WEIGHT: Record<PlotKind, [number, number]> = {
 };
 /**
  * Spacing of the squiggle in the roads, in canvas units: finer than the fields',
- * so the narrow strip holds six rows, enough for a line to turn in.
+ * so the narrow strip holds five rows, enough for a line to turn in.
  */
 const ROAD_CELL = 8 / 3;
 /** Line width of the squiggle as a share of `ROAD_CELL`. */
@@ -110,7 +110,8 @@ function furrows(nodes: Node[], plot: LatticeRect): Node[] {
 
 /**
  * Runs both ends of a furrow on by half a cell, so it meets the next walker's
- * line in the same row instead of leaving a break.
+ * line in the same row instead of leaving a break. At the end of a row its round
+ * cap passes the underlay's edge, so furrows are drawn clipped to the underlay.
  */
 function closeBreaks(pts: Point[], [alongX, alongY]: Point): Point[] {
   const last = pts.length - 1;
@@ -151,6 +152,13 @@ function colorPlots(plots: Plot[]): PlotColors[] {
   return picked;
 }
 
+/** Makes a plot's outline the current path. */
+function traceOutline(context: CanvasRenderingContext2D, outline: Point[]) {
+  context.beginPath();
+  outline.forEach(([x, y]) => context.lineTo(x, y));
+  context.closePath();
+}
+
 /** Lays a plot's solid colour, faded in by `opacity`. */
 function drawUnderlay(
   context: CanvasRenderingContext2D,
@@ -162,8 +170,7 @@ function drawUnderlay(
   context.save();
   context.globalAlpha = opacity;
   context.fillStyle = color;
-  context.beginPath();
-  outline.forEach(([x, y]) => context.lineTo(x, y));
+  traceOutline(context, outline);
   context.fill();
   context.restore();
 }
@@ -201,8 +208,8 @@ function drawGrowingLine(
 
 /**
  * Fills a road with one Nalee system of constantly-turning walkers, on a fine
- * lattice centred in the strip that shows between the plots. Its lines start
- * once the strip has run out to its full length.
+ * lattice centred in the road, as many rows as fit with their line width. Its
+ * lines start once the road has run out to its full length.
  */
 function createRoadSquiggle(
   props: SketchProps,
@@ -212,14 +219,19 @@ function createRoadSquiggle(
   inView: (node: Node) => boolean,
 ): ((growth: number) => void) | undefined {
   const fineness = PLAN_CELL / ROAD_CELL;
-  // Plots stop half a cell short of their edges, so the strip is half a cell
-  // wider each side than the road; its ends stop short of the road they meet.
   const alongX = road.along === 'x';
-  const [left, top] = alongX ? [road.x + 0.5, road.y - 0.5] : [road.x - 0.5, road.y + 0.5];
-  const [w, h] = alongX ? [road.w - 1, road.h + 1] : [road.w + 1, road.h - 1];
-  const resolution = [Math.round(w * fineness) - 1, Math.round(h * fineness) - 1];
-  const roadToWorld: DomainToWorld = (x, y) =>
-    toWorld(left + (x + 0.5) / fineness, top + (y + 0.5) / fineness);
+  const [length, width] = alongX ? [road.w, road.h] : [road.h, road.w];
+  // The last column and row, counted from 0. Lengthwise the lines stop half a
+  // plan cell short of the road they meet.
+  const lastColumn = Math.round((length - 1) * fineness) - 1;
+  const lastRow = Math.floor(width * fineness - ROAD_LINE_WEIGHT);
+  const startAlong = 0.5 + 0.5 / fineness;
+  const startAcross = (width - lastRow / fineness) / 2;
+  const [left, top] = alongX
+    ? [road.x + startAlong, road.y + startAcross]
+    : [road.x + startAcross, road.y + startAlong];
+  const resolution = alongX ? [lastColumn, lastRow] : [lastRow, lastColumn];
+  const roadToWorld: DomainToWorld = (x, y) => toWorld(left + x / fineness, top + y / fineness);
 
   const nodes = makeDomain(resolution, roadToWorld).filter(inView);
   if (nodes.length === 0) return undefined;
@@ -304,7 +316,13 @@ function createScene(props: SketchProps, seed: string): (growth: number) => void
       (growth: number) => {
         const t = Math.min(1, Math.max(0, (growth - delay) / UNDERLAY_SPAN));
         drawUnderlay(context, outline, underlay, eases.sineInOut(t));
+        context.save();
+        if (plot.kind === 'earth') {
+          traceOutline(context, outline);
+          context.clip();
+        }
         drawLines({ ...props, playhead: growth });
+        context.restore();
       },
     ];
   });
@@ -374,6 +392,8 @@ export const sketch = (props: SketchProps) => {
 
   // An export asked for from outside (/export, the archive) gets the finished
   // picture, however early it comes. `exportFrame` saves the canvas as it stands.
+  // With animate on, the shared runner (`src/index.ts`) also writes a second,
+  // part-grown export about two seconds later.
   import.meta.hot?.on('mcp:export', () => {
     draw(1);
     props.exportFrame();
