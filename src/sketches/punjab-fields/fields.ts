@@ -1,5 +1,5 @@
 /**
- * Fields of Punjab: farmland from straight above. Drag it, or pinch to zoom, to see more.
+ * Fields of Punjab: farmland from straight above. Drag or scroll it, or pinch to zoom, to see more.
  * One tilted lattice covers the land; `layout.ts` cuts it into plots, a canvas of
  * it at a time, and `land.ts` sets those side by side.
  *

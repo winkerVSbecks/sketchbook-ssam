@@ -1,7 +1,8 @@
 /**
- * Moves the view from the canvas: one pointer drags it, two fingers pinch it, and
- * a trackpad pinch zooms about the pointer. A plain scroll is left to the page,
- * which is why `attachCameraGestures` in `src/ui` is not used: it pans on one.
+ * Moves the view from the canvas: one pointer drags it, two fingers pinch it, a
+ * trackpad pinch zooms about the pointer, and a two-finger scroll pans it, as in
+ * Figma. So a mouse wheel over the canvas pans too (Shift turns it sideways where
+ * the browser does); off the canvas the page scrolls as usual.
  */
 import { clientToLogical } from '../../ui/pointer';
 import { clamp } from '../../ui/types';
@@ -20,6 +21,11 @@ interface GestureOptions {
   zoomRange: { min: number; max: number };
   /** Gets a zoom within the range. The pan is not limited. */
   onView: (view: View) => void;
+  /**
+   * Runs a callback before the next frame is drawn. Scrolling is gathered up and
+   * moves the view once a frame. Defaults to `requestAnimationFrame`.
+   */
+  nextFrame?: (callback: () => void) => void;
 }
 
 /** What Safari sends for a trackpad pinch, in place of a wheel event. */
@@ -33,6 +39,8 @@ const WHEEL_ZOOM = 0.01;
 const WHEEL_MOST = 25;
 /** Pixels in a line, for browsers that measure the wheel in lines. */
 const WHEEL_LINE = 16;
+/** Share of the canvas's shown size in a page, for browsers that measure the wheel in pages. */
+const WHEEL_PAGE = 0.9;
 
 /** The land under a point of the canvas, measured as the pan is. `middle` is the canvas's. */
 export const landAt = ({ pan, zoom }: View, at: Pt, middle: Pt): Pt => ({
@@ -49,7 +57,13 @@ export const viewWith = (land: Pt, at: Pt, zoom: number, middle: Pt): View => ({
 /** Returns a function that detaches it. */
 export function attachGestures(
   canvas: HTMLCanvasElement,
-  { getSize, getView, zoomRange, onView }: GestureOptions,
+  {
+    getSize,
+    getView,
+    zoomRange,
+    onView,
+    nextFrame = (callback) => requestAnimationFrame(callback),
+  }: GestureOptions,
 ): () => void {
   const toCanvas = (e: { clientX: number; clientY: number }) => clientToLogical(canvas, e, getSize);
   const middle = (): Pt => {
@@ -57,6 +71,9 @@ export function attachGestures(
     return { x: width / 2, y: height / 2 };
   };
   const inRange = (zoom: number) => clamp(zoom, zoomRange.min, zoomRange.max);
+
+  const listening = new AbortController();
+  const { signal } = listening;
 
   /** Where each pointer that is down is now. The first two move the view. */
   const pointers = new Map<number, Pt & { touch: boolean }>();
@@ -86,6 +103,7 @@ export function attachGestures(
   const onDown = (e: PointerEvent) => {
     // Ctrl and a click opens the context menu on a Mac, which may swallow the release.
     if (e.button !== 0 || (e.ctrlKey && !isTouch(e))) return;
+    scrollNow();
     canvas.setPointerCapture(e.pointerId);
     track(e);
     takeHold();
@@ -110,15 +128,49 @@ export function attachGestures(
     takeHold();
   };
 
+  /** Scrolling not yet applied, in canvas units: it waits for the next frame. */
+  const scrolled: Pt = { x: 0, y: 0 };
+  let frameAsked = false;
+  /** Moves the view by what has been scrolled, so a pinch or drag after it starts from there. */
+  const scrollNow = () => {
+    if (scrolled.x === 0 && scrolled.y === 0) return;
+    const { pan, zoom } = getView();
+    onView({ pan: { x: pan.x + scrolled.x / zoom, y: pan.y + scrolled.y / zoom }, zoom });
+    scrolled.x = scrolled.y = 0;
+    takeHold();
+  };
+  const onFrame = () => {
+    frameAsked = false;
+    if (!signal.aborted) scrollNow();
+  };
+  /**
+   * The view moves the way the page would have scrolled, so the land follows the
+   * fingers under natural scrolling. The browser has already chosen that sign.
+   */
+  const scrollBy = (e: WheelEvent) => {
+    const shown = canvas.getBoundingClientRect();
+    const [width, height] = getSize();
+    const page = e.deltaMode === e.DOM_DELTA_PAGE;
+    const unit = e.deltaMode === e.DOM_DELTA_LINE ? WHEEL_LINE : 1;
+    // Screen pixels to canvas units: the canvas may be shown larger or smaller than it is.
+    scrolled.x += e.deltaX * (page ? WHEEL_PAGE * width : (unit * width) / (shown.width || width));
+    scrolled.y +=
+      e.deltaY * (page ? WHEEL_PAGE * height : (unit * height) / (shown.height || height));
+    if (frameAsked) return;
+    frameAsked = true;
+    nextFrame(onFrame);
+  };
+
   const zoomBy = (factor: number, at: Pt) => {
+    scrollNow();
     const view = getView();
     onView(viewWith(landAt(view, at, middle()), at, inRange(view.zoom * factor), middle()));
     takeHold();
   };
   // Chrome and Firefox send a trackpad pinch as a wheel event with Ctrl held.
   const onWheel = (e: WheelEvent) => {
-    if (!e.ctrlKey) return;
     e.preventDefault();
+    if (!e.ctrlKey) return scrollBy(e);
     const turned = e.deltaY * (e.deltaMode === e.DOM_DELTA_LINE ? WHEEL_LINE : 1);
     zoomBy(Math.exp(-clamp(turned, -WHEEL_MOST, WHEEL_MOST) * WHEEL_ZOOM), toCanvas(e));
   };
@@ -133,8 +185,6 @@ export function attachGestures(
     if (pointers.size === 0 && factor !== 1) zoomBy(factor, toCanvas(e));
   };
 
-  const listening = new AbortController();
-  const { signal } = listening;
   canvas.addEventListener('pointerdown', onDown, { signal });
   canvas.addEventListener('pointermove', onMove, { signal });
   canvas.addEventListener('pointerup', onUp, { signal });

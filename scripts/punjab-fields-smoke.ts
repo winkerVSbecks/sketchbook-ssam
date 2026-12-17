@@ -534,7 +534,7 @@ test('a tile and its fills are the same whichever way it was reached, even once 
  * A stand-in canvas shown at half size, with the gestures on it. Points are given
  * on the canvas. `land` is what is under one, measured as the pan is.
  */
-function gestureRig() {
+function gestureRig(reach = Infinity) {
   const page = new EventTarget();
   Object.assign(globalThis, { window: page });
   const canvas = Object.assign(new EventTarget(), {
@@ -543,11 +543,15 @@ function gestureRig() {
     getBoundingClientRect: () => ({ left: 10, top: 20, width: CANVAS / 2, height: CANVAS / 2 }),
   });
   let view: View = { pan: { x: 30, y: -50 }, zoom: 0.8 };
+  // As the sketch does: the pan goes no farther than the reach.
+  const within = (v: number) => Math.max(-reach, Math.min(reach, v));
+  let frames: (() => void)[] = [];
   const detach = attachGestures(canvas as unknown as HTMLCanvasElement, {
     getSize: () => [CANVAS, CANVAS],
     getView: () => view,
     zoomRange: ZOOM,
-    onView: (next) => (view = next),
+    onView: ({ pan, zoom }) => (view = { pan: { x: within(pan.x), y: within(pan.y) }, zoom }),
+    nextFrame: (callback) => frames.push(callback),
   });
   const send = (type: string, [x, y]: number[], more: object = {}) => {
     const event = new Event(type, { cancelable: true });
@@ -568,7 +572,30 @@ function gestureRig() {
       send(type, at, { pointerId: 1, pointerType: 'mouse', buttons: 1, ...more }),
     blur: () => page.dispatchEvent(new Event('blur')),
     wheel: (deltaY: number, ctrlKey: boolean, at: number[]) =>
-      send('wheel', at, { deltaY, deltaMode: 0, ctrlKey }),
+      send('wheel', at, {
+        deltaX: 0,
+        deltaY,
+        deltaMode: 0,
+        ctrlKey,
+        DOM_DELTA_LINE: 1,
+        DOM_DELTA_PAGE: 2,
+      }),
+    scroll: (deltaX: number, deltaY: number, deltaMode = 0) =>
+      send('wheel', [500, 500], {
+        deltaX,
+        deltaY,
+        deltaMode,
+        ctrlKey: false,
+        DOM_DELTA_LINE: 1,
+        DOM_DELTA_PAGE: 2,
+      }),
+    /** Draws a frame: runs what was asked for before it. Returns how many asked. */
+    frame: () => {
+      const due = frames;
+      frames = [];
+      due.forEach((callback) => callback());
+      return due.length;
+    },
     safari: (type: string, scale: number, at: number[]) => send(`gesture${type}`, at, { scale }),
   };
 }
@@ -679,11 +706,8 @@ test('lifting either finger carries on as a drag, with no jump', () => {
   }
 });
 
-test('a trackpad pinch zooms about the pointer, and a plain scroll is left to the page', () => {
+test('a trackpad pinch zooms about the pointer', () => {
   const { wheel, land, view } = gestureRig();
-  const before = view();
-  assert.equal(wheel(40, false, [200, 900]).defaultPrevented, false);
-  assert.deepEqual(view(), before);
   const held = land([200, 900]);
   // Steps far finer than the slider's must add up.
   for (let i = 0; i < 100; i++) assert.ok(wheel(-0.2, true, [200, 900]).defaultPrevented);
@@ -691,6 +715,63 @@ test('a trackpad pinch zooms about the pointer, and a plain scroll is left to th
   assertNear(land([200, 900]), held);
   for (let i = 0; i < 20; i++) wheel(120, true, [200, 900]);
   assert.equal(view().zoom, ZOOM.min);
+});
+
+test('a two-finger scroll pans the way the page would scroll, once a frame, not the page', () => {
+  const { scroll, frame, view } = gestureRig();
+  const before = view();
+  // The canvas is shown at half size: a screen pixel is two canvas units, and at zoom 0.8 that
+  // is 2.5 units of land.
+  for (let i = 0; i < 10; i++) {
+    assert.ok(scroll(3, -2).defaultPrevented);
+    assert.ok(scroll(1, 6).defaultPrevented);
+  }
+  assert.deepEqual(view(), before, 'nothing moves until the frame');
+  assert.equal(frame(), 1, 'twenty events ask for one frame');
+  assertNear([view().pan.x, view().pan.y], [30 + 40 * 2.5, -50 + 40 * 2.5]);
+  assert.equal(view().zoom, 0.8);
+  assert.equal(frame(), 0);
+});
+
+test('a scroll in lines or pages moves a sensible distance', () => {
+  const lines = gestureRig();
+  lines.scroll(0, 3, 1);
+  lines.frame();
+  assertNear([lines.view().pan.y], [-50 + (3 * 16 * 2) / 0.8]);
+  const pages = gestureRig();
+  pages.scroll(-1, 0, 2);
+  pages.frame();
+  assertNear([pages.view().pan.x], [30 - (0.9 * CANVAS) / 0.8]);
+});
+
+test('scrolling stops at the reach, and turns back at once', () => {
+  const { scroll, frame, view } = gestureRig(400);
+  for (let i = 0; i < 50; i++) {
+    scroll(0, 400);
+    frame();
+  }
+  assert.equal(view().pan.y, 400);
+  scroll(0, -8);
+  frame();
+  assertNear([view().pan.y], [400 - 20]);
+});
+
+test('scroll and pinch alternate without a jump, and a drag starts from the scrolled view', () => {
+  const { scroll, wheel, frame, mouse, land, view } = gestureRig();
+  scroll(20, 0);
+  // A pinch before the frame takes the scroll first, then zooms about the pointer.
+  const held = [30 + 20 * 2.5 + (200 - CANVAS / 2) / 0.8, -50 + (900 - CANVAS / 2) / 0.8];
+  wheel(-10, true, [200, 900]);
+  assertNear(land([200, 900]), held);
+  assert.equal(frame(), 1);
+  const zoomed = view();
+  frame();
+  assert.deepEqual(view(), zoomed, 'the scroll is not applied twice');
+  scroll(0, 10);
+  const grab = [land([300, 300])[0], land([300, 300])[1] + (10 * 2) / zoomed.zoom];
+  mouse('pointerdown', [300, 300]);
+  mouse('pointermove', [350, 360]);
+  assertNear(land([350, 360]), grab);
 });
 
 test("Safari's pinch zooms about the pointer, but not on top of the fingers' own", () => {
