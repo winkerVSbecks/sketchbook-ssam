@@ -1,19 +1,3 @@
-/**
- * Punjab Fields — Weave. Each plot holds dense or open Nalee linework on its
- * own lattice within the tilted patchwork.
- *
- *   green  every node, dense lines
- *   crop   every node, lighter and thinner, straight runs
- *   earth  every other row, joined at alternate ends: a ploughman's path
- *
- * Under its lines each plot is solid in a deeper shade of their colour, so bare
- * dirt shows only in the bunds and along the ways.
- *
- * Roads are filled too, by finer lines that keep turning. Laneways are too narrow.
- *
- * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
- * `panel.ts` changes the seed and turns the grow-in on and off while it runs.
- */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
@@ -23,23 +7,19 @@ import { palettes } from '../../colors/mindful-palettes';
 import { createNaleeSystem, makeDomain } from '../nalee';
 import type { Config, DomainToWorld, Node, Walker } from '../nalee';
 import { createFieldLayout, createTiltedLattice, plotPolygon } from './layout';
-import type { LatticeRect, Plot, PlotKind, Way } from './layout';
-import { createOverlays, wayGrownAt } from './overlays';
+import type { LatticeRect, Plot, PlotKind } from './layout';
 import { createPanel } from './panel';
 import type { PanelParams } from './panel';
 import { overlayPalette } from './palette';
 import type { PlotColors } from './palette';
 
 /** The seed the panel starts from. */
-const SEED = 'punjab';
+const SEED = import.meta.env.VITE_WEAVE_SEED ?? 'punjab';
 /** Where the panel's switch starts: true grows the picture in, false shows it finished at once. */
 const ANIMATE = false;
 /** Angle of the whole patchwork, in degrees. */
 const TILT = 35;
-/**
- * Spacing of the plan in canvas units: plots, ways and plants are laid out on
- * this lattice, so it sets their size.
- */
+/** Spacing of the plot layout in canvas units. */
 const PLAN_CELL = 4;
 interface LineProfile {
   spacing: number;
@@ -62,26 +42,8 @@ const weavePalette: PlotColors[] = [yellow, rust, amber, teal, indigo, flax].map
     lines: config.lineMix.map((amount) => formatHex(ramp(amount))),
   };
 });
-/**
- * Spacing of the squiggle in the roads, in canvas units: finer than the fields',
- * so the narrow strip holds five rows, enough for a line to turn in.
- */
-const ROAD_CELL = 8 / 3;
-/** Line width of the squiggle as a share of `ROAD_CELL`. */
-const ROAD_LINE_WEIGHT = 0.5;
-/** Nodes per `walkerCount` in a road. */
-const ROAD_NODES_PER_WALKER = 40;
 /** Plots closer than this, in plan cells, count as neighbours: wider than a laneway. */
 const NEIGHBOUR_GAP = 3;
-/** How much is planted, 0 to 1: the share of boundary stretches and plot corners with trees or bushes. */
-const PLANTING_DENSITY = 0.06;
-/** Switch a layer off here. A plant's shadow goes with it. */
-const LAYERS = {
-  roads: true,
-  laneways: true,
-  bushes: true,
-  trees: true,
-};
 
 /** The picture is finished at this playhead and holds for the rest of the loop. */
 const GROWN_AT = 0.7;
@@ -214,53 +176,6 @@ function drawGrowingLine(
   context.stroke();
 }
 
-/**
- * Fills a road with one Nalee system of constantly-turning walkers, on a fine
- * lattice centred in the road, as many rows as fit with their line width. Its
- * lines start once the road has run out to its full length.
- */
-function createRoadSquiggle(
-  props: SketchProps,
-  road: Way,
-  toWorld: DomainToWorld,
-  startsAt: number,
-  inView: (node: Node) => boolean,
-): ((growth: number) => void) | undefined {
-  const fineness = PLAN_CELL / ROAD_CELL;
-  const alongX = road.along === 'x';
-  const [length, width] = alongX ? [road.w, road.h] : [road.h, road.w];
-  // The last column and row, counted from 0. Lengthwise the lines stop half a
-  // plan cell short of the road they meet.
-  const lastColumn = Math.round((length - 1) * fineness) - 1;
-  const lastRow = Math.floor(width * fineness - ROAD_LINE_WEIGHT);
-  const startAlong = 0.5 + 0.5 / fineness;
-  const startAcross = (width - lastRow / fineness) / 2;
-  const [left, top] = alongX
-    ? [road.x + startAlong, road.y + startAcross]
-    : [road.x + startAcross, road.y + startAlong];
-  const resolution = alongX ? [lastColumn, lastRow] : [lastRow, lastColumn];
-  const roadToWorld: DomainToWorld = (x, y) => toWorld(left + x / fineness, top + y / fineness);
-
-  const nodes = makeDomain(resolution, roadToWorld).filter(inView);
-  if (nodes.length === 0) return undefined;
-
-  const config: Config = {
-    resolution,
-    size: ROAD_CELL,
-    stepSize: ROAD_CELL * (1 - ROAD_LINE_WEIGHT),
-    walkerCount: Math.max(1, Math.round(nodes.length / ROAD_NODES_PER_WALKER)),
-    flat: false,
-    padding: 0,
-    pathStyle: (ctx, walker, pts, growth) => {
-      const t = Math.min(1, Math.max(0, (growth - startsAt) / (1 - startsAt)));
-      drawGrowingLine(ctx, walker, pts, eases.sineInOut(t));
-    },
-  };
-  const { ways, roadLines } = overlayPalette;
-  const drawLines = createNaleeSystem(nodes, config, roadToWorld, roadLines, ways.road);
-  return (growth) => drawLines({ ...props, playhead: growth });
-}
-
 /** Builds the picture from a seed; the function it returns draws it at a growth of 0 to 1. */
 function createScene(props: SketchProps, seed: string): (growth: number) => void {
   const { context, width, height } = props;
@@ -269,21 +184,9 @@ function createScene(props: SketchProps, seed: string): (growth: number) => void
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
-  const layout = createFieldLayout({
-    seed,
-    cols,
-    rows,
-    plantingDensity: PLANTING_DENSITY,
-  });
-  const { plots } = layout;
+  const { plots } = createFieldLayout({ seed, cols, rows, plantingDensity: 0 });
   const plotColors = colorPlots(plots);
   const density = Random.createRandom(`${seed}-line-density`);
-
-  const inView = ({ worldX, worldY }: Node) =>
-    worldX > -config.open.spacing &&
-    worldX < width + config.open.spacing &&
-    worldY > -config.open.spacing &&
-    worldY < height + config.open.spacing;
 
   const fields = plots.flatMap((plot, index) => {
     const outline = plotPolygon(plot).map(([x, y]) => toWorld(x, y));
@@ -351,31 +254,10 @@ function createScene(props: SketchProps, seed: string): (growth: number) => void
     ];
   });
 
-  const overlays = createOverlays({
-    seed,
-    layout,
-    toWorld,
-    cell: PLAN_CELL,
-    palette: overlayPalette,
-  });
-
-  // After the plots, so the roads' draws on the shared generator cannot shift them.
-  const squiggles = layout.ways
-    .filter((way) => LAYERS.roads && way.kind === 'road')
-    .flatMap((road) => {
-      const startsAt = wayGrownAt(road, layout);
-      return createRoadSquiggle(props, road, toWorld, startsAt, inView) ?? [];
-    });
-
   return (growth: number) => {
     context.fillStyle = ground;
     context.fillRect(0, 0, width, height);
-    if (LAYERS.laneways) overlays.laneways(context, growth);
-    if (LAYERS.roads) overlays.roads(context, growth);
-    squiggles.forEach((drawSquiggle) => drawSquiggle(growth));
     fields.forEach((drawField) => drawField(growth));
-    if (LAYERS.bushes) overlays.bushes(context, growth);
-    if (LAYERS.trees) overlays.trees(context, growth);
   };
 }
 
