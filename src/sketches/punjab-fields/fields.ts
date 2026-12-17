@@ -6,6 +6,8 @@
  *   green  every node, dense dark lines
  *   crop   every node, lighter and thinner, straight runs
  *   earth  every other row, joined at alternate ends: a ploughman's path
+ *
+ * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
  */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
@@ -15,13 +17,21 @@ import { clipDomain, createNaleeSystem, makeDomain } from '../nalee';
 import type { Config, Node, Walker } from '../nalee';
 import { createFieldLayout, createTiltedLattice, plotPolygon } from './layout';
 import type { Plot, PlotKind } from './layout';
-import { createFieldPalette } from './palette';
+import { createOverlays } from './overlays';
+import { createFieldPalette, createOverlayPalette } from './palette';
 
 const SEED = 'punjab';
 /** Angle of the whole patchwork, in degrees. */
 const TILT = 35;
 /** Lattice spacing in canvas units. */
 const CELL = 8;
+/** Switch a layer off here. A plant's shadow goes with it. */
+const LAYERS = {
+  roads: true,
+  laneways: true,
+  bushes: true,
+  trees: true,
+};
 
 /** The picture is finished at this playhead and holds for the rest of the loop. */
 const GROWN_AT = 0.7;
@@ -125,7 +135,8 @@ export const sketch = (props: SketchProps) => {
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: CELL, tilt });
-  const { plots } = createFieldLayout({ seed: SEED, cols, rows });
+  const layout = createFieldLayout({ seed: SEED, cols, rows });
+  const { plots } = layout;
   const domain = makeDomain([cols, rows], toWorld);
 
   const inView = ({ worldX, worldY }: Node) =>
@@ -164,10 +175,22 @@ export const sketch = (props: SketchProps) => {
     return [createNaleeSystem(nodes, config, toWorld, inks, palette.ground)];
   });
 
+  const overlays = createOverlays({
+    seed: SEED,
+    layout,
+    toWorld,
+    cell: CELL,
+    palette: createOverlayPalette(),
+  });
+
   const draw = (growth: number) => {
     context.fillStyle = palette.ground;
     context.fillRect(0, 0, width, height);
+    if (LAYERS.laneways) overlays.laneways(context, growth);
+    if (LAYERS.roads) overlays.roads(context, growth);
     fields.forEach((drawField) => drawField({ ...props, playhead: growth }));
+    if (LAYERS.bushes) overlays.bushes(context, growth);
+    if (LAYERS.trees) overlays.trees(context, growth);
   };
 
   // An export asked for from outside (/export, the archive) gets the finished

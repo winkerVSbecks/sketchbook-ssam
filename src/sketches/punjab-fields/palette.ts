@@ -53,3 +53,28 @@ export function createFieldPalette(): FieldPalette {
     inks: { green: greens, crop: crops, earth: earths },
   };
 }
+
+export interface OverlayPalette {
+  /** The strip of a road or laneway: paler than the ground. */
+  way: string;
+  /** Wheel tracks on a road. */
+  track: string;
+  /** The two tree tones. */
+  canopy: string;
+  straw: string;
+  bush: string;
+  /** Laid over the fields at `shadowAlpha`, so the lines beneath still show. */
+  shadow: string;
+  shadowAlpha: number;
+}
+
+/** Draws on the shared random generator, so call it after the fills are made. */
+export function createOverlayPalette(): OverlayPalette {
+  const { bg } = cuspPalette({ hue: DIRT_HUE, count: 1, shuffle: false, ground: 'light' });
+  const [, , track] = inks(DIRT_HUE, 0.3, { high: 9, mid: 4.5, low: 1.7 });
+  const [canopy, bush] = inks(145, 0.35, { high: 10, mid: 5, low: 3 });
+  const [, , straw] = inks(95, 0.5, { high: 9, mid: 4.5, low: 1.35 });
+  const [shadow] = inks(DIRT_HUE, 0.5, { high: 12, mid: 9, low: 5 });
+
+  return { way: bg.css, track, canopy, straw, bush, shadow, shadowAlpha: 0.4 };
+}
