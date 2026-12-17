@@ -1,11 +1,16 @@
 /**
- * Node smoke test for `src/sketches/punjab-fields/layout.ts` — the seeded
- * patchwork of plots, ways and plantings, pure logic with no canvas.
+ * Node smoke test for the pure logic of `src/sketches/punjab-fields/`, no canvas
+ * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings, and
+ * `fills.ts`, the Nalee lines of each plot and road.
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
 
+import Random from 'canvas-sketch-util/random';
+
 import { clipDomain, makeDomain } from '../src/sketches/nalee/domain';
+import { buildFill, plotFillSpec, roadStretches } from '../src/sketches/punjab-fields/fills';
+import type { Fill, FillSpec } from '../src/sketches/punjab-fields/fills';
 import {
   createFieldLayout,
   createTiltedLattice,
@@ -287,6 +292,96 @@ test('small and oblong lattices still give a valid layout', () => {
     assert.ok(plots.length > 0);
     assert.equal(sum([...plots, ...ways].map(area)), cols * rows);
   }
+});
+
+console.log('fills');
+
+const COLORS = ['#111', '#222'];
+const [{ plots: somePlots, ways: someWays }] = layouts;
+/** A few plots of each kind, and the stretches of one road. */
+const fillSpecs: FillSpec[] = [
+  ...(['green', 'crop', 'earth'] as PlotKind[]).flatMap((kind) =>
+    somePlots
+      .filter((plot) => plot.kind === kind)
+      .slice(0, 3)
+      .map((plot) => plotFillSpec(plot, SEEDS[0], COLORS)),
+  ),
+  ...someWays
+    .filter((way) => way.kind === 'road')
+    .slice(0, 1)
+    .flatMap((road) => roadStretches(road, SEEDS[0], COLORS).map(({ spec }) => spec)),
+];
+
+test('a fill depends on its own spec only, not on the order or what else is drawn', () => {
+  const forwards = fillSpecs.map(buildFill);
+  const backwards = [...fillSpecs].reverse().map((spec) => {
+    Random.value();
+    return buildFill(spec);
+  });
+  assert.deepEqual(backwards.reverse(), forwards);
+  // A worker sends specs and fills as plain data.
+  assert.deepEqual(structuredClone(forwards), forwards);
+});
+
+test('plots of the same size in another place or under another seed are filled differently', () => {
+  const plot = { ...somePlots[0], x: 0, y: 0, w: 30, h: 20 };
+  const fill = (x: number, seed: string) => buildFill(plotFillSpec({ ...plot, x }, seed, COLORS));
+  assert.notDeepEqual(fill(50, 'wheat'), fill(0, 'wheat'));
+  assert.notDeepEqual(fill(0, 'mustard'), fill(0, 'wheat'));
+});
+
+/** Every lattice node the lines pass through, in units of `spacing`. */
+function nodesOf({ lines }: Fill, spacing: number): string[] {
+  return lines.flatMap(({ points }) => {
+    const at = (i: number) => [points[2 * i] / spacing, points[2 * i + 1] / spacing];
+    const nodes = [at(0)];
+    for (let i = 1; i < points.length / 2; i++) {
+      const [[ax, ay], [bx, by]] = [at(i - 1), at(i)];
+      const steps = Math.round(Math.abs(bx - ax) + Math.abs(by - ay));
+      for (let j = 1; j <= steps; j++) {
+        nodes.push([ax + ((bx - ax) * j) / steps, ay + ((by - ay) * j) / steps]);
+      }
+    }
+    return nodes.map(([x, y]) => `${Math.round(x)},${Math.round(y)}`);
+  });
+}
+
+test('green and crop lines, and road lines, pass once through every node and stay inside', () => {
+  for (const spec of fillSpecs) {
+    if (spec.kind === 'earth') continue;
+    const nodes = nodesOf(buildFill(spec), spec.spacing);
+    const expected = spec.kind === 'road' ? spec.columns * spec.rows : (spec.w - 1) * (spec.h - 1);
+    assert.equal(nodes.length, expected);
+    assert.equal(new Set(nodes).size, expected);
+  }
+});
+
+test('a finer spacing fills the same plot with more lines of the same weight', () => {
+  const plot = somePlots[0];
+  const [coarse, fine] = [1, 0.5].map((spacing) =>
+    buildFill(plotFillSpec(plot, SEEDS[0], COLORS, spacing)),
+  );
+  assert.ok(Math.abs(fine.lineWidth - coarse.lineWidth / 2) < 1e-9);
+  assert.equal(nodesOf(fine, 0.5).length, (2 * plot.w - 1) * (2 * plot.h - 1));
+});
+
+test('the stretches of a road share one lattice and leave no gap between them', () => {
+  everyLayout(({ ways }) => {
+    for (const road of ways.filter((way) => way.kind === 'road')) {
+      const stretches = roadStretches(road, 'wheat', COLORS);
+      const [at, size] = road.along === 'x' ? (['x', 'w'] as const) : (['y', 'h'] as const);
+      stretches.forEach((stretch, i) => {
+        const before = stretches[i - 1];
+        if (before) {
+          const step = stretch[at] - (before[at] + before[size]);
+          assert.ok(Math.abs(step - stretch.spec.spacing) < 1e-9);
+        }
+        assert.ok(stretch.x > road.x && stretch.x + stretch.w < road.x + road.w);
+        assert.ok(stretch.y > road.y && stretch.y + stretch.h < road.y + road.h);
+      });
+      assert.equal(new Set(stretches.map(({ spec }) => spec.seed)).size, stretches.length);
+    }
+  });
 });
 
 console.log(`\n${passed} tests passed`);
