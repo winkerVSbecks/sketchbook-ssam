@@ -74,6 +74,8 @@ export const fieldPalette: FieldPalette = {
 export interface OverlayPalette {
   /** The strip of each kind of way: roads a step lighter than the ground, laneways the same. */
   ways: Record<WayKind, string>;
+  /** The squiggle in the roads mixes these. */
+  roadLines: string[];
   /** The two tree tones. */
   canopy: string;
   straw: string;
@@ -85,6 +87,7 @@ export interface OverlayPalette {
 
 export const overlayPalette: OverlayPalette = {
   ways: { road: DERIVED.roadEarth, laneway: OK.asphalt },
+  roadLines: [OK.woodgrain],
   canopy: OK.realmOfTheUnderworld,
   straw: OK.magnoliaPetal,
   bush: OK.lusciousLemongrass,

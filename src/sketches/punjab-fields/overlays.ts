@@ -93,10 +93,8 @@ export function createOverlays(config: OverlayConfig): Overlays {
     (kind: WayKind): DrawLayer =>
     (context, growth) => {
       const shown = ways.filter((way) => way.kind === kind);
-      const grown = (way: Way) => {
-        const delay = LAST_WAY_START * (way.along === 'x' ? way.y / rows : way.x / cols);
-        return eases.sineInOut(progress(growth, delay, WAY_SPAN));
-      };
+      const grown = (way: Way) =>
+        eases.sineInOut(progress(growth, wayDelay(way, { cols, rows }), WAY_SPAN));
 
       context.setLineDash([]);
       context.lineCap = 'butt';
@@ -144,6 +142,13 @@ export function createOverlays(config: OverlayConfig): Overlays {
 
 const progress = (growth: number, delay: number, span: number) =>
   Math.min(1, Math.max(0, (growth - delay) / span));
+
+const wayDelay = ({ along, x, y }: Way, { cols, rows }: Pick<FieldLayout, 'cols' | 'rows'>) =>
+  LAST_WAY_START * (along === 'x' ? y / rows : x / cols);
+
+/** The growth at which a way has run out to its full length. */
+export const wayGrownAt = (way: Way, lattice: Pick<FieldLayout, 'cols' | 'rows'>) =>
+  wayDelay(way, lattice) + WAY_SPAN;
 
 const wayWidth = ({ along, w, h }: Way) => (along === 'x' ? h : w);
 

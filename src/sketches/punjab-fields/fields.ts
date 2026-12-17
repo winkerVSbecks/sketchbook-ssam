@@ -10,6 +10,8 @@
  * Under its lines each plot is solid in a deeper shade of their colour, so bare
  * dirt shows only in the bunds and along the ways.
  *
+ * Roads are filled too, by finer lines that keep turning. Laneways are too narrow.
+ *
  * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
  * `panel.ts` changes the seed and turns the grow-in on and off while it runs.
  */
@@ -20,8 +22,8 @@ import eases from 'eases';
 import { clipDomain, createNaleeSystem, makeDomain } from '../nalee';
 import type { Config, DomainToWorld, Node, Walker } from '../nalee';
 import { createFieldLayout, createTiltedLattice, plotPolygon } from './layout';
-import type { LatticeRect, Plot, PlotKind } from './layout';
-import { createOverlays } from './overlays';
+import type { LatticeRect, Plot, PlotKind, Way } from './layout';
+import { createOverlays, wayGrownAt } from './overlays';
 import { createPanel } from './panel';
 import type { PanelParams } from './panel';
 import { fieldPalette, overlayPalette } from './palette';
@@ -46,6 +48,15 @@ const LINE_WEIGHT: Record<PlotKind, [number, number]> = {
   crop: [0.42, 0.6],
   earth: [0.5, 0.65],
 };
+/**
+ * Spacing of the squiggle in the roads, in canvas units: finer than the fields',
+ * so the narrow strip holds six rows, enough for a line to turn in.
+ */
+const ROAD_CELL = 8 / 3;
+/** Line width of the squiggle as a share of `ROAD_CELL`. */
+const ROAD_LINE_WEIGHT = 0.5;
+/** Nodes per `walkerCount` in a road. */
+const ROAD_NODES_PER_WALKER = 40;
 /** Plots closer than this, in plan cells, count as neighbours: wider than a laneway. */
 const NEIGHBOUR_GAP = 3;
 /** How much is planted, 0 to 1: the share of boundary stretches and plot corners with trees or bushes. */
@@ -173,7 +184,7 @@ function drawGrowingLine(
 
   if (progress < 1) {
     // Nodes are one cell apart, so length follows from their number.
-    const length = Math.max(1, pts.length - 1) * CELL;
+    const length = Math.max(1, pts.length - 1) * walker.size;
     context.setLineDash([length * progress, length * 2]);
   } else {
     context.setLineDash([]);
@@ -186,6 +197,48 @@ function drawGrowingLine(
   if (rest.length === 0) context.lineTo(startX + 0.01, startY);
   rest.forEach(([x, y]) => context.lineTo(x, y));
   context.stroke();
+}
+
+/**
+ * Fills a road with one Nalee system of constantly-turning walkers, on a fine
+ * lattice centred in the strip that shows between the plots. Its lines start
+ * once the strip has run out to its full length.
+ */
+function createRoadSquiggle(
+  props: SketchProps,
+  road: Way,
+  toWorld: DomainToWorld,
+  startsAt: number,
+  inView: (node: Node) => boolean,
+): ((growth: number) => void) | undefined {
+  const fineness = PLAN_CELL / ROAD_CELL;
+  // Plots stop half a cell short of their edges, so the strip is half a cell
+  // wider each side than the road; its ends stop short of the road they meet.
+  const alongX = road.along === 'x';
+  const [left, top] = alongX ? [road.x + 0.5, road.y - 0.5] : [road.x - 0.5, road.y + 0.5];
+  const [w, h] = alongX ? [road.w - 1, road.h + 1] : [road.w + 1, road.h - 1];
+  const resolution = [Math.round(w * fineness) - 1, Math.round(h * fineness) - 1];
+  const roadToWorld: DomainToWorld = (x, y) =>
+    toWorld(left + (x + 0.5) / fineness, top + (y + 0.5) / fineness);
+
+  const nodes = makeDomain(resolution, roadToWorld).filter(inView);
+  if (nodes.length === 0) return undefined;
+
+  const config: Config = {
+    resolution,
+    size: ROAD_CELL,
+    stepSize: ROAD_CELL * (1 - ROAD_LINE_WEIGHT),
+    walkerCount: Math.max(1, Math.round(nodes.length / ROAD_NODES_PER_WALKER)),
+    flat: false,
+    padding: 0,
+    pathStyle: (ctx, walker, pts, growth) => {
+      const t = Math.min(1, Math.max(0, (growth - startsAt) / (1 - startsAt)));
+      drawGrowingLine(ctx, walker, pts, eases.sineInOut(t));
+    },
+  };
+  const { ways, roadLines } = overlayPalette;
+  const drawLines = createNaleeSystem(nodes, config, roadToWorld, roadLines, ways.road);
+  return (growth) => drawLines({ ...props, playhead: growth });
 }
 
 /** Builds the picture from a seed; the function it returns draws it at a growth of 0 to 1. */
@@ -264,11 +317,20 @@ function createScene(props: SketchProps, seed: string): (growth: number) => void
     palette: overlayPalette,
   });
 
+  // After the plots, so the roads' draws on the shared generator cannot shift them.
+  const squiggles = layout.ways
+    .filter((way) => LAYERS.roads && way.kind === 'road')
+    .flatMap((road) => {
+      const startsAt = wayGrownAt(road, layout);
+      return createRoadSquiggle(props, road, toWorld, startsAt, inView) ?? [];
+    });
+
   return (growth: number) => {
     context.fillStyle = fieldPalette.ground;
     context.fillRect(0, 0, width, height);
     if (LAYERS.laneways) overlays.laneways(context, growth);
     if (LAYERS.roads) overlays.roads(context, growth);
+    squiggles.forEach((drawSquiggle) => drawSquiggle(growth));
     fields.forEach((drawField) => drawField(growth));
     if (LAYERS.bushes) overlays.bushes(context, growth);
     if (LAYERS.trees) overlays.trees(context, growth);
