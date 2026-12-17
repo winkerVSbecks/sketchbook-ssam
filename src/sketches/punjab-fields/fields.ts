@@ -11,6 +11,7 @@
  * dirt shows only in the bunds and along the ways.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
+ * `panel.ts` changes the seed and turns the grow-in on and off while it runs.
  */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
@@ -21,11 +22,14 @@ import type { Config, DomainToWorld, Node, Walker } from '../nalee';
 import { createFieldLayout, createTiltedLattice, plotPolygon } from './layout';
 import type { LatticeRect, Plot, PlotKind } from './layout';
 import { createOverlays } from './overlays';
+import { createPanel } from './panel';
+import type { PanelParams } from './panel';
 import { fieldPalette, overlayPalette } from './palette';
 import type { PlotColors } from './palette';
 
+/** The seed the panel starts from. */
 const SEED = 'punjab';
-/** Set to true to grow the picture in; false shows it finished, drawn once. */
+/** Where the panel's switch starts: true grows the picture in, false shows it finished at once. */
 const ANIMATE = false;
 /** Angle of the whole patchwork, in degrees. */
 const TILT = 35;
@@ -184,19 +188,16 @@ function drawGrowingLine(
   context.stroke();
 }
 
-export const sketch = (props: SketchProps) => {
-  const { wrap, context, width, height } = props;
-  if (import.meta.hot) {
-    import.meta.hot.dispose(() => wrap.dispose());
-    import.meta.hot.accept(() => wrap.hotReload());
-  }
+/** Builds the picture from a seed; the function it returns draws it at a growth of 0 to 1. */
+function createScene(props: SketchProps, seed: string): (growth: number) => void {
+  const { context, width, height } = props;
 
-  Random.setSeed(SEED);
+  Random.setSeed(seed);
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
   const layout = createFieldLayout({
-    seed: SEED,
+    seed,
     cols,
     rows,
     plantingDensity: PLANTING_DENSITY,
@@ -256,14 +257,14 @@ export const sketch = (props: SketchProps) => {
   });
 
   const overlays = createOverlays({
-    seed: SEED,
+    seed,
     layout,
     toWorld,
     cell: PLAN_CELL,
     palette: overlayPalette,
   });
 
-  const draw = (growth: number) => {
+  return (growth: number) => {
     context.fillStyle = fieldPalette.ground;
     context.fillRect(0, 0, width, height);
     if (LAYERS.laneways) overlays.laneways(context, growth);
@@ -272,6 +273,42 @@ export const sketch = (props: SketchProps) => {
     if (LAYERS.bushes) overlays.bushes(context, growth);
     if (LAYERS.trees) overlays.trees(context, growth);
   };
+}
+
+export const sketch = (props: SketchProps) => {
+  const { wrap } = props;
+  const params: PanelParams = { seed: SEED, animate: ANIMATE };
+  let draw = createScene(props, params.seed);
+  /** Whether the finished picture is already on the canvas, with nothing left to draw. */
+  let settled = false;
+
+  /** Draws again: from bare ground if the picture grows in, otherwise finished. */
+  const restart = () => {
+    settled = false;
+    if (!params.animate) {
+      props.render();
+      return;
+    }
+    if (wrap.states.paused) props.togglePlay();
+    wrap.states.timeResetted = true;
+  };
+
+  const removePanel = createPanel({
+    params,
+    onSeed: () => {
+      draw = createScene(props, params.seed);
+      restart();
+    },
+    onAnimate: restart,
+  });
+
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      removePanel();
+      wrap.dispose();
+    });
+    import.meta.hot.accept(() => wrap.hotReload());
+  }
 
   // An export asked for from outside (/export, the archive) gets the finished
   // picture, however early it comes. `exportFrame` saves the canvas as it stands.
@@ -280,15 +317,22 @@ export const sketch = (props: SketchProps) => {
     props.exportFrame();
   });
 
-  wrap.render = ({ playhead }: SketchProps) =>
-    draw(ANIMATE ? Math.min(1, playhead / GROWN_AT) : 1);
+  wrap.render = ({ playhead }: SketchProps) => {
+    if (params.animate) {
+      draw(Math.min(1, playhead / GROWN_AT));
+    } else if (!settled) {
+      draw(1);
+      settled = true;
+    }
+  };
 };
 
 export const settings: SketchSettings = {
   mode: '2d',
   dimensions: [1080, 1080],
   pixelRatio: window.devicePixelRatio,
-  animate: ANIMATE,
+  // The loop always runs, so the panel can start the grow-in; a finished picture skips its frames.
+  animate: true,
   duration: 8_000,
   framesFormat: ['mp4'],
   playFps: 60,
