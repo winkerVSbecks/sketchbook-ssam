@@ -9,17 +9,14 @@ import type { DomainToWorld } from '../nalee';
 import type { FieldLayout, Planting, Way, WayKind } from './layout';
 import type { OverlayPalette } from './palette';
 
-/** Bare ground left between a way's strip and the plots beside it, in cells. */
-const VERGE = 0.8;
-/** Distance between a road's two track lines, and their width, in cells. */
-const TRACK_GAP = 1.7;
-const TRACK_WIDTH = 0.28;
+/** How far a way's strip runs on past its ends, in cells, so no seam shows where ways meet. */
+const REACH = 0.5;
 /** Every shadow falls this way, as an angle on the canvas (90 degrees is straight down). */
 const SHADOW_ANGLE = (75 * Math.PI) / 180;
 const SHADOW_DIRECTION: Point = [Math.cos(SHADOW_ANGLE), Math.sin(SHADOW_ANGLE)];
 /** Shadow length of a tree and of a bush, in cells. */
-const TREE_SHADOW = 1.5;
-const BUSH_SHADOW = 0.4;
+const TREE_SHADOW = 3;
+const BUSH_SHADOW = 0.8;
 
 /** Shares of the growing time: ways run out early, plants come up as the fields beside them fill. */
 const WAY_SPAN = 0.45;
@@ -72,11 +69,11 @@ export function createOverlays(config: OverlayConfig): Overlays {
     const { kind, x, y } = planting;
     const isTree = kind === 'tree';
     // Smooth noise, so trees of one tone stand together.
-    const straw = rng.noise2D(x, y, 1 / 30) > 0.3;
+    const straw = rng.noise2D(x, y, 1 / 60) > 0.3;
     const treeColor = straw ? palette.straw : palette.canopy;
     return {
       at: toWorld(x, y),
-      dots: isTree ? treeDots(cell, rng) : [{ x: 0, y: 0, r: cell * rng.range(0.42, 0.6) }],
+      dots: isTree ? treeDots(cell, rng) : [{ x: 0, y: 0, r: cell * rng.range(0.84, 1.2) }],
       color: isTree ? treeColor : palette.bush,
       shadow: cell * (isTree ? TREE_SHADOW : BUSH_SHADOW),
       delay: PLANT_START + (1 - PLANT_START - PLANT_SPAN) * (y / rows),
@@ -100,24 +97,13 @@ export function createOverlays(config: OverlayConfig): Overlays {
         const delay = LAST_WAY_START * (way.along === 'x' ? way.y / rows : way.x / cols);
         return eases.sineInOut(progress(growth, delay, WAY_SPAN));
       };
-      // Ends run on into the way they meet: a road's as far as the nearer track there.
-      const reach = (way: Way) => (kind === 'road' ? (wayWidth(way) - TRACK_GAP) / 2 : VERGE);
-      const line = (way: Way, offset: number) =>
-        wayLine(way, offset, reach(way), grown(way), toWorld);
 
       context.setLineDash([]);
       context.lineCap = 'butt';
       context.strokeStyle = palette.ways[kind];
       shown.forEach((way) => {
-        context.lineWidth = (wayWidth(way) - 2 * VERGE) * cell;
-        strokeLine(context, line(way, 0));
-      });
-      if (kind !== 'road') return;
-
-      context.strokeStyle = palette.track;
-      context.lineWidth = TRACK_WIDTH * cell;
-      shown.forEach((way) => {
-        [-1, 1].forEach((side) => strokeLine(context, line(way, (side * TRACK_GAP) / 2)));
+        context.lineWidth = wayWidth(way) * cell;
+        strokeLine(context, wayLine(way, grown(way), toWorld));
       });
     };
 
@@ -161,21 +147,15 @@ const progress = (growth: number, delay: number, span: number) =>
 
 const wayWidth = ({ along, w, h }: Way) => (along === 'x' ? h : w);
 
-/** A line down a way, `offset` cells off its middle and `reach` cells past its ends. */
-function wayLine(
-  way: Way,
-  offset: number,
-  reach: number,
-  grown: number,
-  toWorld: DomainToWorld,
-): [Point, Point] | undefined {
+/** The line down the middle of a way, run out to `grown` of its length. */
+function wayLine(way: Way, grown: number, toWorld: DomainToWorld): [Point, Point] | undefined {
   if (grown <= 0) return undefined;
   const { x, y, w, h, along } = way;
-  const length = (along === 'x' ? w : h) + 2 * reach;
-  const across = wayWidth(way) / 2 + offset;
+  const length = (along === 'x' ? w : h) + 2 * REACH;
+  const across = wayWidth(way) / 2;
   return along === 'x'
-    ? [toWorld(x - reach, y + across), toWorld(x - reach + length * grown, y + across)]
-    : [toWorld(x + across, y - reach), toWorld(x + across, y - reach + length * grown)];
+    ? [toWorld(x - REACH, y + across), toWorld(x - REACH + length * grown, y + across)]
+    : [toWorld(x + across, y - REACH), toWorld(x + across, y - REACH + length * grown)];
 }
 
 function strokeLine(context: CanvasRenderingContext2D, line: [Point, Point] | undefined) {
@@ -189,16 +169,16 @@ function strokeLine(context: CanvasRenderingContext2D, line: [Point, Point] | un
 
 /** A tree from above: one round crown, or a tight ring of three to five dots. */
 function treeDots(cell: number, rng: typeof Random): Dot[] {
-  if (rng.chance(0.3)) return [{ x: 0, y: 0, r: cell * rng.range(0.9, 1.15) }];
+  if (rng.chance(0.3)) return [{ x: 0, y: 0, r: cell * rng.range(1.8, 2.3) }];
   const count = rng.rangeFloor(3, 6);
   const turn = rng.range(0, Math.PI * 2);
-  const ring = cell * rng.range(0.55, 0.75);
+  const ring = cell * rng.range(1.1, 1.5);
   const outer = Array.from({ length: count }, (_, i) => {
     const angle = turn + (i / count) * Math.PI * 2;
     return {
       x: Math.cos(angle) * ring,
       y: Math.sin(angle) * ring,
-      r: cell * rng.range(0.55, 0.75),
+      r: cell * rng.range(1.1, 1.5),
     };
   });
   // The middle dot closes the hole a wide ring leaves.

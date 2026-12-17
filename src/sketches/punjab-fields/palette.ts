@@ -72,8 +72,6 @@ export function createFieldPalette(): FieldPalette {
 export interface OverlayPalette {
   /** The strip of each kind of way: a little paler than the ground, a road more so. */
   ways: Record<WayKind, string>;
-  /** Wheel tracks on a road: dusty, the one light mark on the dark ways. */
-  track: string;
   /** The two tree tones. */
   canopy: string;
   straw: string;
@@ -85,14 +83,13 @@ export interface OverlayPalette {
 
 /** Draws on the shared random generator, so call it after the fills are made. */
 export function createOverlayPalette(): OverlayPalette {
-  const [laneway, road, track] = inks(DIRT_HUE, 0.36, { high: 12, mid: 9, low: 3.2 });
+  const [laneway, road] = inks(DIRT_HUE, 0.36, { high: 12, mid: 9, low: 3.2 });
   const [canopy, bush] = inks(146, 0.38, { high: 7.4, mid: 5, low: 3 });
   const [, , straw] = inks(88, 0.36, { high: 9, mid: 4.5, low: 1.5 });
   const [shadow] = inks(155, 0.4, { high: 18, mid: 9, low: 5 });
 
   return {
     ways: { road, laneway },
-    track,
     canopy,
     straw,
     bush,

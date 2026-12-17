@@ -27,7 +27,7 @@ function test(name: string, fn: () => void) {
 
 const TILT = (35 * Math.PI) / 180;
 const CANVAS = 1080;
-const lattice = createTiltedLattice({ width: CANVAS, height: CANVAS, cell: 8, tilt: TILT });
+const lattice = createTiltedLattice({ width: CANVAS, height: CANVAS, cell: 4, tilt: TILT });
 const SEEDS = Array.from({ length: 40 }, (_, i) => `punjab-${i}`);
 const layouts = SEEDS.map((seed) =>
   createFieldLayout({ seed, cols: lattice.cols, rows: lattice.rows }),
@@ -217,7 +217,7 @@ test('trees and bushes both line roads and laneways and gather at corners', () =
     for (const { site, x, y } of plantings) {
       if (site === 'corner') {
         const near = plots.some((p) =>
-          plotPolygon(p, 0).some(([cx, cy]) => Math.max(Math.abs(cx - x), Math.abs(cy - y)) <= 3),
+          plotPolygon(p, 0).some(([cx, cy]) => Math.max(Math.abs(cx - x), Math.abs(cy - y)) <= 6),
         );
         assert.ok(near, `${x},${y} is near a corner`);
       } else {

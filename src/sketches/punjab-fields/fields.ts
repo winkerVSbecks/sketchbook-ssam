@@ -32,7 +32,7 @@ const TILT = 35;
  * Spacing of the plan in canvas units: plots, ways and plants are laid out on
  * this lattice, so it sets their size.
  */
-const PLAN_CELL = 8;
+const PLAN_CELL = 4;
 /** Spacing of the lines in canvas units. `PLAN_CELL` must be a whole multiple of it. */
 const CELL = 4;
 /** Line width as a share of `CELL`, picked from this range per plot. */
