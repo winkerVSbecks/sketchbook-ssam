@@ -17,7 +17,9 @@
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
+import { formatHex, interpolate } from 'culori';
 import eases from 'eases';
+import { palettes } from '../../colors/mindful-palettes';
 import { createNaleeSystem, makeDomain } from '../nalee';
 import type { Config, DomainToWorld, Node, Walker } from '../nalee';
 import { createFieldLayout, createTiltedLattice, plotPolygon } from './layout';
@@ -25,7 +27,7 @@ import type { LatticeRect, Plot, PlotKind, Way } from './layout';
 import { createOverlays, wayGrownAt } from './overlays';
 import { createPanel } from './panel';
 import type { PanelParams } from './panel';
-import { fieldPalette, overlayPalette } from './palette';
+import { overlayPalette } from './palette';
 import type { PlotColors } from './palette';
 
 /** The seed the panel starts from. */
@@ -48,7 +50,18 @@ const config = {
   denseShare: 0.35,
   dense: { spacing: 4, weight: [0.48, 0.62] } satisfies LineProfile,
   open: { spacing: 8, weight: [0.61, 0.72] } satisfies LineProfile,
+  underlayMix: 0.24,
+  lineMix: [0.7, 0.9],
 };
+
+const [yellow, rust, amber, teal, indigo, flax, ground] = palettes[1];
+const weavePalette: PlotColors[] = [yellow, rust, amber, teal, indigo, flax].map((ink) => {
+  const ramp = interpolate([ground, ink], 'oklab');
+  return {
+    underlay: formatHex(ramp(config.underlayMix)),
+    lines: config.lineMix.map((amount) => formatHex(ramp(amount))),
+  };
+});
 /**
  * Spacing of the squiggle in the roads, in canvas units: finer than the fields',
  * so the narrow strip holds five rows, enough for a line to turn in.
@@ -134,17 +147,15 @@ const areNeighbours = (a: LatticeRect, b: LatticeRect) =>
   b.y < a.y + a.h + NEIGHBOUR_GAP;
 
 /**
- * Picks each plot's colours among those its neighbours of the same kind use
- * least, so plots side by side stay apart. Draws on the shared generator.
+ * Choose the least-used neighbouring colours across all fill types.
  */
 function colorPlots(plots: Plot[]): PlotColors[] {
   const picked: PlotColors[] = [];
   plots.forEach((plot) => {
-    const options = fieldPalette.plots[plot.kind];
     const taken = picked.filter((_, i) => areNeighbours(plot, plots[i]));
-    const uses = options.map((option) => taken.filter((other) => other === option).length);
+    const uses = weavePalette.map((option) => taken.filter((other) => other === option).length);
     const fewest = Math.min(...uses);
-    picked.push(Random.pick(options.filter((_, i) => uses[i] === fewest)));
+    picked.push(Random.pick(weavePalette.filter((_, i) => uses[i] === fewest)));
   });
   return picked;
 }
@@ -357,7 +368,7 @@ function createScene(props: SketchProps, seed: string): (growth: number) => void
     });
 
   return (growth: number) => {
-    context.fillStyle = fieldPalette.ground;
+    context.fillStyle = ground;
     context.fillRect(0, 0, width, height);
     if (LAYERS.laneways) overlays.laneways(context, growth);
     if (LAYERS.roads) overlays.roads(context, growth);
