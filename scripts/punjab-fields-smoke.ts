@@ -2,7 +2,7 @@
  * Node smoke test for the pure logic of `src/sketches/punjab-fields/`, no canvas
  * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
  * `land.ts`, which sets many side by side, and `fills.ts`, the Nalee lines of
- * each plot and road.
+ * each plot and road, and `gestures.ts`, which moves the view (on a stand-in canvas).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -12,6 +12,8 @@ import Random from 'canvas-sketch-util/random';
 import { clipDomain, makeDomain } from '../src/sketches/nalee/domain';
 import { buildFill, plotFillSpec, roadStretches } from '../src/sketches/punjab-fields/fills';
 import type { Fill, FillSpec } from '../src/sketches/punjab-fields/fills';
+import { attachGestures } from '../src/sketches/punjab-fields/gestures';
+import type { View } from '../src/sketches/punjab-fields/gestures';
 import { createLand } from '../src/sketches/punjab-fields/land';
 import type { Land, LandTile } from '../src/sketches/punjab-fields/land';
 import {
@@ -526,6 +528,145 @@ test('a tile and its fills are the same whichever way it was reached, even once 
   assert.notEqual(back, wandered, 'it was dropped');
   assert.deepEqual(back, direct);
   assert.deepEqual(firstFills(back), firstFills(direct));
+});
+
+/**
+ * A stand-in canvas shown at half size, with the gestures on it. Points are given
+ * on the canvas. `land` is what is under one, measured as the pan is.
+ */
+function gestureRig() {
+  const canvas = Object.assign(new EventTarget(), {
+    style: {},
+    setPointerCapture: () => {},
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: CANVAS / 2, height: CANVAS / 2 }),
+  });
+  let view: View = { pan: { x: 30, y: -50 }, zoom: 0.8 };
+  const detach = attachGestures(canvas as unknown as HTMLCanvasElement, {
+    getSize: () => [CANVAS, CANVAS],
+    getView: () => view,
+    zoomRange: ZOOM,
+    onView: (next) => (view = next),
+  });
+  const send = (type: string, [x, y]: number[], more: object = {}) => {
+    const event = new Event(type, { cancelable: true });
+    Object.assign(event, { clientX: 10 + x / 2, clientY: 20 + y / 2, button: 0, ...more });
+    canvas.dispatchEvent(event);
+    return event;
+  };
+  return {
+    detach,
+    view: () => view,
+    land: ([x, y]: number[]) => [
+      view.pan.x + (x - CANVAS / 2) / view.zoom,
+      view.pan.y + (y - CANVAS / 2) / view.zoom,
+    ],
+    finger: (type: 'down' | 'move' | 'up' | 'cancel', pointerId: number, at: number[]) =>
+      send(`pointer${type}`, at, { pointerId }),
+    wheel: (deltaY: number, ctrlKey: boolean, at: number[]) =>
+      send('wheel', at, { deltaY, deltaMode: 0, ctrlKey }),
+    safari: (type: string, scale: number, at: number[]) => send(`gesture${type}`, at, { scale }),
+  };
+}
+
+function assertNear(actual: number[], expected: number[]) {
+  actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-6, `${actual} / ${expected}`));
+}
+
+test('one finger drags the land with it, and a cancelled touch leaves the view alone', () => {
+  const { finger, land, view } = gestureRig();
+  const held = land([200, 300]);
+  finger('down', 1, [200, 300]);
+  finger('move', 1, [420, 110]);
+  assertNear(land([420, 110]), held);
+  assert.equal(view().zoom, 0.8);
+  const before = view();
+  finger('cancel', 1, [0, 0]);
+  finger('move', 1, [900, 900]);
+  assert.deepEqual(view(), before);
+});
+
+test('the land under two fingers stays under them as they spread and drift', () => {
+  const { finger, land, view } = gestureRig();
+  const held = [land([400, 500]), land([600, 500])];
+  finger('down', 1, [400, 500]);
+  finger('down', 2, [600, 500]);
+  finger('move', 1, [350, 620]);
+  finger('move', 2, [650, 620]);
+  assertNear([view().zoom], [1.2]);
+  assertNear(land([350, 620]), held[0]);
+  assertNear(land([650, 620]), held[1]);
+});
+
+test('a pinch stops at the ends of the zoom, still about the fingers', () => {
+  const { finger, land, view } = gestureRig();
+  const held = land([500, 300]);
+  finger('down', 1, [450, 300]);
+  finger('down', 2, [550, 300]);
+  finger('move', 1, [100, 300]);
+  finger('move', 2, [900, 300]);
+  assert.equal(view().zoom, ZOOM.max);
+  assertNear(land([500, 300]), held);
+  finger('move', 1, [499, 300]);
+  finger('move', 2, [501, 300]);
+  assert.equal(view().zoom, ZOOM.min);
+  assertNear(land([500, 300]), held);
+});
+
+test('lifting either finger carries on as a drag, with no jump', () => {
+  for (const [lifted, left, at] of [
+    [1, 2, [700, 500]],
+    [2, 1, [300, 500]],
+  ] as [number, number, number[]][]) {
+    const { finger, land, view } = gestureRig();
+    finger('down', 1, [400, 500]);
+    finger('down', 2, [600, 500]);
+    finger('move', 1, [300, 500]);
+    finger('move', 2, [700, 500]);
+    const before = view();
+    finger('up', lifted, [500, 500]);
+    finger('move', left, at);
+    assertNear([view().pan.x, view().pan.y], [before.pan.x, before.pan.y]);
+    const held = land(at);
+    finger('move', left, [at[0] + 40, at[1] - 70]);
+    assertNear(land([at[0] + 40, at[1] - 70]), held);
+    assert.equal(view().zoom, before.zoom);
+  }
+});
+
+test('a trackpad pinch zooms about the pointer, and a plain scroll is left to the page', () => {
+  const { wheel, land, view } = gestureRig();
+  const before = view();
+  assert.equal(wheel(40, false, [200, 900]).defaultPrevented, false);
+  assert.deepEqual(view(), before);
+  const held = land([200, 900]);
+  // Steps far finer than the slider's must add up.
+  for (let i = 0; i < 100; i++) assert.ok(wheel(-0.2, true, [200, 900]).defaultPrevented);
+  assertNear([view().zoom], [0.8 * Math.exp(0.2)]);
+  assertNear(land([200, 900]), held);
+  for (let i = 0; i < 20; i++) wheel(120, true, [200, 900]);
+  assert.equal(view().zoom, ZOOM.min);
+});
+
+test("Safari's pinch zooms about the pointer, but not on top of the fingers' own", () => {
+  const { safari, finger, land, view, detach } = gestureRig();
+  const held = land([700, 200]);
+  safari('start', 1, [700, 200]);
+  safari('change', 1.2, [700, 200]);
+  assert.ok(safari('change', 1.5, [700, 200]).defaultPrevented);
+  safari('end', 1.5, [700, 200]);
+  assertNear([view().zoom], [1.2]);
+  assertNear(land([700, 200]), held);
+
+  finger('down', 1, [400, 500]);
+  finger('down', 2, [600, 500]);
+  const before = view();
+  safari('start', 1, [500, 500]);
+  safari('change', 1.4, [500, 500]);
+  assert.deepEqual(view(), before);
+
+  detach();
+  finger('move', 1, [100, 100]);
+  assert.deepEqual(view(), before);
 });
 
 console.log(`\n${passed} tests passed`);

@@ -1,5 +1,5 @@
 /**
- * Fields of Punjab: farmland from straight above. Drag it, or zoom out, to see more.
+ * Fields of Punjab: farmland from straight above. Drag it, or pinch to zoom, to see more.
  * One tilted lattice covers the land; `layout.ts` cuts it into plots, a canvas of
  * it at a time, and `land.ts` sets those side by side.
  *
@@ -11,14 +11,16 @@
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
  * `panel.ts` changes the seed, turns the grow-in on and off, and zooms and moves
- * the view. `zoom.ts` says how the lines change with the zoom: they are redrawn for
+ * the view; `gestures.ts` does so from the canvas. `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
-import { attachPointer, clamp } from '../../ui';
-import type { PointerTarget, Pt } from '../../ui';
+import { clamp } from '../../ui';
+import type { Pt } from '../../ui';
 import type { DomainToWorld } from '../nalee';
+import { attachGestures } from './gestures';
+import type { View } from './gestures';
 import { createLand } from './land';
 import type { LandTile } from './land';
 import { createTiltedLattice } from './layout';
@@ -87,12 +89,6 @@ interface Content {
   tiles: SceneTile[];
   plots: Patch[];
   roads: Patch[];
-}
-
-interface View {
-  /** From where it starts to its middle, in canvas units at zoom 1. */
-  pan: Pt;
-  zoom: number;
 }
 
 interface Scene {
@@ -253,6 +249,12 @@ export const sketch = (props: SketchProps) => {
     redraw();
   };
 
+  const viewTo = (next: View) => {
+    view.zoom = next.zoom;
+    panel.refreshZoom();
+    panTo(next.pan);
+  };
+
   /** Draws again: from bare ground if the picture grows in, otherwise finished. */
   const restart = () => {
     settled = false;
@@ -277,42 +279,21 @@ export const sketch = (props: SketchProps) => {
       value: pan,
       reach,
       onPan: redraw,
-      onReset: () => {
-        view.zoom = 1;
-        panel.refreshZoom();
-        panTo({ x: 0, y: 0 });
-      },
+      onReset: () => viewTo({ pan: { x: 0, y: 0 }, zoom: 1 }),
     },
   });
 
-  /** Where the pointer took hold, and where the view was then. */
-  let held: { at: Pt; pan: Pt } | undefined;
-  const dragging: PointerTarget = {
-    pointerDown: (at) => {
-      held = { at, pan: { ...pan } };
-      return false;
-    },
-    pointerMove: (at) => {
-      if (!held) return false;
-      // The land follows the pointer, so the view goes the other way.
-      panTo({
-        x: held.pan.x + (held.at.x - at.x) / view.zoom,
-        y: held.pan.y + (held.at.y - at.y) / view.zoom,
-      });
-      return false;
-    },
-    pointerUp: () => {
-      held = undefined;
-      return false;
-    },
-    cursorAt: () => (held ? 'grabbing' : 'grab'),
-  };
-  const detachPointer = attachPointer(canvas, dragging, () => [width, height]);
+  const detachGestures = attachGestures(canvas, {
+    getSize: () => [width, height],
+    getView: () => view,
+    zoomRange: ZOOM,
+    onView: viewTo,
+  });
 
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
       panel();
-      detachPointer();
+      detachGestures();
       workers.dispose();
       wrap.dispose();
     });

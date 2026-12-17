@@ -44,9 +44,9 @@ interface PanControl {
 /** Call it to remove the panel. */
 export interface Panel {
   (): void;
-  /** Shows a pan that changed elsewhere. Also fires `onPan`. */
+  /** Shows a pan that changed elsewhere. Does not fire `onPan`. */
   refreshPan(): void;
-  /** Shows a zoom that changed elsewhere. Also fires `onZoom`. */
+  /** Shows a zoom that changed elsewhere. Does not fire `onZoom`. */
   refreshZoom(): void;
 }
 
@@ -74,15 +74,29 @@ export function createPanel({ params, onSeed, onAnimate, zoom, pan }: PanelConfi
     seedField.refresh();
   });
   pane.addBinding(params, 'animate', { label: 'animate' }).on('change', onAnimate);
+
+  // The zoom and pan controls round to their steps, and write back what they round.
+  // They work on copies, so a gesture's finer values stay as they are.
+  const shown = { zoom: zoom?.view.zoom ?? 1, pan: { x: 0, y: 0, ...pan?.value } };
+  let refreshing = false;
+  const refresh = (field: any) => {
+    refreshing = true;
+    field?.refresh();
+    refreshing = false;
+  };
   const zoomField =
     zoom &&
-    pane.addBinding(zoom.view, 'zoom', {
+    pane.addBinding(shown, 'zoom', {
       label: 'zoom',
       min: zoom.min,
       max: zoom.max,
       step: 0.01,
     });
-  zoomField?.on('change', zoom?.onZoom);
+  zoomField?.on('change', () => {
+    if (!zoom || refreshing) return;
+    zoom.view.zoom = shown.zoom;
+    zoom.onZoom();
+  });
   // The pad counts y downwards, as the canvas does: its dot moves as the view does.
   // Its steps are fine enough to drag smoothly zoomed in, but shown as whole numbers.
   const axis = (reach: number) => ({
@@ -93,14 +107,18 @@ export function createPanel({ params, onSeed, onAnimate, zoom, pan }: PanelConfi
   });
   const panField =
     pan &&
-    pane.addBinding(pan, 'value', {
+    pane.addBinding(shown, 'pan', {
       label: 'pan',
       picker: 'inline',
       x: axis(pan.reach.x),
       y: axis(pan.reach.y),
     });
   if (pan) {
-    panField.on('change', pan.onPan);
+    panField.on('change', () => {
+      if (refreshing) return;
+      Object.assign(pan.value, shown.pan);
+      pan.onPan();
+    });
     pane.addButton({ title: 'reset view' }).on('click', pan.onReset);
   }
 
@@ -109,7 +127,13 @@ export function createPanel({ params, onSeed, onAnimate, zoom, pan }: PanelConfi
     container.remove();
   };
   return Object.assign(remove, {
-    refreshPan: () => panField?.refresh(),
-    refreshZoom: () => zoomField?.refresh(),
+    refreshPan: () => {
+      Object.assign(shown.pan, pan?.value);
+      refresh(panField);
+    },
+    refreshZoom: () => {
+      shown.zoom = zoom?.view.zoom ?? 1;
+      refresh(zoomField);
+    },
   });
 }
