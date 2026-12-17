@@ -1,6 +1,6 @@
 /**
  * Field colours, all off `cuspPalette`: one palette per hue, its contrast
- * targets set per plot kind so green comes out deep, crop bright and earth quiet.
+ * targets set per plot kind so green comes out deep, crop straw and earth quiet.
  * The dirt between plots is darker than any plot's lines, so it divides them.
  */
 import { cuspPalette } from '../../colors/cusphanger';
@@ -46,20 +46,19 @@ function plotColors(hue: number, saturation: number, targets: Targets): PlotColo
 /** Draws on the shared random generator: seed it first. */
 export function createFieldPalette(): FieldPalette {
   const greens = [
-    // Sunlit yellow-green, kelly, emerald and shaded bottle green.
-    plotColors(135, 0.58, { high: 6.2, mid: 3.7, low: 3 }),
-    plotColors(140, 0.58, { high: 8, mid: 4.6, low: 3.6 }),
-    plotColors(145, 0.5, { high: 9, mid: 5, low: 3.9 }),
-    plotColors(146, 0.52, { high: 13, mid: 7.4, low: 5.8 }),
+    // Leaf green, olive and shaded bottle green.
+    plotColors(140, 0.45, { high: 9.2, mid: 6.2, low: 4.9 }),
+    plotColors(128, 0.46, { high: 7.4, mid: 5, low: 4 }),
+    plotColors(150, 0.38, { high: 11.5, mid: 7.8, low: 6.1 }),
   ];
   const crops = [
-    // Mustard in flower, and a paler, slightly greener plot.
-    plotColors(92, 0.69, { high: 2.6, mid: 1.8, low: 1.58 }),
-    plotColors(96, 0.69, { high: 2.4, mid: 1.68, low: 1.48 }),
+    // Ripe straw, and a browner plot.
+    plotColors(93, 0.58, { high: 3, mid: 2.15, low: 1.85 }),
+    plotColors(87, 0.56, { high: 3.3, mid: 2.35, low: 2 }),
   ];
   const earths = [
-    plotColors(64, 0.34, { high: 3.4, mid: 2.4, low: 2 }),
-    plotColors(72, 0.28, { high: 3, mid: 2.1, low: 1.8 }),
+    plotColors(56, 0.32, { high: 4.2, mid: 3, low: 2.5 }),
+    plotColors(66, 0.26, { high: 3.8, mid: 2.7, low: 2.3 }),
   ];
 
   const [dirt] = inks(DIRT_HUE, 0.4, { high: 14.5, mid: 4.5, low: 2 });
@@ -86,9 +85,9 @@ export interface OverlayPalette {
 
 /** Draws on the shared random generator, so call it after the fills are made. */
 export function createOverlayPalette(): OverlayPalette {
-  const [laneway, road, track] = inks(DIRT_HUE, 0.36, { high: 12, mid: 9, low: 2.6 });
-  const [canopy, bush] = inks(150, 0.6, { high: 6.6, mid: 4.4, low: 3 });
-  const [, , straw] = inks(60, 0.35, { high: 9, mid: 4.5, low: 1.25 });
+  const [laneway, road, track] = inks(DIRT_HUE, 0.36, { high: 12, mid: 9, low: 3.2 });
+  const [canopy, bush] = inks(146, 0.38, { high: 7.4, mid: 5, low: 3 });
+  const [, , straw] = inks(88, 0.36, { high: 9, mid: 4.5, low: 1.5 });
   const [shadow] = inks(155, 0.4, { high: 18, mid: 9, low: 5 });
 
   return {
