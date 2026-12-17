@@ -107,7 +107,7 @@ export function createOverlays(config: OverlayConfig): Overlays {
 
       context.setLineDash([]);
       context.lineCap = 'butt';
-      context.strokeStyle = palette.way;
+      context.strokeStyle = palette.ways[kind];
       shown.forEach((way) => {
         context.lineWidth = (wayWidth(way) - 2 * VERGE) * cell;
         strokeLine(context, line(way, 0));
