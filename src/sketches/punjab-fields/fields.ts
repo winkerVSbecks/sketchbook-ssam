@@ -24,6 +24,8 @@ import { createOverlays } from './overlays';
 import { createFieldPalette, createOverlayPalette } from './palette';
 
 const SEED = 'punjab';
+/** Set to true to grow the picture in; false shows it finished, drawn once. */
+const ANIMATE = false;
 /** Angle of the whole patchwork, in degrees. */
 const TILT = 35;
 /**
@@ -245,14 +247,15 @@ export const sketch = (props: SketchProps) => {
     props.exportFrame();
   });
 
-  wrap.render = ({ playhead }: SketchProps) => draw(Math.min(1, playhead / GROWN_AT));
+  wrap.render = ({ playhead }: SketchProps) =>
+    draw(ANIMATE ? Math.min(1, playhead / GROWN_AT) : 1);
 };
 
 export const settings: SketchSettings = {
   mode: '2d',
   dimensions: [1080, 1080],
   pixelRatio: window.devicePixelRatio,
-  animate: true,
+  animate: ANIMATE,
   duration: 8_000,
   framesFormat: ['mp4'],
   playFps: 60,
