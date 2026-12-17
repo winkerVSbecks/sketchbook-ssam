@@ -37,7 +37,8 @@ export function createNaleeSystem(
           config.flat,
           config.size,
           config.stepSize,
-          state.validOption
+          state.validOption,
+          config.walkerType
         );
         state.setOccupied(start);
         state.walkers.push(walker);
@@ -65,13 +66,15 @@ export function createNaleeSystem(
 
   let initialWalkers = true;
 
-  console.table({
-    seed: Random.getSeed(),
-    size: config.size,
-    stepSize: config.stepSize,
-    walkerCount: config.walkerCount,
-    pathStyle: config.pathStyle,
-  });
+  if (!config.quiet) {
+    console.table({
+      seed: Random.getSeed(),
+      size: config.size,
+      stepSize: config.stepSize,
+      walkerCount: config.walkerCount,
+      pathStyle: config.pathStyle,
+    });
+  }
 
   // Run the simulation to fill the grid with walkers
   function runSimulation() {
