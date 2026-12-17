@@ -2,6 +2,6 @@
 import { buildFill } from './fills';
 import type { FillSpec } from './fills';
 
-self.onmessage = ({ data }: MessageEvent<FillSpec>) => {
-  self.postMessage(buildFill(data));
+self.onmessage = ({ data }: MessageEvent<FillSpec[]>) => {
+  self.postMessage(data.map(buildFill));
 };

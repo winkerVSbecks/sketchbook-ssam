@@ -1,5 +1,5 @@
 /**
- * Fields of Punjab: farmland from straight above. Drag it to see more.
+ * Fields of Punjab: farmland from straight above. Drag it, or zoom out, to see more.
  * One tilted lattice covers the land; `layout.ts` cuts it into plots, a canvas of
  * it at a time, and `land.ts` sets those side by side.
  *
@@ -10,7 +10,9 @@
  * turning. Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
- * `panel.ts` changes the seed, turns the grow-in on and off and moves the view.
+ * `panel.ts` changes the seed, turns the grow-in on and off, and zooms and moves
+ * the view. `zoom.ts` says how the lines change with the zoom: they are redrawn for
+ * the new size, not scaled.
  */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
@@ -29,12 +31,15 @@ import {
   buildNow,
   createFillWorkers,
   drawPatch,
+  LINE_REACH,
   overlap,
+  patchesToBuild,
   plotPatches,
   roadPatches,
 } from './patches';
 import type { Bounds, FillWorkers, Patch } from './patches';
 import { fieldPalette, overlayPalette } from './palette';
+import { lineFit, plantSize, ZOOM } from './zoom';
 
 /** The seed the panel starts from. */
 const SEED = 'punjab';
@@ -48,11 +53,12 @@ const TILT = 35;
  */
 const PLAN_CELL = 4;
 /**
- * How far the view moves from where it starts, in canvases each way: 2 gives land
- * five canvases across. The land itself goes on, so no bare edge ever shows.
+ * How far the middle of the view moves from where it starts, in canvases at zoom
+ * 1 each way: 2 gives land five canvases across. The land itself goes on, so no
+ * bare edge shows however far the view is zoomed out.
  */
 const PAN_REACH = 2;
-/** Plots this close outside the view, in canvas units, have their lines built ahead. */
+/** Plots this close outside the view, in canvas units at zoom 1, have their lines built ahead. */
 const READY_MARGIN = 400;
 /** How much is planted, 0 to 1: the share of boundary stretches and plot corners with trees or bushes. */
 const PLANTING_DENSITY = 0.06;
@@ -83,17 +89,21 @@ interface Content {
   roads: Patch[];
 }
 
-interface Scene {
-  /**
-   * Draws what the view holds at `pan`, at a growth of 0 to 1. Returns whether all
-   * of it, and the land around it, is built.
-   */
-  draw(growth: number, pan: Pt): boolean;
-  /** Builds all that shows at `pan` before returning. */
-  finish(pan: Pt): void;
+interface View {
+  /** From where it starts to its middle, in canvas units at zoom 1. */
+  pan: Pt;
+  zoom: number;
 }
 
-const missingIn = ({ plots, roads }: Content) => [...plots, ...roads].filter(({ fill }) => !fill);
+interface Scene {
+  /**
+   * Draws what the view holds, at a growth of 0 to 1. Returns whether all of it,
+   * and the land around it, has the lines it should.
+   */
+  draw(growth: number, view: View): boolean;
+  /** Builds all that shows before returning. */
+  finish(view: View): void;
+}
 
 function createScene(props: SketchProps, seed: string, workers: FillWorkers): Scene {
   const { context, width, height, pixelRatio } = props;
@@ -139,10 +149,14 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
         h: area.h + 2 * PLANT_REACH,
       })
       .map(sceneTile);
-    // Both ways round, as the land is tilted to the bounds. A cell's grace for line width.
-    const within = (patch: Patch) =>
-      overlap(patch.bounds, bounds) &&
-      overlap(patch, { x: area.x - 1, y: area.y - 1, w: area.w + 2, h: area.h + 2 });
+    const reach: Bounds = {
+      x: area.x - LINE_REACH,
+      y: area.y - LINE_REACH,
+      w: area.w + 2 * LINE_REACH,
+      h: area.h + 2 * LINE_REACH,
+    };
+    // Both ways round, as the land is tilted to the bounds.
+    const within = (patch: Patch) => overlap(patch.bounds, bounds) && overlap(patch, reach);
     return {
       tiles,
       plots: tiles.flatMap(({ plots }) => plots.filter(within)),
@@ -150,51 +164,73 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
     };
   };
 
-  const paint = ({ tiles, plots, roads }: Content, growth: number) => {
+  const paint = ({ tiles, plots, roads }: Content, growth: number, zoom: number) => {
+    const fit = lineFit(zoom);
+    const plants = plantSize(zoom);
     const drawOverlay = (layer: keyof Overlays) => {
-      if (LAYERS[layer]) tiles.forEach(({ overlays }) => overlays[layer](context, growth));
+      if (LAYERS[layer]) tiles.forEach(({ overlays }) => overlays[layer](context, growth, plants));
     };
     drawOverlay('laneways');
     drawOverlay('roads');
-    roads.forEach((patch) => drawPatch(context, patch, toWorld, growth));
-    plots.forEach((patch) => drawPatch(context, patch, toWorld, growth));
+    roads.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
+    plots.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
     drawOverlay('bushes');
     drawOverlay('trees');
   };
 
   // Whole device pixels, so nothing shimmers as it moves.
   const snap = (v: number) => Math.round(v * pixelRatio) / pixelRatio;
-  const inView = ({ x, y }: Pt, margin = 0) =>
-    load({
-      x: snap(x) - margin,
-      y: snap(y) - margin,
-      w: width + 2 * margin,
-      h: height + 2 * margin,
+  /** Where the land's origin falls on the canvas: the zoom holds the middle still. */
+  const originOf = ({ pan, zoom }: View): Pt => ({
+    x: snap((width / 2) * (1 - zoom) - pan.x * zoom),
+    y: snap((height / 2) * (1 - zoom) - pan.y * zoom),
+  });
+  const inView = (view: View, margin = 0) => {
+    const origin = originOf(view);
+    return load({
+      x: -origin.x / view.zoom - margin,
+      y: -origin.y / view.zoom - margin,
+      w: width / view.zoom + 2 * margin,
+      h: height / view.zoom + 2 * margin,
     });
+  };
+  /** What needs new lines for this zoom, from the middle of the view out. */
+  const toBuild = ({ plots, roads }: Content, { pan, zoom }: View) => {
+    const [middleX, middleY] = [width / 2 + pan.x, height / 2 + pan.y];
+    return patchesToBuild([...plots, ...roads], lineFit(zoom).spacing)
+      .map((patch) => {
+        const { x, y, w, h } = patch.bounds;
+        return { patch, distance: Math.hypot(x + w / 2 - middleX, y + h / 2 - middleY) };
+      })
+      .sort((a, b) => a.distance - b.distance)
+      .map(({ patch }) => patch);
+  };
 
   return {
-    draw: (growth, pan) => {
-      const shown = inView(pan);
-      const missing = [...missingIn(shown), ...missingIn(inView(pan, READY_MARGIN))];
+    draw: (growth, view) => {
+      const shown = inView(view);
+      const missing = [...toBuild(shown, view), ...toBuild(inView(view, READY_MARGIN), view)];
       workers.want(missing);
 
       context.fillStyle = fieldPalette.ground;
       context.fillRect(0, 0, width, height);
       context.save();
-      context.translate(-snap(pan.x), -snap(pan.y));
-      paint(shown, growth);
+      const origin = originOf(view);
+      context.translate(origin.x, origin.y);
+      context.scale(view.zoom, view.zoom);
+      paint(shown, growth, view.zoom);
       context.restore();
       return missing.length === 0;
     },
-    finish: (pan) => buildNow(missingIn(inView(pan))),
+    finish: (view) => buildNow(toBuild(inView(view), view)),
   };
 }
 
 export const sketch = (props: SketchProps) => {
   const { wrap, canvas, width, height } = props;
   const params: PanelParams = { seed: SEED, animate: ANIMATE };
-  /** Where the view is on the land, from where it starts, in canvas units. */
   const pan: Pt = { x: 0, y: 0 };
+  const view: View = { pan, zoom: 1 };
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
   let settled = false;
 
@@ -205,12 +241,8 @@ export const sketch = (props: SketchProps) => {
   };
 
   const workers = createFillWorkers(redraw);
-  const createFinished = () => {
-    const made = createScene(props, params.seed, workers);
-    made.finish(pan);
-    return made;
-  };
-  let scene = createFinished();
+  let scene = createScene(props, params.seed, workers);
+  scene.finish(view);
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
   /** Moves the view, as far as it goes. */
@@ -236,15 +268,20 @@ export const sketch = (props: SketchProps) => {
     params,
     onSeed: () => {
       panTo({ x: 0, y: 0 });
-      scene = createFinished();
+      scene = createScene(props, params.seed, workers);
       restart();
     },
     onAnimate: restart,
+    zoom: { view, ...ZOOM, onZoom: redraw },
     pan: {
       value: pan,
       reach,
       onPan: redraw,
-      onReset: () => panTo({ x: 0, y: 0 }),
+      onReset: () => {
+        view.zoom = 1;
+        panel.refreshZoom();
+        panTo({ x: 0, y: 0 });
+      },
     },
   });
 
@@ -258,7 +295,10 @@ export const sketch = (props: SketchProps) => {
     pointerMove: (at) => {
       if (!held) return false;
       // The land follows the pointer, so the view goes the other way.
-      panTo({ x: held.pan.x + held.at.x - at.x, y: held.pan.y + held.at.y - at.y });
+      panTo({
+        x: held.pan.x + (held.at.x - at.x) / view.zoom,
+        y: held.pan.y + (held.at.y - at.y) / view.zoom,
+      });
       return false;
     },
     pointerUp: () => {
@@ -284,16 +324,16 @@ export const sketch = (props: SketchProps) => {
   // With animate on, the shared runner (`src/index.ts`) also writes a second,
   // part-grown export about two seconds later.
   import.meta.hot?.on('mcp:export', () => {
-    scene.finish(pan);
-    scene.draw(1, pan);
+    scene.finish(view);
+    scene.draw(1, view);
     props.exportFrame();
   });
 
   wrap.render = ({ playhead }: SketchProps) => {
     if (params.animate) {
-      scene.draw(Math.min(1, playhead / GROWN_AT), pan);
+      scene.draw(Math.min(1, playhead / GROWN_AT), view);
     } else if (!settled) {
-      settled = scene.draw(1, pan);
+      settled = scene.draw(1, view);
     }
   };
 };

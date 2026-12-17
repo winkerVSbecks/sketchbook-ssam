@@ -1,18 +1,21 @@
 /**
  * Patches: the plots and stretches of road of one tile of land, with what it
- * takes to draw each at any growth. A patch's lines come later than the patch
- * itself: `buildNow` makes them at once, `createFillWorkers` in the background.
+ * takes to draw each at any growth and zoom. A patch's lines come later than the
+ * patch itself: `buildNow` makes them at once, `createFillWorkers` in the
+ * background. They are built again when the zoom calls for another number of
+ * lines; until those are ready the patch shows the ones it has.
  */
 import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
-import type { DomainToWorld } from '../nalee';
-import { buildFill, plotFillSpec, roadStretches } from './fills';
+import type { Coord, DomainToWorld } from '../nalee';
+import { buildFill, plotFillSpec, ROAD_SPACING, roadStretches } from './fills';
 import type { Fill, FillLine, FillSpec } from './fills';
 import type { LandTile } from './land';
 import { plotPolygon } from './layout';
 import type { LatticeRect, Plot } from './layout';
 import { wayGrownAt } from './overlays';
 import type { FieldPalette, OverlayPalette, PlotColors } from './palette';
+import type { LineFit } from './zoom';
 
 /** A rectangle in canvas units, upright on the canvas. */
 export interface Bounds {
@@ -22,16 +25,26 @@ export interface Bounds {
   h: number;
 }
 
+/** What fills a patch at some spacing, and the corner its lines are measured from. */
+interface PatchFit {
+  at: Coord;
+  spec: FillSpec;
+}
+
 /** A fill with its finished lines traced, one path for each colour. */
-interface TracedFill extends Fill {
+interface TracedFill extends Fill, PatchFit {
   paths: { color: string; path: Path2D }[];
 }
 
 /** A plot or a stretch of road. Its place is on the whole land's lattice. */
 export interface Patch extends LatticeRect {
   kind: FillSpec['kind'];
-  spec: FillSpec;
-  /** The lines, once they are built. */
+  /** The fit for a `LineFit` spacing. */
+  fitAt(spacing: number): PatchFit;
+  /** The fit it should have now: `patchesToBuild` sets it. */
+  wanted: PatchFit;
+  wantedSpacing: number;
+  /** The lines last built, perhaps for another fit. */
   fill?: TracedFill;
   /** What it covers once tilted. */
   bounds: Bounds;
@@ -51,6 +64,14 @@ const UNDERLAY_SPAN = 0.12;
 /** How far a plot's solid colour stays clear of its edge, in plan cells. */
 const UNDERLAY_INSET = 0.5;
 const MAX_WORKERS = 4;
+/** How far a patch's lines may reach outside it, in plan cells, at any zoom. */
+export const LINE_REACH = 4;
+/**
+ * Small fills go to a worker together, up to about this much work at once: the
+ * sum of their nodes squared, which is what Nalee's time grows with. This much
+ * takes some milliseconds.
+ */
+const BATCH_WORK = 1e6;
 
 export const overlap = (a: Bounds, b: Bounds) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -71,14 +92,21 @@ export function plotPatches(tile: LandTile, toWorld: DomainToWorld, palette: Fie
   const { seed, layout } = tile;
   const colors = colorPlots(layout.plots, seed, palette);
   return layout.plots.map((plot, i): Patch => {
-    const spec = plotFillSpec(plot, seed, colors[i].lines);
+    const placed = place(plot, tile, toWorld);
+    const fitAt = (spacing: number): PatchFit => ({
+      at: placed,
+      spec: plotFillSpec(plot, seed, colors[i].lines, spacing),
+    });
+    const wanted = fitAt(1);
     // Plots start in a ragged wave down the tile.
-    const ragged = Random.createRandom(`${spec.seed}/delay`).value();
+    const ragged = Random.createRandom(`${wanted.spec.seed}/delay`).value();
     const wave = 0.75 * ((plot.y + plot.h / 2) / layout.rows) + 0.25 * ragged;
     return {
-      ...place(plot, tile, toWorld),
+      ...placed,
       kind: plot.kind,
-      spec,
+      fitAt,
+      wanted,
+      wantedSpacing: 1,
       underlay: colors[i].underlay,
       delay: wave * (1 - PLOT_SPAN),
       span: PLOT_SPAN,
@@ -93,10 +121,18 @@ export function roadPatches(tile: LandTile, toWorld: DomainToWorld, palette: Ove
     .filter((way) => way.kind === 'road')
     .flatMap((road) => {
       const delay = wayGrownAt(road, layout);
-      return roadStretches(road, seed, palette.roadLines).map(({ spec, ...rect }): Patch => ({
+      const stretchesAt = (spacing: number) =>
+        roadStretches(road, seed, palette.roadLines, spacing).map(({ x, y, spec }): PatchFit => ({
+          at: { x: tile.x + x, y: tile.y + y },
+          spec,
+        }));
+      const usual = stretchesAt(1);
+      return roadStretches(road, seed, palette.roadLines).map((rect, i): Patch => ({
         ...place(rect, tile, toWorld),
         kind: 'road',
-        spec,
+        fitAt: (spacing) => stretchesAt(spacing)[i],
+        wanted: usual[i],
+        wantedSpacing: 1,
         delay,
         span: 1 - delay,
       }));
@@ -106,8 +142,9 @@ export function roadPatches(tile: LandTile, toWorld: DomainToWorld, palette: Ove
 /** Moves a rectangle from its tile's lattice to the land's, and finds what it covers. */
 function place({ x, y, w, h }: LatticeRect, tile: LandTile, toWorld: DomainToWorld) {
   const rect: LatticeRect = { x: tile.x + x, y: tile.y + y, w, h };
-  // Grown by a cell, for the width of the lines.
-  const corners = plotPolygon(rect, -1).map(([cornerX, cornerY]) => toWorld(cornerX, cornerY));
+  const corners = plotPolygon(rect, -LINE_REACH).map(([cornerX, cornerY]) =>
+    toWorld(cornerX, cornerY),
+  );
   return { ...rect, bounds: boundsOf(corners) };
 }
 
@@ -140,10 +177,26 @@ function colorPlots(plots: Plot[], seed: string, palette: FieldPalette): PlotCol
  * Filling patches
  */
 
-/** Builds whatever lines are missing, holding up the page until they are done. */
+/** Whether two specs of one patch give the same lines. */
+const sameLines = (a: FillSpec, b: FillSpec) => a.columns === b.columns && a.rows === b.rows;
+
+const isBuilt = ({ fill, wanted }: Patch) => !!fill && sameLines(fill.spec, wanted.spec);
+
+/** Fits patches to a spacing and returns those that need new lines for it. */
+export function patchesToBuild(patches: Patch[], spacing: number): Patch[] {
+  return patches.filter((patch) => {
+    if (patch.wantedSpacing !== spacing) {
+      patch.wanted = patch.fitAt(spacing);
+      patch.wantedSpacing = spacing;
+    }
+    return !isBuilt(patch);
+  });
+}
+
+/** Builds the lines patches want, holding up the page until they are done. */
 export function buildNow(patches: Patch[]) {
   patches.forEach((patch) => {
-    patch.fill ??= traceFill(buildFill(patch.spec));
+    patch.fill = traceFill(buildFill(patch.wanted.spec), patch.wanted);
   });
 }
 
@@ -153,7 +206,7 @@ export interface FillWorkers {
   dispose(): void;
 }
 
-/** Builds lines in the background and calls `onFill` each time a patch gets its own. */
+/** Builds lines in the background and calls `onFill` each time some patches get theirs. */
 export function createFillWorkers(onFill: () => void): FillWorkers {
   const count = Math.min(MAX_WORKERS, Math.max(1, navigator.hardwareConcurrency - 1));
   const workers = Array.from(
@@ -164,21 +217,37 @@ export function createFillWorkers(onFill: () => void): FillWorkers {
   const underWay = new Set<Patch>();
   let queue: Patch[] = [];
 
+  const nextBatch = (): Patch[] => {
+    const batch: Patch[] = [];
+    let work = 0;
+    while (queue.length > 0 && work < BATCH_WORK) {
+      const patch = queue.shift()!;
+      if (isBuilt(patch) || underWay.has(patch)) continue;
+      batch.push(patch);
+      work += (patch.wanted.spec.columns * patch.wanted.spec.rows) ** 2;
+    }
+    return batch;
+  };
+
   const startNext = () => {
     while (idle.length > 0) {
-      const patch = queue.shift();
-      if (!patch) return;
-      if (patch.fill || underWay.has(patch)) continue;
+      const batch = nextBatch();
+      if (batch.length === 0) return;
       const worker = idle.pop()!;
-      underWay.add(patch);
-      worker.onmessage = ({ data }: MessageEvent<Fill>) => {
-        patch.fill ??= traceFill(data);
-        underWay.delete(patch);
+      // The zoom may move on while these are built. They are used all the same,
+      // being nearer to what is wanted than the lines before them.
+      const fits = batch.map(({ wanted }) => wanted);
+      batch.forEach((patch) => underWay.add(patch));
+      worker.onmessage = ({ data }: MessageEvent<Fill[]>) => {
+        batch.forEach((patch, i) => {
+          if (!isBuilt(patch)) patch.fill = traceFill(data[i], fits[i]);
+          underWay.delete(patch);
+        });
         idle.push(worker);
         startNext();
         onFill();
       };
-      worker.postMessage(patch.spec);
+      worker.postMessage(fits.map(({ spec }) => spec));
     }
   };
 
@@ -191,14 +260,14 @@ export function createFillWorkers(onFill: () => void): FillWorkers {
   };
 }
 
-function traceFill(fill: Fill): TracedFill {
+function traceFill(fill: Fill, fit: PatchFit): TracedFill {
   const paths = new Map<string, Path2D>();
   fill.lines.forEach((line) => {
     const path = paths.get(line.color) ?? new Path2D();
     paths.set(line.color, path);
     traceLine(path, line);
   });
-  return { ...fill, paths: [...paths].map(([color, path]) => ({ color, path })) };
+  return { ...fill, ...fit, paths: [...paths].map(([color, path]) => ({ color, path })) };
 }
 
 function traceLine(path: Path2D, { points }: FillLine) {
@@ -212,16 +281,17 @@ function traceLine(path: Path2D, { points }: FillLine) {
  * Drawing patches
  */
 
-/** Draws a patch as far as it is grown and built. */
+/** Draws a patch as far as it is grown and built, its lines as wide as `fit` has them. */
 export function drawPatch(
   context: CanvasRenderingContext2D,
   patch: Patch,
   toWorld: DomainToWorld,
   growth: number,
+  fit: LineFit,
 ) {
   const { kind, w, h, underlay, fill, delay, span } = patch;
   context.save();
-  enterPatch(context, patch, toWorld);
+  enterPatch(context, fill?.at ?? patch, toWorld);
   if (underlay) {
     context.beginPath();
     plotPolygon({ x: 0, y: 0, w, h }, UNDERLAY_INSET).forEach(([x, y]) => context.lineTo(x, y));
@@ -233,15 +303,22 @@ export function drawPatch(
     // Furrows run on past the underlay's edge.
     if (kind === 'earth') context.clip();
   }
-  if (fill) drawLines(context, fill, eases.sineInOut(progress(growth, delay, span)));
+  if (fill) {
+    const spacing = fit.spacing * (kind === 'road' ? ROAD_SPACING : 1);
+    // By the spacing asked for, so the width changes smoothly while the number of
+    // lines steps; but never so wide that lines kept from another zoom close up.
+    const width = fill.weight * fit.coverage * Math.min(fill.step, spacing);
+    context.lineWidth = Math.max(fit.leastWidth, width);
+    drawLines(context, fill, eases.sineInOut(progress(growth, delay, span)));
+  }
   context.restore();
 }
 
 const progress = (growth: number, delay: number, span: number) =>
   Math.min(1, Math.max(0, (growth - delay) / span));
 
-/** Moves the context's origin to a patch's corner and its axes onto the lattice, in plan cells. */
-function enterPatch(context: CanvasRenderingContext2D, { x, y }: Patch, toWorld: DomainToWorld) {
+/** Moves the context's origin to a corner of the plan and its axes onto the lattice, in plan cells. */
+function enterPatch(context: CanvasRenderingContext2D, { x, y }: Coord, toWorld: DomainToWorld) {
   const [originX, originY] = toWorld(x, y);
   const [rightX, rightY] = toWorld(x + 1, y);
   const [downX, downY] = toWorld(x, y + 1);
@@ -258,7 +335,6 @@ function enterPatch(context: CanvasRenderingContext2D, { x, y }: Patch, toWorld:
 /** Draws each line up to `grown` of its length. Expects the context in plan cells. */
 function drawLines(context: CanvasRenderingContext2D, fill: TracedFill, grown: number) {
   if (grown <= 0) return;
-  context.lineWidth = fill.lineWidth;
   context.lineCap = 'round';
   context.lineJoin = 'round';
 

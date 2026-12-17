@@ -23,9 +23,11 @@ import type {
   FieldLayout,
   LatticeRect,
   PlantingKind,
+  Plot,
   PlotKind,
   WayKind,
 } from '../src/sketches/punjab-fields/layout';
+import { lineFit, plantSize, ZOOM } from '../src/sketches/punjab-fields/zoom';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -333,10 +335,14 @@ test('plots of the same size in another place or under another seed are filled d
   assert.notDeepEqual(fill(0, 'mustard'), fill(0, 'wheat'));
 });
 
-/** Every lattice node the lines pass through, in units of `spacing`. */
-function nodesOf({ lines }: Fill, spacing: number): string[] {
+/** Every lattice node the lines of a spec pass through, counted in lattice steps. */
+function nodesOf(spec: FillSpec, { lines }: Fill = buildFill(spec)): string[] {
+  const [stepX, stepY] =
+    spec.kind === 'road'
+      ? [spec.spacing, spec.spacing]
+      : [spec.w / spec.columns, spec.h / spec.rows];
   return lines.flatMap(({ points }) => {
-    const at = (i: number) => [points[2 * i] / spacing, points[2 * i + 1] / spacing];
+    const at = (i: number) => [points[2 * i] / stepX, points[2 * i + 1] / stepY];
     const nodes = [at(0)];
     for (let i = 1; i < points.length / 2; i++) {
       const [[ax, ay], [bx, by]] = [at(i - 1), at(i)];
@@ -349,29 +355,97 @@ function nodesOf({ lines }: Fill, spacing: number): string[] {
   });
 }
 
-test('green and crop lines, and road lines, pass once through every node and stay inside', () => {
-  for (const spec of fillSpecs) {
-    if (spec.kind === 'earth') continue;
-    const nodes = nodesOf(buildFill(spec), spec.spacing);
-    const expected = spec.kind === 'road' ? spec.columns * spec.rows : (spec.w - 1) * (spec.h - 1);
-    assert.equal(nodes.length, expected);
-    assert.equal(new Set(nodes).size, expected);
+const FITS = [ZOOM.min, 0.4, 0.75, 1, 1.4, ZOOM.max].map((zoom) => lineFit(zoom).spacing);
+const ROADS = layouts[0].ways.filter((way) => way.kind === 'road');
+
+test('at any zoom, green, crop and road lines pass once through every node inside', () => {
+  const nodeCount = (spec: FillSpec) =>
+    spec.kind === 'road' ? spec.columns * spec.rows : (spec.columns - 1) * (spec.rows - 1);
+  for (const spacing of FITS) {
+    const plots = (['green', 'crop'] as PlotKind[]).flatMap((kind) =>
+      somePlots.filter((plot) => plot.kind === kind).slice(0, 3),
+    );
+    const specs = [
+      ...plots.map((plot) => plotFillSpec(plot, SEEDS[0], COLORS, spacing)),
+      ...roadStretches(ROADS[0], SEEDS[0], COLORS, spacing).map(({ spec }) => spec),
+    ];
+    for (const spec of specs) {
+      const nodes = nodesOf(spec);
+      assert.equal(nodes.length, nodeCount(spec));
+      assert.equal(new Set(nodes).size, nodeCount(spec));
+    }
+  }
+});
+
+test('every plot keeps at least one line, inside its edges, however wide the spacing', () => {
+  for (const spacing of [...FITS, 40]) {
+    for (const plot of somePlots.filter(({ w, h }) => w * h < 900)) {
+      const { lines } = buildFill(plotFillSpec(plot, SEEDS[0], COLORS, spacing));
+      assert.ok(lines.length > 0);
+      for (const { points } of lines) {
+        points.forEach((v, i) => assert.ok(v > 0 && v < (i % 2 === 0 ? plot.w : plot.h)));
+      }
+    }
   }
 });
 
 test('a finer spacing fills the same plot with more lines of the same weight', () => {
   const plot = somePlots[0];
-  const [coarse, fine] = [1, 0.5].map((spacing) =>
-    buildFill(plotFillSpec(plot, SEEDS[0], COLORS, spacing)),
-  );
-  assert.ok(Math.abs(fine.lineWidth - coarse.lineWidth / 2) < 1e-9);
-  assert.equal(nodesOf(fine, 0.5).length, (2 * plot.w - 1) * (2 * plot.h - 1));
+  const specs = [1, 0.5].map((spacing) => plotFillSpec(plot, SEEDS[0], COLORS, spacing));
+  const [coarse, fine] = specs.map(buildFill);
+  assert.equal(fine.weight, coarse.weight);
+  assert.ok(Math.abs(fine.step - coarse.step / 2) < 1e-9);
+  assert.equal(nodesOf(specs[1], fine).length, (2 * plot.w - 1) * (2 * plot.h - 1));
+});
+
+test('a few wide furrows leave the same margin on both sides', () => {
+  for (let h = 14; h < 60; h++) {
+    const plot: Plot = { kind: 'earth', x: 0, y: 0, w: 60, h };
+    const spec = plotFillSpec(plot, 'wheat', COLORS, FITS[0]);
+    assert.ok(spec.rows >= 10 || spec.rows % 2 === 0, `${spec.rows} rows in ${h}`);
+  }
+});
+
+test('lines are as planned at zoom 1, and denser and finer the farther out', () => {
+  const { spacing, coverage } = lineFit(1);
+  assert.deepEqual([spacing, coverage, plantSize(1)], [1, 1, 1]);
+  /** Line and gap widths on the canvas, for lines that cover `weight` of their spacing at zoom 1. */
+  const onCanvas = (zoom: number, weight: number) => {
+    const fit = lineFit(zoom);
+    const line = weight * fit.coverage * fit.spacing * zoom;
+    return { line, gap: fit.spacing * zoom - line, least: fit.leastWidth * zoom };
+  };
+  for (const weight of [0.42, 0.84]) {
+    let before = onCanvas(ZOOM.min, weight);
+    assert.ok(before.gap > 0 && before.line >= before.least);
+    for (let zoom = ZOOM.min + 0.01; zoom <= ZOOM.max; zoom += 0.01) {
+      const now = onCanvas(zoom, weight);
+      const [lineGrowth, gapGrowth] = [now.line / before.line, now.gap / before.gap];
+      assert.ok(lineGrowth > 1 && gapGrowth > lineGrowth, `at ${zoom}`);
+      // Far less than the plots, and no jumps: only the number of lines goes in steps.
+      assert.ok(lineGrowth < zoom / (zoom - 0.01) && gapGrowth < 1.1);
+      before = now;
+    }
+  }
+});
+
+test('zoomed all the way out, the smallest plot still has a full fill', () => {
+  const smallest = [...somePlots].sort((a, b) => area(a) - area(b))[0];
+  const spec = plotFillSpec({ ...smallest, kind: 'green' }, SEEDS[0], COLORS, FITS[0]);
+  assert.ok(nodesOf(spec).length >= 30, `${nodesOf(spec).length} nodes`);
 });
 
 test('the stretches of a road share one lattice and leave no gap between them', () => {
   everyLayout(({ ways }) => {
-    for (const road of ways.filter((way) => way.kind === 'road')) {
-      const stretches = roadStretches(road, 'wheat', COLORS);
+    const roads = ways.filter((way) => way.kind === 'road');
+    for (const [road, spacing] of roads.flatMap((way) => FITS.map((fit) => [way, fit] as const))) {
+      const usual = roadStretches(road, 'wheat', COLORS);
+      const stretches = roadStretches(road, 'wheat', COLORS, spacing);
+      // A stretch is the same one at every zoom.
+      assert.deepEqual(
+        stretches.map(({ spec }) => spec.seed),
+        usual.map(({ spec }) => spec.seed),
+      );
       const [at, size] = road.along === 'x' ? (['x', 'w'] as const) : (['y', 'h'] as const);
       stretches.forEach((stretch, i) => {
         const before = stretches[i - 1];
@@ -447,7 +521,7 @@ test('a tile and its fills are the same whichever way it was reached, even once 
   assert.deepEqual(wandered, direct);
 
   // Far enough to push it out.
-  for (let i = 1; i <= 40; i++) land.tilesIn(around(farX, farY + i * ROWS));
+  for (let i = 1; i <= 100; i++) land.tilesIn(around(farX, farY + i * ROWS));
   const back = tileAt(land);
   assert.notEqual(back, wandered, 'it was dropped');
   assert.deepEqual(back, direct);

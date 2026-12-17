@@ -1,7 +1,8 @@
 /**
  * Control panel for the fields: the seed, a button for a new one, and whether
- * the picture grows in. A sketch that pans also gets a pad to move
- * the view with and a button to reset it. It is a page element over the canvas, so no export shows it.
+ * the picture grows in. A sketch that zooms and pans also gets a slider and a pad
+ * to move the view with, and a button to reset it. It is a page element over the
+ * canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
@@ -17,8 +18,18 @@ interface PanelConfig {
   params: PanelParams;
   onSeed: () => void;
   onAnimate: () => void;
+  /** Left out, the panel has no zoom slider. */
+  zoom?: ZoomControl;
   /** Left out, the panel has no pan controls. */
   pan?: PanControl;
+}
+
+interface ZoomControl {
+  /** The slider writes to this object. */
+  view: { zoom: number };
+  min: number;
+  max: number;
+  onZoom: () => void;
 }
 
 interface PanControl {
@@ -35,9 +46,11 @@ export interface Panel {
   (): void;
   /** Shows a pan that changed elsewhere. Also fires `onPan`. */
   refreshPan(): void;
+  /** Shows a zoom that changed elsewhere. Also fires `onZoom`. */
+  refreshZoom(): void;
 }
 
-export function createPanel({ params, onSeed, onAnimate, pan }: PanelConfig): Panel {
+export function createPanel({ params, onSeed, onAnimate, zoom, pan }: PanelConfig): Panel {
   const container = document.createElement('div');
   Object.assign(container.style, {
     position: 'fixed',
@@ -61,8 +74,23 @@ export function createPanel({ params, onSeed, onAnimate, pan }: PanelConfig): Pa
     seedField.refresh();
   });
   pane.addBinding(params, 'animate', { label: 'animate' }).on('change', onAnimate);
+  const zoomField =
+    zoom &&
+    pane.addBinding(zoom.view, 'zoom', {
+      label: 'zoom',
+      min: zoom.min,
+      max: zoom.max,
+      step: 0.01,
+    });
+  zoomField?.on('change', zoom?.onZoom);
   // The pad counts y downwards, as the canvas does: its dot moves as the view does.
-  const axis = (reach: number) => ({ min: -reach, max: reach, step: 1 });
+  // Its steps are fine enough to drag smoothly zoomed in, but shown as whole numbers.
+  const axis = (reach: number) => ({
+    min: -reach,
+    max: reach,
+    step: 0.25,
+    format: (value: number) => value.toFixed(0),
+  });
   const panField =
     pan &&
     pane.addBinding(pan, 'value', {
@@ -80,5 +108,8 @@ export function createPanel({ params, onSeed, onAnimate, pan }: PanelConfig): Pa
     pane.dispose();
     container.remove();
   };
-  return Object.assign(remove, { refreshPan: () => panField?.refresh() });
+  return Object.assign(remove, {
+    refreshPan: () => panField?.refresh(),
+    refreshZoom: () => zoomField?.refresh(),
+  });
 }

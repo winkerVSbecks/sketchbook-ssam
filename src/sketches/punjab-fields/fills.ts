@@ -23,8 +23,9 @@ interface PlotFillSpec {
   seed: string;
   w: number;
   h: number;
-  /** Between neighbouring lines, in plan cells. A plan cell must be a whole multiple of it. */
-  spacing: number;
+  /** Steps of its lattice across `w` and down `h`: lines run on those between, not on the edges. */
+  columns: number;
+  rows: number;
   /** The lines mix these. */
   colors: string[];
 }
@@ -49,7 +50,10 @@ export interface FillLine {
 }
 
 export interface Fill {
-  lineWidth: number;
+  /** Line width as a share of `step`. */
+  weight: number;
+  /** Between neighbouring lines, in plan cells. */
+  step: number;
   /** Grouped by colour. */
   lines: FillLine[];
 }
@@ -83,7 +87,7 @@ const WALKERS: Record<PlotKind, WalkerMix> = {
  * Spacing of the squiggle in the roads: finer than the fields', so the narrow
  * strip holds five rows, enough for a line to turn in.
  */
-const ROAD_SPACING = 2 / 3;
+export const ROAD_SPACING = 2 / 3;
 const ROAD_LINE_WEIGHT = 0.5;
 const ROAD_NODES_PER_WALKER = 40;
 /**
@@ -91,6 +95,8 @@ const ROAD_NODES_PER_WALKER = 40;
  * with the square of its nodes, and a whole road would be the slowest fill.
  */
 const ROAD_STRETCH = 60;
+/** A plot with fewer rows than this has its furrows centred; with more, half a row does not show. */
+const CENTRED_FURROWS = 10;
 
 /** Nalee's world coordinates go unused here: the lines are read off its lattice. */
 const onLattice: DomainToWorld = (x, y) => [x, y];
@@ -104,13 +110,8 @@ export function buildFill(spec: FillSpec): Fill {
   return spec.kind === 'road' ? buildRoad(spec) : buildPlot(spec);
 }
 
-function buildPlot({ kind, w, h, spacing, colors }: PlotFillSpec): Fill {
-  const area: LatticeRect = {
-    x: 0,
-    y: 0,
-    w: Math.round(w / spacing),
-    h: Math.round(h / spacing),
-  };
+function buildPlot({ kind, w, h, columns, rows, colors }: PlotFillSpec): Fill {
+  const area: LatticeRect = { x: 0, y: 0, w: columns, h: rows };
   const inside = clipDomain(makeDomain([area.w, area.h], onLattice), plotPolygon(area));
   const nodes = kind === 'earth' ? furrows(inside, area) : inside;
 
@@ -130,7 +131,8 @@ function buildPlot({ kind, w, h, spacing, colors }: PlotFillSpec): Fill {
     color,
     path: kind === 'earth' ? closeBreaks(path, along) : path,
   }));
-  return { lineWidth: weight * spacing, lines: toLines(closed, spacing) };
+  const [stepX, stepY] = [w / columns, h / rows];
+  return { weight, step: Math.min(stepX, stepY), lines: toLines(closed, stepX, stepY) };
 }
 
 function buildRoad({ columns, rows, spacing, colors }: RoadFillSpec): Fill {
@@ -142,24 +144,33 @@ function buildRoad({ columns, rows, spacing, colors }: RoadFillSpec): Fill {
     walkerType: 'turning',
     flat: false, // required, but has no effect on turning walkers
   });
-  return { lineWidth: ROAD_LINE_WEIGHT * spacing, lines: toLines(paths, spacing) };
+  return { weight: ROAD_LINE_WEIGHT, step: spacing, lines: toLines(paths, spacing, spacing) };
 }
 
 /**
  * Cuts a road into stretches on one fine lattice centred in it, as many rows as
  * fit with their line width. Lengthwise the lines stop half a plan cell short of
  * the road they meet. `seed` is the plan's.
+ *
+ * `fineness` is the spacing asked for, against the usual. The road takes the
+ * nearest that fills its width with whole rows, so few fits differ. How many
+ * stretches there are, and their seeds, do not depend on it.
  */
-export function roadStretches(road: Way, seed: string, colors: string[]): RoadStretch[] {
-  const spacing = ROAD_SPACING;
+export function roadStretches(
+  road: Way,
+  seed: string,
+  colors: string[],
+  fineness = 1,
+): RoadStretch[] {
   const alongX = road.along === 'x';
   const [length, width] = alongX ? [road.w, road.h] : [road.h, road.w];
-  const columns = Math.round((length - 1) / spacing);
-  const rows = Math.floor(width / spacing - ROAD_LINE_WEIGHT) + 1;
+  const rows = Math.max(1, Math.floor(width / (ROAD_SPACING * fineness) - ROAD_LINE_WEIGHT) + 1);
+  const spacing = width / (rows - 1 + ROAD_LINE_WEIGHT);
+  const columns = Math.max(1, Math.round((length - 1) / spacing));
   const startAlong = 0.5 + spacing / 2;
   const startAcross = (width - (rows - 1) * spacing) / 2;
 
-  const count = Math.max(1, Math.round(columns / ROAD_STRETCH));
+  const count = Math.max(1, Math.round((length - 1) / ROAD_SPACING / ROAD_STRETCH));
   const line = (i: number) => Math.round((i * columns) / count);
   return Array.from({ length: count }, (_, i) => {
     const [from, size] = [line(i), line(i + 1) - line(i)];
@@ -185,14 +196,25 @@ export function roadStretches(road: Way, seed: string, colors: string[]): RoadSt
   });
 }
 
-/** The spec that fills a plot of the plan grown from `seed`. Its place on the plan is its identity. */
+/**
+ * The spec that fills a plot of the plan grown from `seed`. Its place on the plan
+ * is its identity. `spacing`, in plan cells, can be anything: the plot takes the
+ * nearest that fits it a whole number of times each way.
+ */
 export function plotFillSpec(
   { kind, x, y, w, h }: Plot,
   seed: string,
   colors: string[],
   spacing = 1,
 ): FillSpec {
-  return { kind, seed: `${seed}/plot/${x},${y}`, w, h, spacing, colors };
+  const steps = (length: number) => Math.max(2, Math.round(length / spacing));
+  // Furrows run on every other row, so an even number leaves the same margin on both sides.
+  const across = (length: number) =>
+    kind === 'earth' && steps(length) < CENTRED_FURROWS
+      ? 2 * Math.round(steps(length) / 2)
+      : steps(length);
+  const [columns, rows] = w >= h ? [steps(w), across(h)] : [across(w), steps(h)];
+  return { kind, seed: `${seed}/plot/${x},${y}`, w, h, columns, rows, colors };
 }
 
 interface WalkedPath {
@@ -255,7 +277,7 @@ function closeBreaks(path: Coord[], along: Coord): Coord[] {
 }
 
 /** Scales paths to plan cells, keeping only their corners, and groups them by colour. */
-function toLines(paths: WalkedPath[], spacing: number): FillLine[] {
+function toLines(paths: WalkedPath[], stepX: number, stepY: number): FillLine[] {
   const lines = paths.map(({ color, path }): FillLine => {
     const corners = path.filter(({ x, y }, i) => {
       const [before, after] = [path[i - 1], path[i + 1]];
@@ -264,12 +286,12 @@ function toLines(paths: WalkedPath[], spacing: number): FillLine[] {
       return (x - before.x) * (after.y - y) !== (y - before.y) * (after.x - x);
     });
     const length = path.slice(1).reduce((sum, { x, y }, i) => {
-      return sum + Math.hypot(x - path[i].x, y - path[i].y);
+      return sum + Math.hypot((x - path[i].x) * stepX, (y - path[i].y) * stepY);
     }, 0);
     return {
       color,
-      points: corners.flatMap(({ x, y }) => [x * spacing, y * spacing]),
-      length: length * spacing,
+      points: corners.flatMap(({ x, y }) => [x * stepX, y * stepY]),
+      length,
     };
   });
   return lines.sort((a, b) => Number(a.color > b.color) - Number(a.color < b.color));

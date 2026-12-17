@@ -29,8 +29,8 @@ export interface Land {
 }
 
 const ROAD_WIDTH = 3;
-/** Tiles kept at hand. One dropped comes back the same when it is next asked for. */
-const MAX_TILES = 24;
+/** Tiles kept at hand: more than a view zoomed all the way out takes in. One dropped comes back the same when it is next asked for. */
+const MAX_TILES = 64;
 
 export function createLand({ seed, cols, rows, ...options }: LandConfig): Land {
   const stepX = cols + ROAD_WIDTH;

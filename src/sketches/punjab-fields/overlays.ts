@@ -24,7 +24,8 @@ const LAST_WAY_START = 0.2;
 const PLANT_START = 0.25;
 const PLANT_SPAN = 0.25;
 
-type DrawLayer = (context: CanvasRenderingContext2D, growth: number) => void;
+/** `size` enlarges plants where they stand; ways ignore it. */
+type DrawLayer = (context: CanvasRenderingContext2D, growth: number, size?: number) => void;
 
 export interface Overlays {
   roads: DrawLayer;
@@ -107,11 +108,11 @@ export function createOverlays(config: OverlayConfig): Overlays {
 
   const drawPlants =
     (group: Plant[]): DrawLayer =>
-    (context, growth) => {
+    (context, growth, size = 1) => {
       const standing = group
         .map((plant) => ({
           plant,
-          scale: eases.sineOut(progress(growth, plant.delay, PLANT_SPAN)),
+          scale: size * eases.sineOut(progress(growth, plant.delay, PLANT_SPAN)),
         }))
         .filter(({ scale }) => scale > 0);
 
