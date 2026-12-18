@@ -58,6 +58,7 @@ import {
   coverageAt,
   createMist,
   createMistLayer,
+  FILL_CAP,
   MIST_DEFAULTS,
   mistCellPixels,
   mistCells,
@@ -4687,13 +4688,14 @@ test('mist: the lit share over the frame rises with the amount, near it, and is 
   const shares = [0, 0.2, 0.4, 0.6, 0.8, 1].map((amount) => litShare('punjab', amount, 0, frame));
   assert.equal(shares[0], 0);
   shares.slice(1).forEach((share, i) => assert.ok(share > shares[i], `${shares}`));
+  // The amount is the land under mist; the cap lights only its share of that.
   [0, 0.2, 0.4, 0.6, 0.8, 1].forEach((amount, i) =>
-    assert.ok(Math.abs(shares[i] - amount) < 0.15, `${amount}: ${shares[i]}`),
+    assert.ok(Math.abs(shares[i] - amount * FILL_CAP) < 0.1, `${amount}: ${shares[i]}`),
   );
   // And it burns off over the frame too.
   const turns = [0, 0.2, 0.4, 0.6, CLEAR_AT, 0.9];
   const burning = turns.map((turn) => litShare('punjab', 0.7, turn, frame));
-  assert.ok(burning[0] > 0.5, `${burning}`);
+  assert.ok(burning[0] > 0.5 * FILL_CAP, `${burning}`);
   assert.equal(burning[4], 0);
   assert.equal(burning[5], 0);
   assert.ok(burning[0] > burning[2] && burning[2] > burning[3], `${burning}`);
@@ -4703,13 +4705,15 @@ test('mist: in patches, thick in the middle and dithered at the edges', () => {
   const frame = mistFrame(1, { x: 0, y: 0 });
   const mist = createMist('punjab');
   const { cols, rows, lit } = mistCells(mist, mist.levelFor(0.5), 0, frame);
-  // 8 × 8 blocks of squares: some all lit, some none, and some between (the dither).
+  // 8 × 8 blocks of squares: some as full as the cap lets them, some none, and
+  // some between (the dither).
+  const most = Math.round(64 * FILL_CAP);
   let [full, empty, between] = [0, 0, 0];
   for (let by = 0; by + 8 <= rows; by += 8) {
     for (let bx = 0; bx + 8 <= cols; bx += 8) {
       let n = 0;
       for (let y = by; y < by + 8; y++) for (let x = bx; x < bx + 8; x++) n += lit[y * cols + x];
-      if (n === 64) full++;
+      if (n === most) full++;
       else if (n === 0) empty++;
       else between++;
     }
@@ -4718,6 +4722,31 @@ test('mist: in patches, thick in the middle and dithered at the edges', () => {
   assert.ok(full / blocks > 0.15, `full ${full}/${blocks}`);
   assert.ok(empty / blocks > 0.15, `empty ${empty}/${blocks}`);
   assert.ok(between / blocks > 0.1, `between ${between}/${blocks}`);
+});
+
+test('mist: never a solid sheet, at most the cap of any 8 × 8 tile lit at any density', () => {
+  assert.ok(FILL_CAP > 0.5 && FILL_CAP < 0.8, `${FILL_CAP}`);
+  const most = Math.round(64 * FILL_CAP);
+  assert.equal(BAYER.filter((t) => t < FILL_CAP).length, most);
+  const mist = createMist('punjab');
+  for (const zoom of [0.25, 1, 2]) {
+    const frame = mistFrame(zoom, { x: 0, y: 0 });
+    // From all the land under mist (the density everywhere far over the level) to a little.
+    for (const level of [-10, mist.levelFor(1), mist.levelFor(0.7), mist.levelFor(0.15)]) {
+      const { cols, rows, lit } = mistCells(mist, level, 0.1, frame);
+      let fullest = 0;
+      for (let by = 0; by + 8 <= rows; by += 8) {
+        for (let bx = 0; bx + 8 <= cols; bx += 8) {
+          let n = 0;
+          for (let y = by; y < by + 8; y++)
+            for (let x = bx; x < bx + 8; x++) n += lit[y * cols + x];
+          fullest = Math.max(fullest, n);
+        }
+      }
+      assert.ok(fullest <= most, `zoom ${zoom} level ${level}: ${fullest}`);
+      if (level === -10) assert.equal(fullest, most, `the thickest is the cap, zoom ${zoom}`);
+    }
+  }
 });
 
 test('mist: the same seed gives the same mist; another seed, another', () => {

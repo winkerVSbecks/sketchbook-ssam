@@ -7,7 +7,10 @@
  * The density is seeded noise on the land (`createMist`), so it pans with the
  * fields and scales with them under the zoom; a slow wind carries it along. A
  * square is lit where the density, against a level, beats the 8 × 8 Bayer
- * threshold of its place on the screen (`mistCells`). The squares sit on the
+ * threshold of its place on the screen (`mistCells`), scaled by `FILL_CAP`
+ * so that even the thickest middle lights only that share of each 8 × 8 tile:
+ * the rest stay open in the Bayer's regular pattern and the fields' lines,
+ * boundaries and colours read through. The squares sit on the
  * screen's own grid, whole device pixels each, so they never shimmer: the
  * density moves through them. Their size follows the zoom gently, as the lines
  * do (`mistCellPixels`).
@@ -36,6 +39,13 @@ const WIND = 180;
 const SOFT = 0.14;
 /** The share of its clock by which the mist has burnt off. The glide's title starts here. */
 export const CLEAR_AT = 0.65;
+/**
+ * The most of the squares the mist ever lights, in its thickest middle: 40 of
+ * every 64, so the fields show through the rest. Chosen from renders at
+ * amount 0.7: 0.75 hid line direction and left plot colour barely there, 0.5
+ * read as a screen pattern more than fog.
+ */
+export const FILL_CAP = 0.625;
 /** Samples of the density the coverage is measured on: a square of this many a side. */
 const SAMPLES = 64;
 /** Square size on the screen at zoom 1, in canvas units, and how it follows the zoom. */
@@ -57,7 +67,10 @@ export const MIST_DEFAULTS: MistParams = { mist: true, amount: 0.15 };
 export interface Mist {
   /** The density, 0 to 1, at a land point at a turn of the clock. */
   density(x: number, y: number, turn: number): number;
-  /** The share of the land a level leaves covered: the expected share of lit squares. */
+  /**
+   * The share of the land a level leaves under mist (edges counted by how far
+   * they have thinned). The lit squares are `FILL_CAP` of it.
+   */
   coverage(level: number): number;
   /** The level that covers `share` of the land. */
   levelFor(share: number): number;
@@ -210,7 +223,7 @@ export function mistCells(mist: Mist, level: number, turn: number, frame: MistFr
       const top = nodes[i] + (nodes[i + 1] - nodes[i]) * fx;
       const bottom = nodes[i + nodeCols] + (nodes[i + nodeCols + 1] - nodes[i + nodeCols]) * fx;
       const fill = top + (bottom - top) * fy;
-      if (fill > BAYER[bayerRow + (col & 7)]) {
+      if (Math.min(1, fill) * FILL_CAP > BAYER[bayerRow + (col & 7)]) {
         lit[row * cols + col] = 1;
         count++;
       }
