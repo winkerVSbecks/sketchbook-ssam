@@ -46,11 +46,15 @@ export const MOST_TRACTORS = 2;
 const SECOND_TRACTOR = 0.7;
 /**
  * Tractors work plots whose middle is this near the middle of the land's
- * first view, in canvas units: well inside a 1080 canvas at zoom 1.
+ * first view, in canvas units: inside a 1080 canvas at zoom 1, and far enough
+ * out that most scenes have a field as large as `LEAST_SIDE` asks.
  */
-export const TRACTOR_REACH = 400;
-/** No tractor works a plot narrower than this, in plan cells: room to turn. */
-const LEAST_SIDE = 14;
+export const TRACTOR_REACH = 500;
+/**
+ * No tractor works a plot narrower than this either way, in plan cells: only
+ * the larger fields, so it has the room to drive and is not forever turning.
+ */
+export const LEAST_SIDE = 24;
 /** Nor two plots this close, in plan cells, so two tractors never meet. */
 const TRACTOR_GAP = 12;
 /** A hop from one line to the next is at most this many lines' spacing. */
@@ -59,7 +63,7 @@ export const LONGEST_HOP = 3;
  * Boxed in by its own harvest, a tractor drives back over its lines at most
  * this far, in plan cells, to find more; past that the route ends.
  */
-export const LONGEST_RETRACE = 100;
+export const LONGEST_RETRACE = 400;
 /**
  * A plot whose route, at the plan's own spacing, drives less than this share
  * of its lines is passed over.
@@ -624,20 +628,99 @@ export interface RigPose {
 }
 
 /**
- * The tractor with its nose `s` along the route, set along the chord between
- * its nose and its tail on the route, so through a turn it swings round.
+ * How far round the tractor eases at a corner, in plan cells of travel at
+ * plant size 1, half before the corner and half after.
+ */
+export const TURN_EASE = 2;
+
+/**
+ * The way a route faces, as one unwound angle: each corner adds its turn,
+ * left positive, so headings can be averaged across a corner. A turn straight
+ * back (a retrace setting out along the line just driven) is taken as half a
+ * turn to the left. `starts[i]` is where segment `i` begins along the route,
+ * `angles[i]` its angle, and `integrals[i]` the angle integrated from the
+ * route's start to `starts[i]`.
+ */
+interface Turning {
+  starts: number[];
+  angles: number[];
+  integrals: number[];
+}
+
+const turnings = new WeakMap<Route, Turning>();
+
+function turningOf(route: Route): Turning {
+  const known = turnings.get(route);
+  if (known) return known;
+  const turning: Turning = { starts: [], angles: [], integrals: [] };
+  let at = 0;
+  let integral = 0;
+  for (const { points, start } of route.legs) {
+    at = start;
+    for (let i = 2; i < points.length; i += 2) {
+      const [dx, dy] = [points[i] - points[i - 2], points[i + 1] - points[i - 1]];
+      const segment = Math.hypot(dx, dy);
+      if (segment === 0) continue;
+      let angle = Math.atan2(dy, dx);
+      const last = turning.angles.at(-1);
+      if (last !== undefined) {
+        let turn = angle - last;
+        turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+        if (turn <= -Math.PI + 1e-9) turn = Math.PI;
+        angle = last + turn;
+        integral += last * (at - turning.starts.at(-1)!);
+      }
+      turning.starts.push(at);
+      turning.angles.push(angle);
+      turning.integrals.push(integral);
+      at += segment;
+    }
+  }
+  turnings.set(route, turning);
+  return turning;
+}
+
+/** The unwound angle integrated from the route's start to `s`, held level past either end. */
+function angleIntegral({ starts, angles, integrals }: Turning, s: number): number {
+  if (starts.length === 0) return 0;
+  if (s <= starts[0]) return angles[0] * (s - starts[0]);
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (starts[mid] <= s) low = mid;
+    else high = mid - 1;
+  }
+  return integrals[low] + angles[low] * (s - starts[low]);
+}
+
+/**
+ * The way the route faces round `s`, averaged over `ease` of travel centred
+ * on it: along a straight run exactly the run's way, and through a corner
+ * turning steadily from one way to the next.
+ */
+export function easedHeading(route: Route, s: number, ease = TURN_EASE): Point {
+  const turning = turningOf(route);
+  if (turning.angles.length === 0) return [1, 0];
+  const half = ease / 2;
+  const angle = (angleIntegral(turning, s + half) - angleIntegral(turning, s - half)) / (2 * half);
+  return [Math.cos(angle), Math.sin(angle)];
+}
+
+/**
+ * The tractor with its nose `s` along the route: its middle on the route half
+ * its length behind, facing the way the route runs there, eased round each
+ * corner and hop (`easedHeading`) so it turns rather than snaps. A function
+ * of `s` alone, so every frame and export of a playhead agree.
  */
 export function rigPose(route: Route, s: number, size = 1): RigPose {
   const nose = pointAlong(route, s);
-  const along = (from: number, to: number) => {
-    const front = pointAlong(route, s - from * size).at;
-    const back = pointAlong(route, s - to * size).at;
-    const [dx, dy] = [front[0] - back[0], front[1] - back[1]];
-    const chord = Math.hypot(dx, dy);
-    const heading: Point =
-      chord > 1e-6 ? [dx / chord, dy / chord] : pointAlong(route, s - from * size).heading;
-    const middle: Point = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
-    return { middle, heading };
+  const back = s - (RIG.body / 2) * size;
+  return {
+    nose,
+    tractor: {
+      middle: pointAlong(route, back).at,
+      heading: easedHeading(route, back, TURN_EASE * size),
+    },
   };
-  return { nose, tractor: along(0, RIG.body) };
 }

@@ -166,9 +166,11 @@ import {
 import type { VoxelPlant } from '../src/sketches/punjab-fields/voxels';
 import {
   cornerOf,
+  easedHeading,
   harvestAt,
   isHarvested,
   LAST_SHARE,
+  LEAST_SIDE,
   LONGEST_HOP,
   MOST_TRACTORS,
   placeTractors,
@@ -185,7 +187,7 @@ import {
   tractorShare,
   tractorSites,
 } from '../src/sketches/punjab-fields/tractor';
-import type { Tractor } from '../src/sketches/punjab-fields/tractor';
+import type { Route, Tractor } from '../src/sketches/punjab-fields/tractor';
 import {
   drawWidescreen,
   WIDESCREEN_RATIO,
@@ -3662,11 +3664,11 @@ const distanceToLine = ([px, py]: [number, number], points: number[]) => {
   return best;
 };
 
-test('a scene has one or two tractors, on the default seed two, every seed at most two', () => {
+test('a scene has one or two tractors, on the default seed one, every seed at most two', () => {
   scenes.forEach(({ tractors }, seed) => {
     assert.ok(tractors.length <= MOST_TRACTORS, seed);
   });
-  assert.equal(scenes.get('punjab')!.tractors.length, 2);
+  assert.equal(scenes.get('punjab')!.tractors.length, 1);
   const counts = [...scenes.values()].map(({ tractors }) => tractors.length);
   assert.ok(counts.filter((count) => count >= 1).length >= 0.8 * counts.length, `${counts}`);
 });
@@ -3696,6 +3698,19 @@ test('at most two tractors are in view at any zoom and pan; the first view has i
       assert.ok(Math.hypot(x - CANVAS / 2, y - CANVAS / 2) <= TRACTOR_REACH, seed),
     );
   });
+});
+
+test('tractors work only the larger fields: both sides at least the least side', () => {
+  let worked = 0;
+  scenes.forEach(({ tractors, patchOf }, seed) => {
+    tractors.forEach((tractor) => {
+      const patch = patchOf(tractor);
+      assert.ok(Math.min(patch.w, patch.h) >= LEAST_SIDE, `${seed}: ${patch.w}×${patch.h}`);
+      worked++;
+    });
+  });
+  assert.ok(LEAST_SIDE >= 24);
+  assert.ok(worked > 0);
 });
 
 test('tractors work crop plots only, never a farmstead or a plot with a plant on its edge, and never two close', () => {
@@ -3907,6 +3922,57 @@ test("the tractor is in Varun's colours: red body, white canopy, dark wheels", (
   });
   assert.ok(l(canopy.shade) > 0.7);
   assert.ok(l(tyres.lit) < 0.4);
+});
+
+test('the tractor eases round its turns: between frames its heading turns only a little', () => {
+  // A frame at 60 fps over the 120 s run, and at most this far round in one.
+  const frame = 1 / (120 * 60);
+  const most = (10 * Math.PI) / 180;
+  scenes.forEach(({ tractors, patchOf }, seed) => {
+    tractors.forEach((tractor) => {
+      const { route } = routeAt(patchOf(tractor), tractor);
+      let last: [number, number] | undefined;
+      for (let t = 0; t < 1; t += frame) {
+        const { heading } = rigPose(route, tractorShare(tractor, t) * route.length).tractor;
+        if (last) {
+          const turn = Math.acos(Math.min(1, heading[0] * last[0] + heading[1] * last[1]));
+          assert.ok(turn <= most, `${seed}: ${((turn * 180) / Math.PI).toFixed(1)}° at ${t}`);
+        }
+        last = heading;
+      }
+    });
+  });
+});
+
+test('the tractor stands on its route, half its length behind the nose', () => {
+  const { tractors, patchOf } = sceneTractors('punjab');
+  tractors.forEach((tractor) => {
+    const { route } = routeAt(patchOf(tractor), tractor);
+    for (let t = 0; t < 1; t += 1 / 31) {
+      const s = tractorShare(tractor, t) * route.length;
+      const { middle } = rigPose(route, s).tractor;
+      const on = pointAlong(route, s - RIG.body / 2).at;
+      assert.ok(Math.hypot(middle[0] - on[0], middle[1] - on[1]) < 1e-9);
+    }
+  });
+  // Straight across a corner: the heading there is halfway round.
+  const square: Route = {
+    legs: [
+      {
+        line: 0,
+        span: [0, 1],
+        reversed: false,
+        points: [0, 0, 10, 0, 10, 10],
+        start: 0,
+        length: 20,
+      },
+    ],
+    length: 20,
+    cover: 1,
+  };
+  const [hx, hy] = easedHeading(square, 10);
+  assert.ok(Math.abs(Math.atan2(hy, hx) - Math.PI / 4) < 1e-9);
+  assert.deepEqual(easedHeading(square, 5), [1, 0]);
 });
 
 test('the tractor tows nothing, and faces the way it drives', () => {
