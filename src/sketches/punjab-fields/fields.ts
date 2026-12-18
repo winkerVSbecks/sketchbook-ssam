@@ -9,7 +9,8 @@
  * bunds and along the ways. Roads are filled too, by finer lines that keep
  * turning. Laneways are too narrow.
  *
- * `overlays.ts` lays roads, laneways, bushes and trees over them; `LAYERS` turns each off.
+ * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
+ * stacks of cubes (`voxels.ts`); `LAYERS` turns each off.
  * `panel.ts` changes the seed, turns the grow-in on and off, and zooms and moves
  * the view; `gestures.ts` does so from the canvas. `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
@@ -127,6 +128,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
         toWorld: tileToWorld,
         cell: PLAN_CELL,
         palette: overlayPalette,
+        plants: 'blocks',
       }),
     };
     sceneTiles.set(tile, scene);

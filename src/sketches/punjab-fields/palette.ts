@@ -83,6 +83,21 @@ export interface OverlayPalette {
   /** Laid over the fields at `shadowAlpha`, so the lines beneath still show. */
   shadow: string;
   shadowAlpha: number;
+  /** Block plants: three tones of each colour, for cube tops, lit west and shaded south sides. */
+  blocks: BlockTones;
+}
+
+export interface Tones {
+  top: string;
+  lit: string;
+  shade: string;
+}
+
+export interface BlockTones {
+  canopy: Tones;
+  straw: Tones;
+  bush: Tones;
+  trunk: Tones;
 }
 
 export const overlayPalette: OverlayPalette = {
@@ -93,4 +108,10 @@ export const overlayPalette: OverlayPalette = {
   bush: OK.lusciousLemongrass,
   shadow: OK.blackStallion,
   shadowAlpha: 0.7,
+  blocks: {
+    canopy: { top: OK.overgrownTemple, lit: OK.jungleJam, shade: OK.lindwormGreen },
+    straw: { top: OK.magnoliaPetal, lit: OK.vinaigrette, shade: OK.caramelEssence },
+    bush: { top: OK.rosemarried, lit: OK.lusciousLemongrass, shade: OK.overgrownTemple },
+    trunk: { top: OK.caramelEssence, lit: OK.woodgrain, shade: DERIVED.roadEarth },
+  },
 };

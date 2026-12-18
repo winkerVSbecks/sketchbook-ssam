@@ -1,7 +1,8 @@
 /**
  * Node smoke test for the pure logic of `src/sketches/punjab-fields/`, no canvas
  * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
- * `land.ts`, which sets many side by side, and `fills.ts`, the Nalee lines of
+ * `land.ts`, which sets many side by side, `voxels.ts`, the block trees and bushes,
+ * and `fills.ts`, the Nalee lines of
  * each plot and road, and `gestures.ts`, which moves the view (on a stand-in canvas).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
@@ -30,6 +31,15 @@ import type {
   WayKind,
 } from '../src/sketches/punjab-fields/layout';
 import { lineFit, plantSize, ZOOM } from '../src/sketches/punjab-fields/zoom';
+import { blockShapes, blockUnit } from '../src/sketches/punjab-fields/overlays';
+import {
+  EDGE,
+  grownTo,
+  rasterise,
+  rasteriseShadow,
+  TONES,
+} from '../src/sketches/punjab-fields/voxels';
+import type { VoxelPlant } from '../src/sketches/punjab-fields/voxels';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -794,6 +804,88 @@ test("Safari's pinch zooms about the pointer, but not on top of the fingers' own
   detach();
   finger('move', 1, [100, 100]);
   assert.deepEqual(view(), before);
+});
+
+// --- Block plants (voxels.ts) ---
+
+const shapesOf = (kind: PlantingKind, seed: string) =>
+  blockShapes(kind, Random.createRandom(`${seed}-blocks-${kind}`));
+const signature = (plant: VoxelPlant) =>
+  plant.voxels.map(({ i, j, k, material }) => `${i},${j},${k},${material}`).join(' ');
+
+test('block plants: the same seed gives the same shapes, another seed others', () => {
+  SEEDS.slice(0, 10).forEach((seed) => {
+    (['tree', 'bush'] as const).forEach((kind) => {
+      assert.deepEqual(shapesOf(kind, seed).map(signature), shapesOf(kind, seed).map(signature));
+      assert.notDeepEqual(
+        shapesOf(kind, seed).map(signature),
+        shapesOf(kind, `${seed}-other`).map(signature),
+      );
+    });
+  });
+});
+
+test('block plants: a tile has several shapes of each kind, not one repeated', () => {
+  SEEDS.slice(0, 10).forEach((seed) => {
+    assert.ok(new Set(shapesOf('tree', seed).map(signature)).size >= 4, `${seed} trees`);
+    assert.ok(new Set(shapesOf('bush', seed).map(signature)).size >= 3, `${seed} bushes`);
+  });
+});
+
+test('block plants: every tree stands taller than every bush', () => {
+  const trees = SEEDS.flatMap((seed) => shapesOf('tree', seed));
+  const bushes = SEEDS.flatMap((seed) => shapesOf('bush', seed));
+  const shortestTree = Math.min(...trees.map(({ height }) => height));
+  const tallestBush = Math.max(...bushes.map(({ height }) => height));
+  assert.ok(shortestTree > tallestBush, `tree ${shortestTree} vs bush ${tallestBush}`);
+  // And they stand on the ground over their foot, with nothing floating.
+  [...trees, ...bushes].forEach(({ voxels }) => {
+    const filled = new Set(voxels.map(({ i, j, k }) => `${i},${j},${k}`));
+    assert.ok(filled.has('0,0,0'));
+    voxels.forEach(({ i, j, k }) => {
+      if (i === 0 && j === 0 && k > 0) assert.ok(filled.has(`0,0,${k - 1}`), 'gap in the stem');
+    });
+  });
+});
+
+test('block plants are whole blocks: integer voxels, block-sized sprites, whole pixels', () => {
+  SEEDS.slice(0, 10).forEach((seed) => {
+    [...shapesOf('tree', seed), ...shapesOf('bush', seed)].forEach((plant) => {
+      plant.voxels.forEach(({ i, j, k }) =>
+        [i, j, k].forEach((n) => assert.ok(Number.isInteger(n))),
+      );
+      for (let levels = 1; levels <= plant.height; levels++) {
+        const voxels = grownTo(plant, levels);
+        const body = rasterise(voxels);
+        assert.ok(body.pixels.every((tone) => tone <= TONES.length));
+        assert.ok(body.pixels.some((tone) => tone !== 0));
+        // Shadows lie on the ground in whole blocks.
+        const shadow = rasteriseShadow(voxels);
+        // Block edges sit half a block either side of the foot.
+        const { width, height, left, top } = shadow;
+        [width, height, left + EDGE / 2, top + EDGE / 2].forEach((n) =>
+          assert.equal(Math.abs(n % EDGE), 0),
+        );
+      }
+    });
+  });
+  // The pixels per sprite pixel are whole, and at least one, at every zoom and pixel ratio.
+  [1, 1.5, 2, 3].forEach((ratio) => {
+    for (let zoom = ZOOM.min; zoom <= ZOOM.max; zoom += 0.05) {
+      const unit = blockUnit(4, zoom * ratio, plantSize(zoom));
+      assert.ok(Number.isInteger(unit) && unit >= 1);
+    }
+  });
+});
+
+test('block plants: a tree shows the top, lit and shaded tone of its leaves', () => {
+  const tree = shapesOf('tree', SEEDS[0])[0];
+  const body = rasterise(tree.voxels);
+  const shown = new Set(body.pixels);
+  ['top', 'lit', 'shade'].forEach((face) => {
+    const tone = 1 + TONES.findIndex(([material, f]) => material === 'leaf' && f === face);
+    assert.ok(shown.has(tone), `leaf ${face} shows`);
+  });
 });
 
 console.log(`\n${passed} tests passed`);
