@@ -23,9 +23,15 @@
  * twelve a low dome of hay, or a pair, near a corner or an edge. About one in
  * thirty of the small plots by a road or laneway is a farmstead (`pind.ts`): a
  * yard of bare earth inside a brick wall, with big flat-roofed houses toward the
- * way (`pind-draw.ts`), and no hay on or beside it. Each of these,
- * the shadows and the three field textures can be hidden from the panel's
- * layers folder, which starts from the table in `layers.ts`.
+ * way (`pind-draw.ts`), and no hay on or beside it.
+ * One or two crop plots near the middle of the first view are being harvested
+ * (`tractor.ts`): a red tractor with a white canopy, pulling a trailer of straw
+ * (`tractor-draw.ts`), drives along the plot's own lines, and those it has
+ * driven are stubble. It goes by ssam's playhead over the 120 s run, part way
+ * through the field at its start, so even the finished picture is redrawn
+ * each frame while a tractor is in view.
+ * Each of these, the shadows and the three field textures can be hidden from
+ * the panel's layers folder, which starts from the table in `layers.ts`.
  * With the grow-in on, everything keeps one clock: every plot's solid comes up
  * and its lines draw from the start to the finish of the growth, whatever its
  * size or place, as do the roads and laneways; trees, bushes and hay mounds rise
@@ -61,6 +67,7 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import { clamp } from '../../ui';
 import type { Pt } from '../../ui';
 import type { DomainToWorld } from '../nalee';
+import type { Fill } from './fills';
 import {
   blendViews,
   createDrift,
@@ -82,6 +89,7 @@ import type { View } from './gestures';
 import { createLand } from './land';
 import type { LandTile } from './land';
 import { createTiltedLattice } from './layout';
+import type { Plot } from './layout';
 import { layerNames, LAYERS, paintSteps, startingLayers } from './layers';
 import type { LayerSwitches, PaintStep } from './layers';
 import { createOverlays, drawShadowLayer, plantGrowth } from './overlays';
@@ -104,8 +112,8 @@ import {
   roadPatches,
   yardPatch,
 } from './patches';
-import type { Bounds, FillJob, FillWorkers, Patch } from './patches';
-import { fieldsPalette, overlayPalette, yardPlot } from './palette';
+import type { Bounds, FillJob, FillWorkers, Patch, PatchHarvest } from './patches';
+import { fieldsPalette, overlayPalette, stubble, tractorTones, yardPlot } from './palette';
 import {
   DEFAULT_TITLE_STYLE,
   drawFontTitle,
@@ -115,6 +123,21 @@ import {
   titleOpacityAt,
 } from './title';
 import type { TitleScratch, TitleStyle } from './title';
+import {
+  cornerOf,
+  harvestAt,
+  placeTractors,
+  plotKey,
+  rigPose,
+  siteArea,
+  stepsOf,
+  tractorRoute,
+  tractorShare,
+  tractorSites,
+} from './tractor';
+import type { Route, Tractor } from './tractor';
+import { drawRigs } from './tractor-draw';
+import type { RigDrawing } from './tractor-draw';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -154,6 +177,8 @@ interface SceneTile {
   yarded: Patch[];
   roads: Patch[];
   overlays: Overlays;
+  /** The plots of its farmsteads: no tractor works one. */
+  farmsteads: Plot[];
 }
 
 /** What is drawn within some bounds. */
@@ -173,6 +198,8 @@ interface DrawOptions {
   ahead?: View;
   /** A view soon to be shown, and the zoom its lines will be built for then: built last and kept spare. */
   prepare?: { view: View; zoom: number };
+  /** Where the run is, 0 to 1 (ssam's playhead): it sets how far the tractors have got. */
+  time?: number;
 }
 
 interface Scene {
@@ -183,6 +210,8 @@ interface Scene {
   draw(growth: number, view: View, options?: DrawOptions): boolean;
   /** Builds all that shows, at `buildZoom` (the view's own if left out), before returning. */
   finish(view: View, buildZoom?: number): void;
+  /** Whether the last draw had a tractor in it, which moves with the playhead. */
+  moving(): boolean;
 }
 
 /**
@@ -215,6 +244,7 @@ function createScene(
     const plots = plotPatches(tile, toWorld, fieldPalette);
     const farmsteads = chooseFarmsteads(tile.seed, tile.layout, fieldPalette);
     const scene: SceneTile = {
+      farmsteads: farmsteads.map(({ plot }) => plot),
       plots,
       yarded: withYards(plots, tile, farmsteads, (plot) =>
         yardPatch(plot, tile, toWorld, yardPlot),
@@ -247,6 +277,64 @@ function createScene(
     return scene;
   };
 
+  // The tractors: one or two crop plots near the middle of the first view (`tractor.ts`).
+  const tractors = placeTractors(
+    seed,
+    tractorSites(
+      land.tilesIn(siteArea(toLattice(width / 2, height / 2), PLAN_CELL)).map((tile) => {
+        const { plots, farmsteads } = sceneTile(tile);
+        return { tile, plots, farmsteads };
+      }),
+      toWorld,
+      [width / 2, height / 2],
+    ),
+  );
+  const tractorOn = new Map(tractors.map((tractor) => [tractor.key, tractor]));
+  /** Each fill's route for its tractor, made the first time the fill is drawn. */
+  const routes = new WeakMap<Fill, Route>();
+  const routeOf = (tractor: Tractor, fill: NonNullable<Patch['fill']>) => {
+    const made = routes.get(fill);
+    if (made) return made;
+    const route = tractorRoute(fill, cornerOf(tractor, tractor.corner), stepsOf(fill.spec));
+    routes.set(fill, route);
+    return route;
+  };
+  /** How far along its route a tractor is at `time`. */
+  const along = (tractor: Tractor, route: Route, time: number) =>
+    tractorShare(tractor, time) * route.length;
+  const harvestOf = (patch: Patch, time: number): PatchHarvest | undefined => {
+    const tractor = tractorOn.get(plotKey(patch));
+    if (!tractor) return undefined;
+    return {
+      of: (fill) => {
+        const route = routeOf(tractor, fill as NonNullable<Patch['fill']>);
+        return harvestAt(route, along(tractor, route, time));
+      },
+      colors: stubble,
+    };
+  };
+  /** The rigs on the plots in view, posed at `time`, risen as far as the plants. */
+  const rigsIn = (plots: Patch[], growth: number, time: number, size: number): RigDrawing[] => {
+    const { delay, span } = plantGrowth('together', 0, rows);
+    const grown = Math.min(1, Math.max(0, (growth - delay) / span));
+    return plots.flatMap((patch) => {
+      const tractor = tractorOn.get(plotKey(patch));
+      if (!tractor || !patch.fill) return [];
+      const route = routeOf(tractor, patch.fill);
+      if (route.legs.length === 0) return [];
+      return [
+        { pose: rigPose(route, along(tractor, route, time), size), at: patch.fill.at, grown },
+      ];
+    });
+  };
+  const rigLayer = drawRigs({
+    toWorld,
+    cell: PLAN_CELL,
+    tones: tractorTones,
+    shadow: overlayPalette.shadow,
+  });
+  let drewTractors = false;
+
   const load = (bounds: Bounds): Content => {
     const { x, y, w, h } = bounds;
     const corners = [toLattice(x, y), toLattice(x + w, y), toLattice(x + w, y + h)];
@@ -274,9 +362,14 @@ function createScene(
     };
   };
 
-  const paint = ({ tiles, plots, roads }: Content, growth: number, zoom: number) => {
+  const paint = ({ tiles, plots, roads }: Content, growth: number, zoom: number, time: number) => {
     const fit = lineFit(zoom);
     const plants = plantSize(zoom);
+    const steps = paintSteps(layers);
+    const rigs = steps.some(({ draw }) => draw === 'tractors')
+      ? rigsIn(plots, growth, time, plants)
+      : [];
+    drewTractors = rigs.length > 0;
     // Every plant's shadow comes before the plants, as one layer, so none falls on a plant.
     const paintStep = (step: PaintStep) => {
       switch (step.draw) {
@@ -287,17 +380,24 @@ function createScene(
           roads.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
           return;
         case 'plots':
-          plots.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit, step.textures));
+          plots.forEach((patch) => {
+            const harvest = step.harvest ? harvestOf(patch, time) : undefined;
+            drawPatch(context, patch, toWorld, growth, fit, step.textures, harvest);
+          });
           return;
         case 'shadows':
-          drawShadowLayer(context, overlayPalette.blockShadowAlpha, (scratch) =>
+          drawShadowLayer(context, overlayPalette.blockShadowAlpha, (scratch) => {
             tiles.forEach(({ overlays }) =>
               overlays.shadows(scratch, context, growth, plants, step.layers),
-            ),
-          );
+            );
+            if (step.tractors) rigLayer.cast(scratch, context, rigs, plants);
+          });
+          return;
+        case 'tractors':
+          rigLayer.body(context, rigs, plants);
       }
     };
-    paintSteps(layers).forEach(paintStep);
+    steps.forEach(paintStep);
   };
 
   // Whole device pixels, so nothing shimmers as it moves.
@@ -340,7 +440,11 @@ function createScene(
     );
 
   return {
-    draw: (growth, view, { fitZoom = view.zoom, buildZoom = fitZoom, ahead, prepare } = {}) => {
+    draw: (
+      growth,
+      view,
+      { fitZoom = view.zoom, buildZoom = fitZoom, ahead, prepare, time = 0 } = {},
+    ) => {
       const shown = inView(view);
       const missing = [
         ...toBuild(shown, view, buildZoom),
@@ -358,11 +462,12 @@ function createScene(
       const origin = originOf(view);
       context.translate(origin.x, origin.y);
       context.scale(view.zoom, view.zoom);
-      paint(shown, growth, fitZoom);
+      paint(shown, growth, fitZoom, time);
       context.restore();
       return missing.length === 0;
     },
     finish: (view, buildZoom = view.zoom) => buildNow(toBuild(inView(view), view, buildZoom)),
+    moving: () => drewTractors,
   };
 }
 
@@ -591,7 +696,7 @@ export const sketch = (props: SketchProps) => {
     const shown = shownView(playheadNow);
     const options = drift.drift ? driftDraw(playheadNow, shown) : {};
     scene.finish(shown, options.buildZoom ?? options.fitZoom ?? view.zoom);
-    scene.draw(1, shown, options);
+    scene.draw(1, shown, { ...options, time: playheadNow });
     drawBars();
     drawTitleAt(playheadNow);
     props.exportFrame();
@@ -604,11 +709,15 @@ export const sketch = (props: SketchProps) => {
       // The grow-in takes `GROWN_SECONDS` of the 120 s run, then holds.
       const growth = params.animate ? growthAt(playhead) : 1;
       const shown = shownView(playhead);
-      scene.draw(growth, shown, drift.drift ? driftDraw(playhead, shown) : {});
+      scene.draw(growth, shown, {
+        ...(drift.drift ? driftDraw(playhead, shown) : {}),
+        time: playhead,
+      });
       drawBars();
       drawTitleAt(playhead);
     } else if (!settled) {
-      settled = scene.draw(1, view);
+      // Finished, it is drawn once, unless a tractor is in view: that moves with the playhead.
+      settled = scene.draw(1, view, { time: playhead }) && !scene.moving();
       drawBars();
     }
   };

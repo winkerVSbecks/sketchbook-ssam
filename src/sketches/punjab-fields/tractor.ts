@@ -617,7 +617,7 @@ export function legUpTo({ points }: Leg, done: number): number[] {
  * Tractor and trailer, nose to tail, in plan cells at plant size 1: the
  * tractor's body, the gap at the hitch, and the trailer.
  */
-export const RIG = { body: 3.6, hitch: 0.5, trailer: 3.8 };
+export const RIG = { body: 5, hitch: 0.6, trailer: 5 };
 
 /** Where the tractor and its trailer stand: each a middle and the way it faces (a unit vector). */
 export interface RigPose {

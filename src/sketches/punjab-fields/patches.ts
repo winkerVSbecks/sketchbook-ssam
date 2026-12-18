@@ -21,6 +21,8 @@ import type { LandTile } from './land';
 import { plotPolygon } from './layout';
 import type { FieldLayout, LatticeRect, Plot } from './layout';
 import type { FieldPalette, OverlayPalette, PlotColors } from './palette';
+import { isHarvested, legUpTo } from './tractor';
+import type { Harvest } from './tractor';
 import type { LineFit } from './zoom';
 
 /** A rectangle in canvas units, upright on the canvas. */
@@ -535,9 +537,21 @@ function traceLine(path: Path2D, { points }: FillLine) {
  */
 
 /**
+ * What a tractor has harvested of a patch's lines (`tractor.ts`): asked of the
+ * fill drawn, as the lines differ from one zoom to the next. Harvested
+ * stretches are drawn again in `colors`, picked line by line, and the
+ * blossoms on them are gone.
+ */
+export interface PatchHarvest {
+  of: (fill: Fill) => Harvest | undefined;
+  colors: string[];
+}
+
+/**
  * Draws a patch as far as it is grown and built, its lines as wide as `fit` has
  * them. A plot whose texture `textures` switches off keeps its lines and solid,
- * in their own colours, without the texture's marks, tints or strip.
+ * in their own colours, without the texture's marks, tints or strip. With a
+ * `harvest`, once its lines are grown, those a tractor has driven are stubble.
  */
 export function drawPatch(
   context: CanvasRenderingContext2D,
@@ -546,6 +560,7 @@ export function drawPatch(
   growth: number,
   fit: LineFit,
   textures: TextureSwitches = {},
+  harvest?: PatchHarvest,
 ) {
   const { kind, w, h, underlay, fill, delay, span } = patch;
   const texture = fill && textureOf(fill.spec);
@@ -579,9 +594,35 @@ export function drawPatch(
     context.lineWidth = Math.max(fit.leastWidth, width);
     const grown = eases.sineInOut(progress(growth, delay, span));
     drawLines(context, fill, grown, textured);
-    if (textured) drawBlossoms(context, fill, context.lineWidth, grown);
+    const harvested = grown === 1 ? harvest?.of(fill) : undefined;
+    if (harvested && harvest) drawHarvest(context, harvested, harvest.colors);
+    if (textured) drawBlossoms(context, fill, context.lineWidth, grown, harvested);
   }
   context.restore();
+}
+
+/**
+ * Strokes the harvested stretches over the lines, as wide as they are, each in
+ * a colour picked by its line: the runs driven whole, then the one the tractor
+ * is on as far as it has got. Expects the context in plan cells, as the lines.
+ */
+function drawHarvest(context: CanvasRenderingContext2D, harvest: Harvest, colors: string[]) {
+  const paths = colors.map(() => new Path2D());
+  const trace = (line: number, points: number[]) => {
+    const path = paths[line % colors.length];
+    path.moveTo(points[0], points[1]);
+    for (let i = 2; i < points.length; i += 2) path.lineTo(points[i], points[i + 1]);
+  };
+  harvest.full.forEach(({ line, points }) => trace(line, points));
+  if (harvest.partial) {
+    const { leg, done } = harvest.partial;
+    if (done > 0) trace(leg.line, legUpTo(leg, done));
+  }
+  context.setLineDash([]);
+  paths.forEach((path, i) => {
+    context.strokeStyle = colors[i];
+    context.stroke(path);
+  });
 }
 
 /**
@@ -594,6 +635,7 @@ function drawBlossoms(
   { blossoms, spec }: TracedFill,
   lineWidth: number,
   grown: number,
+  harvested?: Harvest,
 ) {
   if (!blossoms || grown <= 0) return;
   const m = context.getTransform();
@@ -603,10 +645,12 @@ function drawBlossoms(
   const half = size / 2;
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);
-  blossoms.forEach(({ color, points, opens }) => {
+  blossoms.forEach(({ color, points, opens, lines }) => {
     context.beginPath();
     opens.forEach((open, i) => {
       if (open > grown) return;
+      // Harvested with the line it was on.
+      if (harvested && lines && isHarvested(harvested, lines[i], open)) return;
       const [x, y] = [points[2 * i], points[2 * i + 1]];
       const left = Math.round(m.a * x + m.c * y + m.e - half);
       const top = Math.round(m.b * x + m.d * y + m.f - half);

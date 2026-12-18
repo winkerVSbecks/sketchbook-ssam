@@ -57,16 +57,20 @@ export type PaintStep =
   | { draw: 'overlay'; layer: OverlayLayer }
   /** The roads' turning lines. */
   | { draw: 'roadLines' }
-  | { draw: 'plots'; textures: Required<TextureSwitches> }
-  /** The shadows of these block layers, as one layer. */
-  | { draw: 'shadows'; layers: BlockLayerName[] };
+  /** The plots, with what the tractors have harvested if `harvest`. */
+  | { draw: 'plots'; textures: Required<TextureSwitches>; harvest: boolean }
+  /** The shadows of these block layers, and of the tractors if `tractors`, as one layer. */
+  | { draw: 'shadows'; layers: BlockLayerName[]; tractors: boolean }
+  /** The tractors and their trailers. */
+  | { draw: 'tractors' };
 
 const BLOCK_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'pind', 'trees'];
 const TEXTURES: Texture[] = ['canola', 'speckles', 'edges'];
 
 /**
  * What is painted, in order, with these layers shown: the ways under their
- * lines, the plots, every shadow, then the blocks, nearest last.
+ * lines, the plots with their harvest, every shadow, the tractors, then the
+ * blocks, nearest last.
  */
 export function paintSteps(shown: LayerSwitches): PaintStep[] {
   const overlay = (layer: OverlayLayer): PaintStep[] =>
@@ -75,12 +79,17 @@ export function paintSteps(shown: LayerSwitches): PaintStep[] {
   const textures = Object.fromEntries(
     TEXTURES.map((texture) => [texture, shown[texture]]),
   ) as Required<TextureSwitches>;
+  const tractors = true;
   return [
     ...overlay('laneways'),
     ...overlay('roads'),
     ...(shown.roads ? [{ draw: 'roadLines' } as const] : []),
-    { draw: 'plots', textures },
-    ...(shown.shadows && blocks.length ? [{ draw: 'shadows', layers: blocks } as const] : []),
+    { draw: 'plots', textures, harvest: tractors },
+    ...(shown.shadows && (blocks.length || tractors)
+      ? [{ draw: 'shadows', layers: blocks, tractors } as const]
+      : []),
+    // Under the plants: where a tree's crown reaches over a field, the tractor drives beneath it.
+    ...(tractors ? [{ draw: 'tractors' } as const] : []),
     ...blocks.flatMap(overlay),
   ];
 }

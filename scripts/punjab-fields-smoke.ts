@@ -75,6 +75,7 @@ import {
   edgeStrip,
   patchyPlot,
   speckledPlot,
+  stubble,
   yardPlot,
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
@@ -2060,8 +2061,9 @@ test("with every layer shown, the paint order is the picture's as it was", () =>
     { draw: 'overlay', layer: 'laneways' },
     { draw: 'overlay', layer: 'roads' },
     { draw: 'roadLines' },
-    { draw: 'plots', textures: ALL_TEXTURES },
-    { draw: 'shadows', layers: ['bushes', 'hayMounds', 'pind', 'trees'] },
+    { draw: 'plots', textures: ALL_TEXTURES, harvest: true },
+    { draw: 'shadows', layers: ['bushes', 'hayMounds', 'pind', 'trees'], tractors: true },
+    { draw: 'tractors' },
     { draw: 'overlay', layer: 'bushes' },
     { draw: 'overlay', layer: 'hayMounds' },
     { draw: 'overlay', layer: 'pind' },
@@ -2101,7 +2103,7 @@ test('each checkbox hides its own layer and nothing else', () => {
   });
 });
 
-test('with no plants shown, no shadow layer is drawn', () => {
+test('with no plants shown, the shadow layer casts only the tractors', () => {
   const steps = paintSteps({
     ...startingLayers(),
     trees: false,
@@ -2109,7 +2111,10 @@ test('with no plants shown, no shadow layer is drawn', () => {
     hayMounds: false,
     pind: false,
   });
-  assert.ok(steps.every((step) => step.draw !== 'shadows'));
+  assert.deepEqual(
+    steps.filter((step) => step.draw === 'shadows'),
+    [{ draw: 'shadows', layers: [], tractors: true }],
+  );
 });
 
 /** Plot patches of the default seed with lines built: some of each texture, and plain ones. */
@@ -2175,6 +2180,41 @@ const strokedCorners = (log: unknown[][]) =>
     .sort();
 const strokeColors = (log: unknown[][]) =>
   log.filter(([op, key]) => op === 'set' && key === 'strokeStyle').map(([, , color]) => color);
+
+test('a harvested plot strokes its driven stretches in stubble and loses the blossoms on them', () => {
+  const patch = texturedPatches.get('canola')![0];
+  const fill = patch.fill!;
+  const route = tractorRoute(fill, [0, 0], stepsOf(fill.spec));
+  const harvest = harvestAt(route, route.length / 2);
+  const drawn = (growth: number, withHarvest: boolean) => {
+    const { context, log } = recordingContext();
+    const asked = { of: () => harvest, colors: stubble };
+    drawPatch(
+      context,
+      patch,
+      lattice.toWorld,
+      growth,
+      lineFit(1),
+      {},
+      withHarvest ? asked : undefined,
+    );
+    return log as unknown[][];
+  };
+  const [plain, harvested] = [drawn(1, false), drawn(1, true)];
+  // Stubble goes over the lines, after them; nothing else changes but the blossoms.
+  assert.ok(stubble.every((color) => strokeColors(harvested).includes(color)));
+  assert.ok(!stubble.some((color) => strokeColors(plain).includes(color)));
+  const gone = fill.blossoms!.reduce(
+    (count, { opens, lines }) =>
+      count + opens.filter((open, i) => isHarvested(harvest, lines![i], open)).length,
+    0,
+  );
+  assert.ok(gone > 0);
+  const rects = (log: unknown[][]) => log.filter(([op]) => op === 'rect').length;
+  assert.equal(rects(plain) - rects(harvested), gone);
+  // Still growing, the harvest waits for the lines.
+  assert.deepEqual(drawn(0.5, true), drawn(0.5, false));
+});
 
 test('every texture shown draws each plot exactly as before', () => {
   [...texturedPatches.values()].flat().forEach((patch) => {
