@@ -46,8 +46,8 @@
  * has them, so its breathing scales them like a camera and rebuilds none.
  * Changing the move eases from one to the other.
  * In the glide, when the last zoom move starts, ਪਿੰਡ ਦਾ ਨਕਸ਼ਾ (map of the village)
- * writes itself out in white pixel letters fixed to the screen (`title.ts`),
- * held to the loop's end; the camera folder's `title` turns it off.
+ * fades in whole over a second in white pixel letters fixed to the screen
+ * (`title.ts`), held to the loop's end; the camera folder's `title` turns it off.
  * The camera folder's `widescreen` lays Black Stallion bars over the top and
  * bottom (`widescreen.ts`), leaving a centred 2.39:1 opening, in exports and
  * video too; a mask only, with or without drift, and nothing is rebuilt.
@@ -104,7 +104,7 @@ import {
 } from './patches';
 import type { Bounds, FillJob, FillWorkers, Patch } from './patches';
 import { fieldsPalette, overlayPalette, yardPlot } from './palette';
-import { drawTitle, titleCellsAt, titleLayout } from './title';
+import { drawTitle, titleLayout, titleOpacityAt } from './title';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -409,12 +409,12 @@ export const sketch = (props: SketchProps) => {
     (move === 'glide' ? glides[zoomPath] : wander)(playhead, driftLoops, driftPhase);
 
   const title = titleLayout(width, height, props.pixelRatio);
-  /** The title over the frame at `playhead`, as far as it is written; nothing outside the glide. */
+  /** The title over the frame at `playhead`, as faded in as it is; nothing outside the glide. */
   const drawTitleAt = (playhead: number) =>
     drawTitle(
       props.context,
       title,
-      titleCellsAt(
+      titleOpacityAt(
         { ...drift, ...shownShot },
         driftLoops * playhead + driftPhase,
         RUN_SECONDS / driftLoops,
