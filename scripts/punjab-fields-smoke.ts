@@ -1566,6 +1566,7 @@ test('block plants: every tree stands taller than every bush', () => {
   const trees = SEEDS.flatMap((seed) => shapesOf('tree', seed));
   const bushes = SEEDS.flatMap((seed) => shapesOf('bush', seed));
   const shortestTree = Math.min(...trees.map(({ height }) => height));
+  const meanTree = mean(trees.map(({ height }) => height));
   const tallestBush = Math.max(...bushes.map(({ height }) => height));
   assert.ok(shortestTree > tallestBush, `tree ${shortestTree} vs bush ${tallestBush}`);
   // And they stand on the ground over their foot, with nothing floating.
@@ -1722,10 +1723,11 @@ test('hay mounds: about HAY_SHARE of the plots they may stand on have them, a fe
   assert.ok(mounds > held && mounds < held * 1.4, `${mounds} mounds on ${held} plots`);
 });
 
-test('hay mounds: low domes, wider than tall, lower than every tree and smaller than a crown', () => {
+test('hay mounds: low domes, wider than tall, no taller than any tree and twice a crown across', () => {
   const trees = SEEDS.flatMap((seed) => shapesOf('tree', seed));
   const mounds = SEEDS.flatMap((seed) => moundShapes(seed));
   const shortestTree = Math.min(...trees.map(({ height }) => height));
+  const meanTree = mean(trees.map(({ height }) => height));
   const footprint = ({ voxels }: VoxelPlant, level: (k: number) => boolean) =>
     new Set(voxels.filter(({ k }) => level(k)).map(({ i, j }) => `${i},${j}`)).size;
   const crowns = trees.map((tree) => {
@@ -1733,18 +1735,29 @@ test('hay mounds: low domes, wider than tall, lower than every tree and smaller 
     return Math.max(...[...levels].map((k) => footprint(tree, (l) => l === k)));
   });
   mounds.forEach((mound) => {
-    assert.ok(mound.height < shortestTree, `mound ${mound.height} vs tree ${shortestTree}`);
+    assert.ok(mound.height <= shortestTree, `mound ${mound.height} vs tree ${shortestTree}`);
+    assert.ok(mound.height < meanTree - 1.5, `mound ${mound.height} vs mean tree ${meanTree}`);
     const across = Math.max(...mound.voxels.map(({ i, j }) => Math.max(i, j))) * 2 + 1;
     assert.ok(across > mound.height, 'wider than tall');
     // A dome: each level sits within the one below.
     const below = new Set(mound.voxels.map(({ i, j, k }) => `${i},${j},${k}`));
     mound.voxels.forEach(({ i, j, k }) => k === 0 || assert.ok(below.has(`${i},${j},${k - 1}`)));
-    assert.ok(footprint(mound, (k) => k === 1) < footprint(mound, (k) => k === 0));
+    // Each level steps in from the one below.
+    for (let k = 1; k < mound.height; k++)
+      assert.ok(footprint(mound, (l) => l === k) < footprint(mound, (l) => l === k - 1));
   });
-  // About two thirds of a crown's widest level.
+  // Six to eight blocks across, twice what they once were, so about four times the
+  // footprint: some two and a half times a crown's widest level.
+  const spans = mounds.map(({ voxels }) => {
+    const is = voxels.map(({ i }) => i);
+    return Math.max(...is) - Math.min(...is) + 1;
+  });
+  assert.ok(mean(spans) > 6 && mean(spans) < 8, `${mean(spans).toFixed(2)} blocks across`);
   const ratio = mean(mounds.map((m) => footprint(m, () => true))) / mean(crowns);
-  console.log(`    mound footprint ${ratio.toFixed(2)} of a crown`);
-  assert.ok(ratio > 0.5 && ratio < 0.8, `footprint ${ratio.toFixed(2)} of a crown`);
+  console.log(
+    `    mound ${mean(spans).toFixed(1)} blocks across, footprint ${ratio.toFixed(2)} of a crown`,
+  );
+  assert.ok(ratio > 2 && ratio < 3.2, `footprint ${ratio.toFixed(2)} of a crown`);
 });
 
 test('hay tones: paler than the straw trees, clearly not white', () => {

@@ -96,39 +96,51 @@ export function voxelBush(rng: typeof Random): VoxelPlant {
 }
 
 /**
- * A hay mound: a low dome of straw straight off the ground, two levels high and
- * wider than that. Most are round; some are drawn out one way into a ridge. Its blocks are `leaf`, the material that takes the
+ * A hay mound: a low dome of straw straight off the ground, three levels high
+ * and six to eight blocks across, about the spread of a tree's crown seen from
+ * above, yet no taller than the lowest tree. Most are round; some are drawn
+ * out one way into a ridge. Each level is the base ellipse shrunk by the
+ * heap's profile (`PROFILE`), and only over blocks of the level below whose
+ * four sides are covered, so every level steps in from the one under it and
+ * the top stays rounded. Its blocks are `leaf`, the material that takes the
  * plant's own tones, which for a mound are the straw ones.
  */
+const PROFILE = [1, 0.72, 0.42];
 export function voxelMound(rng: typeof Random): VoxelPlant {
   const shape = rng.pick(['round', 'round', 'long']) as 'round' | 'long';
-  const r = rng.range(1.5, 1.85);
+  const r = rng.range(2.8, 3.4);
   const across = rng.chance(0.5);
   const [long, short] = [r * 1.2, r * 0.75];
   const [rx, ry] = { round: [r, r], long: across ? [long, short] : [short, long] }[shape];
-  const reach = Math.ceil(Math.max(rx, ry));
-  const base = new Set<string>();
-  for (let j = -reach; j <= reach; j++) {
-    for (let i = -reach; i <= reach; i++) {
-      const d = Math.hypot(i / rx, j / ry);
-      // Only the rim is ever nicked, and rarely, so the dome stays whole.
-      if (d <= 1.15 && !(d > 0.9 && rng.chance(0.15))) base.add(`${i},${j}`);
-    }
-  }
-  const voxels: Voxel[] = [...base].map((key) => {
-    const [i, j] = key.split(',').map(Number);
-    return { i, j, k: 0, material: 'leaf' };
-  });
-  // The cap is the base less its rim: every block with all four sides covered.
-  const covered = ({ i, j }: Voxel) =>
+  const reach = Math.ceil(Math.max(rx, ry) * 1.15);
+  const voxels: Voxel[] = [];
+  let below = new Set<string>();
+  const inside = (i: number, j: number) =>
     [
+      [0, 0],
       [1, 0],
       [-1, 0],
       [0, 1],
       [0, -1],
-    ].every(([di, dj]) => base.has(`${i + di},${j + dj}`));
-  const cap = voxels.filter(covered).map((voxel): Voxel => ({ ...voxel, k: 1 }));
-  return plantOf([...voxels, ...cap]);
+    ].every(([di, dj]) => below.has(`${i + di},${j + dj}`));
+  PROFILE.forEach((profile, k) => {
+    const here = new Set<string>();
+    for (let j = -reach; j <= reach; j++) {
+      for (let i = -reach; i <= reach; i++) {
+        const key = `${i},${j}`;
+        const d = Math.hypot(i / (rx * profile), j / (ry * profile));
+        // Only a level's rim is ever nicked, and rarely, so the dome stays whole.
+        const kept = d <= 1.15 && !(d > 0.9 && rng.chance(0.15));
+        if (kept && (k === 0 || inside(i, j))) here.add(key);
+      }
+    }
+    here.forEach((key) => {
+      const [i, j] = key.split(',').map(Number);
+      voxels.push({ i, j, k, material: 'leaf' });
+    });
+    below = here;
+  });
+  return plantOf(voxels);
 }
 
 /**
