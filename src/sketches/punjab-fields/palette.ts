@@ -4,7 +4,7 @@
  *
  * Source: https://okpalette.color.pizza/
  */
-import { formatHex, interpolate } from 'culori';
+import { formatHex, interpolate, oklch } from 'culori';
 import type { EdgeColors } from './fills';
 import type { PlotKind, WayKind } from './layout';
 
@@ -116,6 +116,12 @@ const DERIVED = {
   wheelsLit: formatHex(interpolate([TRACTOR.wheels, TRACTOR.canopy], 'oklab')(0.15)),
   /** The wheels' shaded side, halfway from their black to Asphalt in OKLab. */
   wheelsShade: formatHex(interpolate([TRACTOR.wheels, OK.asphalt], 'oklab')(0.5)),
+  /**
+   * Morning mist, Tempest in a Teapot lifted to OKLCH lightness 0.85 with its
+   * own hue and chroma: the photo's pale blue-grey fog, cool beside the greens
+   * and well short of white.
+   */
+  mist: formatHex({ ...oklch(OK.tempestInATeapot)!, l: 0.85 }),
 };
 
 export interface PlotColors {
@@ -376,3 +382,6 @@ export const overlayPalette: OverlayPalette = {
  * scuff of Graphite lines.
  */
 export const yardPlot: PlotColors = { underlay: PIND.olivary, lines: [PIND.graphite] };
+
+/** The mist's squares (`mist.ts`): one colour, laid at one opacity over the land under them. */
+export const mistTone = { color: DERIVED.mist, alpha: 0.85 };

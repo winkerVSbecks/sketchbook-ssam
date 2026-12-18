@@ -9,7 +9,8 @@
  * the grow-in's one clock (`patches.ts` drawn on a recording stand-in context),
  * the layers the panel shows and hides (`layers.ts`, and the textures on the same stand-in),
  * the camera drift's noise loop (`drift.ts`), the glide's pixel title (`title.ts`),
- * the widescreen bars (`widescreen.ts`), and the square and reel frames (`format.ts`).
+ * the widescreen bars (`widescreen.ts`), the square and reel frames (`format.ts`), and the
+ * dithered morning mist and its burn-off (`mist.ts`).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -50,6 +51,18 @@ import {
 } from '../src/sketches/punjab-fields/format';
 import type { FrameBounds } from '../src/sketches/punjab-fields/format';
 import { createLand, MAX_TILES } from '../src/sketches/punjab-fields/land';
+import {
+  BAYER,
+  CLEAR_AT,
+  cellLand,
+  coverageAt,
+  createMist,
+  createMistLayer,
+  MIST_DEFAULTS,
+  mistCellPixels,
+  mistCells,
+} from '../src/sketches/punjab-fields/mist';
+import type { MistContext, MistFrame } from '../src/sketches/punjab-fields/mist';
 import type { Land, LandTile } from '../src/sketches/punjab-fields/land';
 import {
   createFieldLayout,
@@ -82,6 +95,7 @@ import {
   fieldPalette,
   fieldsPalette,
   canolaFieldPalette,
+  mistTone,
   overlayPalette,
   canolaPlot,
   edgeStrip,
@@ -4553,6 +4567,270 @@ test("widescreen bars are the square's only; in the reel they would leave a thin
   assert.equal(hasWidescreen('reel'), false);
   const bar = widescreenBar(1080, 1920, 1);
   assert.ok((1920 - 2 * bar) / 1920 < 0.25);
+});
+
+console.log('mist');
+
+/** A frame of the land at a view, as the sketch hands it to the mist, in device pixels. */
+const mistFrame = (
+  zoom: number,
+  pan: Pt,
+  pixelRatio = 2,
+  format: 'square' | 'reel' = 'square',
+): MistFrame => {
+  const frame = FRAME_SIZES[format];
+  const origin = viewOrigin({ pan: { ...pan }, zoom }, frame);
+  return {
+    width: frame.x * pixelRatio,
+    height: frame.y * pixelRatio,
+    cell: mistCellPixels(zoom, pixelRatio),
+    origin: {
+      x: Math.round(origin.x * pixelRatio),
+      y: Math.round(origin.y * pixelRatio),
+    },
+    scale: zoom * pixelRatio,
+  };
+};
+const litShare = (seed: string, amount: number, turn: number, frame: MistFrame) => {
+  const mist = createMist(seed);
+  const { cols, rows, count } = mistCells(
+    mist,
+    mist.levelFor(coverageAt(amount, turn)),
+    turn,
+    frame,
+  );
+  return count / (cols * rows);
+};
+
+test('mist is off at the start, so the picture is as it was', () => {
+  assert.equal(MIST_DEFAULTS.mist, false);
+  assert.ok(MIST_DEFAULTS.amount > 0 && MIST_DEFAULTS.amount <= 1);
+});
+
+test('mist: with it off the paint steps are exactly as before; on, it lies after the shadows, under all that stands', () => {
+  const all = startingLayers();
+  assert.deepEqual(paintSteps(all, { mist: false }), paintSteps(all));
+  assert.deepEqual(paintSteps(all, {}), paintSteps(all));
+  for (const name of layerNames()) {
+    const shown = { ...all, [name]: false };
+    assert.deepEqual(paintSteps(shown, { mist: false }), paintSteps(shown), name);
+    // On, it is one step more and nothing else moves.
+    const withMist = paintSteps(shown, { mist: true });
+    assert.deepEqual(
+      withMist.filter((step) => step.draw !== 'mist'),
+      paintSteps(shown),
+      name,
+    );
+  }
+  const steps = paintSteps(all, { mist: true }).map((step) =>
+    step.draw === 'overlay' ? step.layer : step.draw,
+  );
+  const at = (name: string) => steps.indexOf(name);
+  for (const below of ['laneways', 'roads', 'roadLines', 'plots', 'shadows']) {
+    assert.ok(at(below) < at('mist'), below);
+  }
+  for (const above of ['tractors', 'bushes', 'hayMounds', 'pind', 'trees']) {
+    assert.ok(at(above) > at('mist'), above);
+  }
+});
+
+test('mist: the layer draws nothing when no square is lit', () => {
+  const calls: string[] = [];
+  const context = new Proxy({} as MistContext, {
+    get: (_, key) => () => calls.push(String(key)),
+    set: (_, key) => (calls.push(`set ${String(key)}`), true),
+  });
+  const draw = createMistLayer(mistTone.color, mistTone.alpha);
+  draw(context, { cols: 4, rows: 4, lit: new Uint8Array(16), count: 0 }, 6);
+  assert.deepEqual(calls, []);
+});
+
+test('mist burns off: the amount at the start, falling steadily, none from CLEAR_AT to the end', () => {
+  for (const amount of [0, 0.3, 0.5, 0.7, 1]) {
+    assert.equal(coverageAt(amount, 0), amount);
+    let last = Infinity;
+    for (let i = 0; i <= 1000; i++) {
+      const turn = (i / 1000) * 0.999999;
+      const share = coverageAt(amount, turn);
+      assert.ok(share <= last, `${amount} at ${turn}`);
+      assert.ok(share >= 0);
+      last = share;
+    }
+    assert.equal(coverageAt(amount, CLEAR_AT), 0);
+    assert.equal(coverageAt(amount, 0.999999), 0);
+  }
+  // Steadily: thinning all the way through, not a drop at one moment.
+  const drops = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6].map(
+    (t) => coverageAt(1, t - 0.1) - coverageAt(1, t),
+  );
+  drops.forEach((drop) => assert.ok(drop > 0.02 && drop < 0.3, `${drop}`));
+});
+
+test("mist: the land's covered share is the clock's, and the level only rises as it burns off", () => {
+  const mist = createMist('punjab');
+  for (const amount of [0.3, 0.7, 1]) {
+    let lastLevel = -Infinity;
+    // Up to the end of the turn: at 1 it is the next turn's start, thick again.
+    for (let i = 0; i < 100; i++) {
+      const target = coverageAt(amount, i / 100);
+      const level = mist.levelFor(target);
+      if (target > 0) assert.ok(Math.abs(mist.coverage(level) - target) < 1e-6, `${amount} ${i}`);
+      else assert.equal(level, Infinity);
+      assert.ok(level >= lastLevel);
+      lastLevel = level;
+    }
+  }
+});
+
+test('mist: the lit share over the frame rises with the amount, near it, and is none at 0', () => {
+  // Zoomed all the way out in the reel: a wide stretch of land, many patches.
+  const frame = mistFrame(0.25, { x: 0, y: 0 }, 2, 'reel');
+  const shares = [0, 0.2, 0.4, 0.6, 0.8, 1].map((amount) => litShare('punjab', amount, 0, frame));
+  assert.equal(shares[0], 0);
+  shares.slice(1).forEach((share, i) => assert.ok(share > shares[i], `${shares}`));
+  [0, 0.2, 0.4, 0.6, 0.8, 1].forEach((amount, i) =>
+    assert.ok(Math.abs(shares[i] - amount) < 0.15, `${amount}: ${shares[i]}`),
+  );
+  // And it burns off over the frame too.
+  const turns = [0, 0.2, 0.4, 0.6, CLEAR_AT, 0.9];
+  const burning = turns.map((turn) => litShare('punjab', 0.7, turn, frame));
+  assert.ok(burning[0] > 0.5, `${burning}`);
+  assert.equal(burning[4], 0);
+  assert.equal(burning[5], 0);
+  assert.ok(burning[0] > burning[2] && burning[2] > burning[3], `${burning}`);
+});
+
+test('mist: in patches, thick in the middle and dithered at the edges', () => {
+  const frame = mistFrame(1, { x: 0, y: 0 });
+  const mist = createMist('punjab');
+  const { cols, rows, lit } = mistCells(mist, mist.levelFor(0.5), 0, frame);
+  // 8 × 8 blocks of squares: some all lit, some none, and some between (the dither).
+  let [full, empty, between] = [0, 0, 0];
+  for (let by = 0; by + 8 <= rows; by += 8) {
+    for (let bx = 0; bx + 8 <= cols; bx += 8) {
+      let n = 0;
+      for (let y = by; y < by + 8; y++) for (let x = bx; x < bx + 8; x++) n += lit[y * cols + x];
+      if (n === 64) full++;
+      else if (n === 0) empty++;
+      else between++;
+    }
+  }
+  const blocks = full + empty + between;
+  assert.ok(full / blocks > 0.15, `full ${full}/${blocks}`);
+  assert.ok(empty / blocks > 0.15, `empty ${empty}/${blocks}`);
+  assert.ok(between / blocks > 0.1, `between ${between}/${blocks}`);
+});
+
+test('mist: the same seed gives the same mist; another seed, another', () => {
+  const frame = mistFrame(1, { x: 0, y: 0 });
+  const cells = (seed: string) => {
+    const mist = createMist(seed);
+    return mistCells(mist, mist.levelFor(0.5), 0.2, frame).lit;
+  };
+  assert.deepEqual(cells('punjab'), cells('punjab'));
+  assert.notDeepEqual(cells('punjab'), cells('malwa'));
+  assert.equal(
+    createMist('punjab').density(123, 456, 0.3),
+    createMist('punjab').density(123, 456, 0.3),
+  );
+});
+
+test('mist: a land point keeps its density under pan, and its squares move with it', () => {
+  const mist = createMist('punjab');
+  const level = mist.levelFor(0.5);
+  const a = mistFrame(1, { x: 0, y: 0 });
+  // A pan of a whole number of 8-square blocks: the dither and the samples line up again.
+  const step = (8 * a.cell) / a.scale;
+  const b = mistFrame(1, { x: 3 * step, y: -2 * step });
+  assert.equal(b.cell, a.cell);
+  const shift = { x: (a.origin.x - b.origin.x) / a.cell, y: (a.origin.y - b.origin.y) / a.cell };
+  assert.deepEqual(shift, { x: 24, y: -16 });
+  const [litA, litB] = [a, b].map((frame) => mistCells(mist, level, 0.1, frame));
+  let compared = 0;
+  for (let row = 0; row < litA.rows; row++) {
+    for (let col = 0; col < litA.cols; col++) {
+      const [colB, rowB] = [col - shift.x, row - shift.y];
+      if (colB < 0 || rowB < 0 || colB >= litB.cols || rowB >= litB.rows) continue;
+      // The same land under both.
+      const [pa, pb] = [cellLand(a, col, row), cellLand(b, colB, rowB)];
+      assert.ok(Math.hypot(pa.x - pb.x, pa.y - pb.y) < 1e-9);
+      assert.equal(litB.lit[rowB * litB.cols + colB], litA.lit[row * litA.cols + col]);
+      compared++;
+    }
+  }
+  assert.ok(compared > litA.cols * litA.rows * 0.5);
+  // Any pan: the density at a land point does not depend on the view.
+  for (const pan of [
+    { x: 17.3, y: -40.1 },
+    { x: -800, y: 950 },
+  ]) {
+    const frame = mistFrame(1, pan);
+    const { x, y } = cellLand(frame, 10, 20);
+    assert.equal(mist.density(x, y, 0.4), createMist('punjab').density(x, y, 0.4));
+  }
+});
+
+test('mist: the wind carries the density slowly through the fixed squares', () => {
+  const mist = createMist('punjab');
+  const frame = mistFrame(1, { x: 0, y: 0 });
+  const level = mist.levelFor(0.5);
+  // A second of the 120 s run moves it a little: most squares stay as they are.
+  const [now, next] = [0.3, 0.3 + 1 / 120].map((turn) => mistCells(mist, level, turn, frame).lit);
+  let changed = 0;
+  now.forEach((v, i) => (changed += v === next[i] ? 0 : 1));
+  assert.ok(changed > 0 && changed / now.length < 0.03, `${changed / now.length}`);
+});
+
+test('mist squares: whole device pixels, about 3 canvas units at zoom 1, gently following the zoom', () => {
+  assert.equal(mistCellPixels(1, 2), 6);
+  assert.equal(mistCellPixels(1, 1), 3);
+  for (const ratio of [1, 2, 4]) {
+    let last = 0;
+    for (const zoom of [0.25, 0.5, 1, 2]) {
+      const cell = mistCellPixels(zoom, ratio);
+      assert.ok(Number.isInteger(cell) && cell >= 2);
+      assert.ok(cell >= last);
+      last = cell;
+    }
+    // Far less than the land's change: zoom 0.25 to 2 is 8 times; the squares about 3.
+    assert.ok(mistCellPixels(2, ratio) / mistCellPixels(0.25, ratio) < 4);
+  }
+});
+
+test('mist dither: the 8 × 8 Bayer thresholds, each once', () => {
+  const ranks = [...BAYER].map((v) => Math.round(v * 64 - 0.5)).sort((p, q) => p - q);
+  assert.deepEqual(
+    ranks,
+    Array.from({ length: 64 }, (_, i) => i),
+  );
+  // Neighbours far apart: no two side by side within 8 ranks (the hallmark of ordered dither).
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 7; x++) {
+      assert.ok(Math.abs(BAYER[y * 8 + x] - BAYER[y * 8 + x + 1]) * 64 >= 8);
+    }
+  }
+});
+
+test("mist colour: a pale cool grey from Tempest in a Teapot's hue, well short of white", () => {
+  const color = oklch(mistTone.color)!;
+  assert.equal(mistTone.color, '#c4d0d3');
+  assert.ok(Math.abs(color.l - 0.85) < 0.01);
+  assert.ok(color.c < 0.02);
+  assert.ok(Math.abs((color.h ?? 0) - 211) < 10);
+  assert.ok(mistTone.alpha > 0.5 && mistTone.alpha < 1);
+});
+
+test('mist: clear before the glide title shows, on every loop length', () => {
+  for (const path of Object.values(DRIFT_RANGES.zoomPath)) {
+    for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+      // The title starts at its last move and is whole a second later.
+      const starts = lastMoveAt(path);
+      const whole = starts + FADE_SECONDS / loopSeconds;
+      assert.ok(starts >= CLEAR_AT);
+      assert.equal(coverageAt(1, starts), 0);
+      assert.equal(coverageAt(1, whole), 0);
+    }
+  }
 });
 
 console.log(`\n${passed} tests passed`);

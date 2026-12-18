@@ -65,17 +65,27 @@ export type PaintStep =
   /** The shadows of these block layers, and of the tractors if `tractors`, as one layer. */
   | { draw: 'shadows'; layers: BlockLayerName[]; tractors: boolean }
   /** The tractors. */
-  | { draw: 'tractors' };
+  | { draw: 'tractors' }
+  /** The mist (`mist.ts`): over the ground, its lines and the shadows, under all that stands. */
+  | { draw: 'mist' };
 
 const BLOCK_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'pind', 'trees'];
 const TEXTURES: Texture[] = ['canola', 'speckles', 'edges'];
 
+/** What is painted besides the layers. */
+export interface PaintOptions {
+  /** The mist, laid after the shadows; left out or false, the steps are as they were. */
+  mist?: boolean;
+}
+
 /**
  * What is painted, in order, with these layers shown: the ways under their
- * lines, the plots with their harvest, every shadow, the tractors, then the
- * blocks, nearest last.
+ * lines, the plots with their harvest, every shadow, the mist if it is on, the
+ * tractors, then the blocks, nearest last. So the mist lies low: it covers the
+ * ground, its lines, the ways and the shadows, while the tractors and every
+ * block (trees, bushes, hay and the farmsteads) stand up through it.
  */
-export function paintSteps(shown: LayerSwitches): PaintStep[] {
+export function paintSteps(shown: LayerSwitches, { mist = false }: PaintOptions = {}): PaintStep[] {
   const overlay = (layer: OverlayLayer): PaintStep[] =>
     shown[layer] ? [{ draw: 'overlay', layer }] : [];
   const blocks = BLOCK_LAYERS.filter((layer) => shown[layer]);
@@ -91,6 +101,7 @@ export function paintSteps(shown: LayerSwitches): PaintStep[] {
     ...(shown.shadows && (blocks.length || tractors)
       ? [{ draw: 'shadows', layers: blocks, tractors } as const]
       : []),
+    ...(mist ? [{ draw: 'mist' } as const] : []),
     // Under the plants: where a tree's crown reaches over a field, the tractor drives beneath it.
     ...(tractors ? [{ draw: 'tractors' } as const] : []),
     ...blocks.flatMap(overlay),
