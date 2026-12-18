@@ -12,6 +12,14 @@
  * take records one loop only, so ssam's `duration` is shortened to the loop for
  * the take and its playhead no longer is the run's; the run's is read off
  * `time` instead (`runPlayheadAt`), which means the same thing either way.
+ *
+ * The panel's export folder sets the take's frame rate and size. ssam calls
+ * `preExport` before it counts the take's frames (`exportFps * duration`) and
+ * opens the ffmpeg stream at the canvas's size in device pixels, so both can
+ * be changed there with `props.update`: `exportFps`, and the `pixelRatio` that
+ * makes the canvas `size` device pixels across (`takePixelRatio`). The canvas
+ * keeps its size in canvas units, so the picture is the same composition,
+ * only finer or coarser. `postExport` puts both back.
  */
 import { RUN_SECONDS } from './drift';
 import type { DriftParams } from './drift';
@@ -46,10 +54,38 @@ export function runPlayheadAt(ms: number, runSeconds = RUN_SECONDS): number {
   return turn - Math.floor(turn);
 }
 
+/** How many frames a take of `seconds` records at `fps`, as ssam counts them. */
+export function takeFrameCount(seconds: number, fps: number): number {
+  // ssam: `floor(exportFps * duration / 1000)`, `duration` in milliseconds.
+  return Math.floor((fps * (seconds * 1000)) / 1000);
+}
+
 /**
  * The `time` in milliseconds of each frame a take of `seconds` records at `fps`,
- * as ssam steps it: `floor(fps * seconds)` frames from 0, one `1000 / fps` apart.
+ * as ssam steps it: `takeFrameCount` frames from 0, each `frame * (1000 / fps)`.
  */
 export function takeFrameTimes(seconds: number, fps: number): number[] {
-  return Array.from({ length: Math.floor(fps * seconds) }, (_, i) => (i * 1000) / fps);
+  const step = 1000 / fps;
+  return Array.from({ length: takeFrameCount(seconds, fps) }, (_, i) => i * step);
+}
+
+/** The export folder's choices: frames a second, and the video's side in pixels. */
+export const EXPORT_FPS = [30, 60];
+export const EXPORT_SIZES = [1080, 2160];
+
+/** What the export folder sets, for video takes only. */
+export interface ExportOptions {
+  fps: number;
+  size: number;
+}
+
+/** What a take was before the folder: 60 fps, 2160 pixels across on a 2× screen. */
+export const EXPORT_DEFAULTS: ExportOptions = { fps: 60, size: 2160 };
+
+/**
+ * The pixel ratio that makes a canvas `width` units across `size` device
+ * pixels across, whatever the screen's own ratio.
+ */
+export function takePixelRatio(size: number, width: number): number {
+  return size / width;
 }

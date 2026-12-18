@@ -65,7 +65,9 @@
  * loop, and with the drift off it records the glide anyway, turning it off
  * again after; a glide's take is one loop long, start to last frame, its title
  * fading in at the last zoom move, and every frame is fully built before it is
- * recorded (`take.ts`). Afterwards the live view starts its run again.
+ * recorded (`take.ts`). The panel's export folder sets the take's frame rate
+ * (30 or 60) and size (1080 or 2160 pixels a side), for video only.
+ * Afterwards the live view starts its run again, at its own sharpness.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
@@ -143,7 +145,15 @@ import {
 import type { Tractor } from './tractor';
 import { drawRigs } from './tractor-draw';
 import type { RigDrawing } from './tractor-draw';
-import { runPlayheadAt, takeCamera, takeSeconds } from './take';
+import {
+  EXPORT_DEFAULTS,
+  EXPORT_FPS,
+  EXPORT_SIZES,
+  runPlayheadAt,
+  takeCamera,
+  takePixelRatio,
+  takeSeconds,
+} from './take';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -235,7 +245,7 @@ function createScene(
   workers: FillWorkers,
   layers: LayerSwitches,
 ): Scene {
-  const { context, width, height, pixelRatio } = props;
+  const { context, width, height } = props;
   const fieldPalette = fieldsPalette();
 
   const tilt = (TILT * Math.PI) / 180;
@@ -400,8 +410,9 @@ function createScene(
     steps.forEach(paintStep);
   };
 
-  // Whole device pixels, so nothing shimmers as it moves.
-  const snap = (v: number) => Math.round(v * pixelRatio) / pixelRatio;
+  // Whole device pixels, so nothing shimmers as it moves. Read each time: a
+  // video take may draw at another pixel ratio than the live view.
+  const snap = (v: number) => Math.round(v * props.pixelRatio) / props.pixelRatio;
   /** Where the land's origin falls on the canvas: the zoom holds the middle still. */
   const originOf = ({ pan, zoom }: View): Pt => ({
     x: snap((width / 2) * (1 - zoom) - pan.x * zoom),
@@ -455,6 +466,7 @@ function createScene(
         ? all.plots
             .filter((patch) => tractorOn.has(plotKey(patch)))
             .map(({ bounds: { x, y, w, h } }) => {
+              const { pixelRatio } = props;
               const device = (v: number, o: number) => (v * view.zoom + o) * pixelRatio;
               const x0 = Math.floor(device(x - margin, origin.x));
               const y0 = Math.floor(device(y - margin, origin.y));
@@ -524,6 +536,8 @@ export const sketch = (props: SketchProps) => {
     titleStyle: DEFAULT_TITLE_STYLE,
     widescreen: false,
   };
+  /** A video take's frame rate and size, from the panel's export folder (`take.ts`). */
+  const exportOptions = { ...EXPORT_DEFAULTS };
   /** The glide on each zoom path: the same for every seed. */
   const glides = Object.fromEntries(
     Object.values(DRIFT_RANGES.zoomPath).map((path) => [path, createGlide(path)]),
@@ -565,8 +579,6 @@ export const sketch = (props: SketchProps) => {
   const offsetAt = ({ move, zoomPath }: Shot, playhead: number) =>
     (move === 'glide' ? glides[zoomPath] : wander)(playhead, driftLoops, driftPhase);
 
-  const title = titleLayout(width, height, props.pixelRatio);
-  /** The title over the frame at `playhead`, as faded in as it is; nothing outside the glide. */
   /** The off-page canvas the `font` style is set on, made the first time it is needed. */
   let titleScratch: TitleScratch | null = null;
   const scratchOf = (): TitleScratch => {
@@ -576,7 +588,10 @@ export const sketch = (props: SketchProps) => {
     if (!scratchContext) throw new Error('no 2d context for the title');
     return (titleScratch = { canvas: scratchCanvas, context: scratchContext });
   };
+  /** The title over the frame at `playhead`, as faded in as it is; nothing outside the glide. */
   const drawTitleAt = (playhead: number) => {
+    // Laid out at the pixel ratio drawn, which a take may change.
+    const title = titleLayout(width, height, props.pixelRatio);
     const opacity = titleOpacityAt(
       { ...drift, ...shownShot },
       driftLoops * playhead + driftPhase,
@@ -711,6 +726,7 @@ export const sketch = (props: SketchProps) => {
       titleStyles: TITLE_STYLES,
       onChange: onCamera,
     },
+    export: { params: exportOptions, fps: EXPORT_FPS, size: EXPORT_SIZES },
   });
 
   const detachGestures = attachGestures(canvas, {
@@ -752,9 +768,16 @@ export const sketch = (props: SketchProps) => {
   // at the panel's zoom path and loop length, and turns it off again after. A
   // glide take is one loop long: ssam's `duration` is the loop until the take
   // ends (`take.ts`), and the title fades in at the last zoom move as it does live.
-  /** What a take changed, to put back when it ends: ssam's duration, and the camera if it was off. */
+  // The export folder's fps and size apply to the take only: ssam's `exportFps`,
+  // and a pixel ratio that makes the canvas that many device pixels across.
+  /**
+   * What a take changed, to put back when it ends: ssam's duration, its export
+   * frame rate and the pixel ratio before the take, and the camera if it was off.
+   */
   interface TakeChanges {
     duration: boolean;
+    exportFps: number;
+    pixelRatio: number;
     camera: Pick<DriftParams, 'drift' | 'move'> | null;
   }
   let takeChanges: TakeChanges | null = null;
@@ -762,6 +785,8 @@ export const sketch = (props: SketchProps) => {
     const camera = takeCamera(drift);
     takeChanges = {
       duration: false,
+      exportFps: props.exportFps,
+      pixelRatio: props.pixelRatio,
       camera: camera === drift ? null : { drift: drift.drift, move: drift.move },
     };
     Object.assign(drift, camera);
@@ -775,11 +800,18 @@ export const sketch = (props: SketchProps) => {
       takeChanges.duration = true;
       props.update({ duration: seconds * 1000 });
     }
+    // Last: a new pixel ratio resizes the canvas and draws it again at once.
+    props.update({
+      exportFps: exportOptions.fps,
+      pixelRatio: takePixelRatio(exportOptions.size, width),
+    });
   };
   // ssam starts its clock again from 0 when a take ends; the run goes back to
-  // its length and a glide turned on for the take goes off, back to the user's view.
+  // its length, the frame rate and pixel ratio to the live view's, and a glide
+  // turned on for the take goes off, back to the user's view.
   wrap.postExport = () => {
     if (!takeChanges) return;
+    const { exportFps, pixelRatio } = takeChanges;
     if (takeChanges.duration) props.update({ duration: RUN_SECONDS * 1000 });
     if (takeChanges.camera) {
       Object.assign(drift, takeChanges.camera);
@@ -788,6 +820,10 @@ export const sketch = (props: SketchProps) => {
       blend = null;
     }
     takeChanges = null;
+    // The canvas is cleared as it is resized back, so the whole picture is drawn again.
+    settled = false;
+    whole = false;
+    props.update({ exportFps, pixelRatio });
     redraw();
   };
 

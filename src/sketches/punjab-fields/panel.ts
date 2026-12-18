@@ -5,7 +5,8 @@
  * of checkboxes to show and hide them, shut at the start; one with a camera gets a folder to set
  * the view drifting (glide or wander), a `title` checkbox while it glides
  * if the camera has a title (and beside it a `title style` choice if it has
- * styles), and a `widescreen` checkbox if it has bars. It is a page element over the
+ * styles), and a `widescreen` checkbox if it has bars. One with video export
+ * options gets an `export` folder: frames a second and size. It is a page element over the
  * canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
@@ -30,6 +31,18 @@ interface PanelConfig {
   layers?: LayerControl;
   /** Left out, the panel has no camera folder. */
   camera?: CameraControl;
+  /** Left out, the panel has no export folder. */
+  export?: ExportControl;
+}
+
+/** A video take's frame rate and size, read when it starts. */
+interface ExportControl {
+  /** The folder's controls write to this object. */
+  params: { fps: number; size: number };
+  /** The choices of frames a second. */
+  fps: number[];
+  /** The choices of size, in pixels a side. */
+  size: number[];
 }
 
 interface CameraControl {
@@ -107,6 +120,7 @@ export function createPanel({
   pan,
   layers,
   camera,
+  export: exportControl,
 }: PanelConfig): Panel {
   const container = document.createElement('div');
   Object.assign(container.style, {
@@ -253,6 +267,15 @@ export function createPanel({
     if (drift.widescreen !== undefined) {
       folder.addBinding(drift, 'widescreen', { label: 'widescreen' }).on('change', onChange);
     }
+  }
+
+  if (exportControl) {
+    // Nothing to redraw: a take reads these when it starts.
+    const folder = pane.addFolder({ title: 'export' });
+    const { params: options } = exportControl;
+    const choices = (values: number[]) => Object.fromEntries(values.map((v) => [`${v}`, v]));
+    folder.addBinding(options, 'fps', { label: 'fps', options: choices(exportControl.fps) });
+    folder.addBinding(options, 'size', { label: 'size', options: choices(exportControl.size) });
   }
 
   const remove = () => {

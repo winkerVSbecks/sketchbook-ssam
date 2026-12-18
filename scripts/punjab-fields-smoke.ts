@@ -155,9 +155,14 @@ import {
 } from '../src/sketches/punjab-fields/title';
 import type { TitleScratch, TitleSwitch } from '../src/sketches/punjab-fields/title';
 import {
+  EXPORT_DEFAULTS,
+  EXPORT_FPS as EXPORT_FPS_CHOICES,
+  EXPORT_SIZES,
   runPlayheadAt,
   takeCamera,
+  takeFrameCount,
   takeFrameTimes,
+  takePixelRatio,
   takeSeconds,
 } from '../src/sketches/punjab-fields/take';
 import { convexHull } from '../src/sketches/punjab-fields/pind-draw';
@@ -3676,6 +3681,92 @@ test("the run's playhead off ssam's time is ssam's playhead live, and stays on t
     assert.equal(growthAt(runPlayheadAt(ms)), growthAt(playhead));
   }
   assert.equal(tractorShare(tractor, runPlayheadAt(0)), 0.3);
+});
+
+console.log('export options');
+
+test('the export folder offers 30 or 60 fps and 1080 or 2160, starting at 60 and 2160', () => {
+  assert.deepEqual(EXPORT_FPS_CHOICES, [30, 60]);
+  assert.deepEqual(EXPORT_SIZES, [1080, 2160]);
+  assert.deepEqual(EXPORT_DEFAULTS, { fps: 60, size: 2160 });
+});
+
+test('a take has fps × seconds frames, as ssam counts them, and 30 fps has half of 60', () => {
+  for (const seconds of [...DRIFT_RANGES.loopSeconds, RUN_SECONDS]) {
+    for (const fps of EXPORT_FPS_CHOICES) {
+      const count = takeFrameCount(seconds, fps);
+      assert.equal(count, fps * seconds);
+      // ssam: floor(exportFps * duration * numLoops / 1000), duration in ms, one loop.
+      assert.equal(count, Math.floor((fps * (seconds * 1000) * 1) / 1e3));
+      const times = takeFrameTimes(seconds, fps);
+      assert.equal(times.length, count);
+      // ssam steps time as frame * (1000 / exportFps).
+      times.forEach((ms, i) => assert.equal(ms, i * (1000 / fps)));
+      assert.ok(times[times.length - 1] < seconds * 1000);
+    }
+    assert.equal(takeFrameCount(seconds, 30) * 2, takeFrameCount(seconds, 60));
+  }
+});
+
+test('frame i at 30 fps is frame 2i at 60 fps: the same time, so camera, title, tractor and harvest agree', () => {
+  const tractor = { from: 0.3, to: 0.97 };
+  for (const zoomPath of Object.values(DRIFT_RANGES.zoomPath)) {
+    const glide = createGlide(zoomPath);
+    const camera = { ...TITLE_ON, zoomPath };
+    for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+      const loops = loopsPerRun(loopSeconds);
+      const slow = takeFrameTimes(loopSeconds, 30);
+      const fast = takeFrameTimes(loopSeconds, 60);
+      slow.forEach((ms, i) => {
+        assert.equal(ms, fast[2 * i]);
+        const [a, b] = [runPlayheadAt(ms), runPlayheadAt(fast[2 * i])];
+        assert.deepEqual(glide(a, loops, 0), glide(b, loops, 0));
+        assert.equal(
+          titleOpacityAt(camera, takeClock(ms, loopSeconds).turn, loopSeconds),
+          titleOpacityAt(camera, takeClock(fast[2 * i], loopSeconds).turn, loopSeconds),
+        );
+        assert.equal(tractorShare(tractor, a), tractorShare(tractor, b));
+        assert.equal(growthAt(a), growthAt(b));
+      });
+      // Each whole second falls on a frame at both rates, at that second (to
+      // ssam's rounding: 30 * (1000 / 30) is a hair over 1000).
+      for (let second = 0; second < loopSeconds; second++) {
+        assert.ok(Math.abs(slow[30 * second] - second * 1000) < 1e-6);
+        assert.ok(Math.abs(fast[60 * second] - second * 1000) < 1e-6);
+      }
+      // The title starts its fade at the last zoom move at both rates: on its frame or the next.
+      const moveMs = lastMoveAt(zoomPath) * loopSeconds * 1000;
+      const firstLit = (times: number[]) =>
+        times.find(
+          (ms) => titleOpacityAt(camera, takeClock(ms, loopSeconds).turn, loopSeconds) > 0,
+        )!;
+      assert.ok(firstLit(slow) - moveMs <= 1000 / 30 + 1e-6 && firstLit(slow) >= moveMs);
+      assert.ok(firstLit(fast) - moveMs <= 1000 / 60 + 1e-6 && firstLit(fast) >= moveMs);
+    }
+  }
+});
+
+test('a size is that many device pixels across, whatever the screen; title and bars keep their share', () => {
+  const [width, height] = [1080, 1080];
+  const cols = TITLE_ROWS[0].length;
+  const whole = (v: number, ratio: number) => Math.abs(v * ratio - Math.round(v * ratio)) < 1e-9;
+  const shares: number[] = [];
+  for (const size of EXPORT_SIZES) {
+    const ratio = takePixelRatio(size, width);
+    assert.equal(width * ratio, size);
+    assert.equal(height * ratio, size);
+    const title = titleLayout(width, height, ratio);
+    assert.ok(whole(title.cell, ratio) && whole(title.x, ratio) && whole(title.y, ratio));
+    shares.push((cols * title.cell) / width);
+    assert.ok(whole(widescreenBar(width, height, ratio), ratio));
+  }
+  assert.deepEqual(
+    EXPORT_SIZES.map((size) => takePixelRatio(size, width)),
+    [1, 2],
+  );
+  // The title is the same share of the frame at both sizes.
+  assert.equal(shares[0], shares[1]);
+  assert.equal(shares[0] * width, 545);
 });
 
 console.log('widescreen');
