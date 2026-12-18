@@ -1,12 +1,13 @@
 /**
  * Control panel for the fields: the seed, a button for a new one, and whether
- * the picture grows in. A sketch that zooms and pans also gets a slider and a pad
+ * the picture grows in, and, if the sketch asks, which marigold colouring it uses. A sketch that zooms and pans also gets a slider and a pad
  * to move the view with, and a button to reset it. It is a page element over the
  * canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import type { Coord } from '../nalee';
+import type { MarigoldColouring } from './palette';
 
 export interface PanelParams {
   seed: string;
@@ -22,6 +23,14 @@ interface PanelConfig {
   zoom?: ZoomControl;
   /** Left out, the panel has no pan controls. */
   pan?: PanControl;
+  /** Left out, the panel has no marigold switch. */
+  marigold?: MarigoldControl;
+}
+
+interface MarigoldControl {
+  /** The switch writes to this object. */
+  params: { marigold: MarigoldColouring };
+  onChange: () => void;
 }
 
 interface ZoomControl {
@@ -50,7 +59,14 @@ export interface Panel {
   refreshZoom(): void;
 }
 
-export function createPanel({ params, onSeed, onAnimate, zoom, pan }: PanelConfig): Panel {
+export function createPanel({
+  params,
+  onSeed,
+  onAnimate,
+  zoom,
+  pan,
+  marigold,
+}: PanelConfig): Panel {
   const container = document.createElement('div');
   Object.assign(container.style, {
     position: 'fixed',
@@ -74,6 +90,11 @@ export function createPanel({ params, onSeed, onAnimate, zoom, pan }: PanelConfi
     seedField.refresh();
   });
   pane.addBinding(params, 'animate', { label: 'animate' }).on('change', onAnimate);
+  if (marigold) {
+    pane
+      .addBinding(marigold.params, 'marigold', { label: 'marigold', options: { A: 'A', B: 'B' } })
+      .on('change', marigold.onChange);
+  }
 
   // The zoom and pan controls round to their steps, and write back what they round.
   // They work on copies, so a gesture's finer values stay as they are.

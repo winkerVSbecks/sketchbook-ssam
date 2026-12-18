@@ -41,6 +41,27 @@ const MARIGOLD = {
   marigoldEarth: '#504813',
 } as const;
 
+/**
+ * Varun's named colours (2026-12-18): the second marigold colouring, B, uses
+ * Quince, Walking on Sunshine, Matcha Mecha and Ficus. The pale blues are sky
+ * colours; Fields is seen from above and has no sky, so they go unused.
+ */
+const NAMED = {
+  darkSerpent: '#1D371E',
+  ficus: '#345536',
+  jurassicPark: '#3C6840',
+  illuminatiGreen: '#578E6F',
+  matchaMecha: '#99AD70',
+  quince: '#DAD061',
+  walkingOnSunshine: '#EFF59A',
+  // Sky: unused.
+  diamondWhite: '#E7F7FD',
+  freezeUp: '#DAE7F1',
+  snowySummit: '#CBDCEB',
+  winterScene: '#BDCFDE',
+  stormyOceans: '#708596',
+} as const;
+
 /** Derived: not one of Varun's 18, but mixed from them. */
 const DERIVED = {
   /** Road earth, 35% of the way from Asphalt to Woodgrain in OKLab: #3f2710. */
@@ -89,26 +110,41 @@ export const fieldPalette: FieldPalette = {
   },
 };
 
-/** A marigold field: Varun's main yellow and gold on his dark olive, thick with blossoms. */
-export const marigoldPlot: PlotColors = {
-  underlay: MARIGOLD.marigoldEarth,
-  lines: [MARIGOLD.marigold, MARIGOLD.marigoldGold],
-  blossoms: [MARIGOLD.marigold, MARIGOLD.marigold, MARIGOLD.marigoldGold],
+/** Varun's two marigold colourings, for him to compare. */
+export type MarigoldColouring = 'A' | 'B';
+
+/** A marigold field, thick with blossoms, in either colouring. */
+export const marigoldPlots: Record<MarigoldColouring, PlotColors> = {
+  // Main yellow lines and blossoms, gold shade, on dark olive.
+  A: {
+    underlay: MARIGOLD.marigoldEarth,
+    lines: [MARIGOLD.marigold, MARIGOLD.marigoldGold],
+    blossoms: [MARIGOLD.marigold, MARIGOLD.marigold, MARIGOLD.marigoldGold],
+  },
+  // Quince lines and blossoms, Walking on Sunshine highlights, Matcha Mecha shade, on Ficus.
+  B: {
+    underlay: NAMED.ficus,
+    lines: [NAMED.quince, NAMED.matchaMecha],
+    blossoms: [NAMED.quince, NAMED.quince, NAMED.walkingOnSunshine, NAMED.matchaMecha],
+  },
 };
+
+/** The default marigold field. */
+export const marigoldPlot = marigoldPlots.A;
 
 /**
  * Fields' own plots: `fieldPalette` with its pale yellow on Caramel Essence crop
- * swapped for the marigold field. It keeps its place in the list, so the same
- * plots get it and its share is unchanged. Weave and Irrigation read
- * `fieldPalette` itself and stay as they were.
+ * swapped for a marigold field. It keeps its place in the list, so the same
+ * plots get it and its share is unchanged, whichever the colouring. Weave and
+ * Irrigation read `fieldPalette` itself and stay as they were.
  */
-export const marigoldFieldPalette: FieldPalette = {
+export const marigoldFieldPalette = (colouring: MarigoldColouring = 'A'): FieldPalette => ({
   ...fieldPalette,
   plots: {
     ...fieldPalette.plots,
-    crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? marigoldPlot : colors)),
+    crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? marigoldPlots[colouring] : colors)),
   },
-};
+});
 
 export interface OverlayPalette {
   /** The strip of each kind of way: roads a step lighter than the ground, laneways the same. */

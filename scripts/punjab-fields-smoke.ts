@@ -37,6 +37,7 @@ import {
   fieldPalette,
   marigoldFieldPalette,
   marigoldPlot,
+  marigoldPlots,
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
 import { plotPatches } from '../src/sketches/punjab-fields/patches';
@@ -835,16 +836,16 @@ test('Weave and Irrigation keep the pale yellow on Caramel Essence crop', () => 
 });
 
 test('Fields never draws the pale yellow on Caramel Essence crop', () => {
-  const crops = marigoldFieldPalette.plots.crop;
+  const crops = marigoldFieldPalette().plots.crop;
   assert.ok(crops.every(({ underlay }) => underlay !== PALE_ON_TAN.underlay));
-  const patches = fieldsPlots(marigoldFieldPalette);
+  const patches = fieldsPlots(marigoldFieldPalette());
   // Its yellow lines still run on another crop's green: it is the pair that goes.
   assert.ok(patches.some(({ wanted }) => wanted.spec.colors === fieldPalette.plots.crop[2].lines));
   patches.forEach(({ underlay }) => assert.notEqual(underlay, PALE_ON_TAN.underlay));
 });
 
 test('the marigold field is only new to Fields, in no other colours', () => {
-  const { green, earth, crop } = marigoldFieldPalette.plots;
+  const { green, earth, crop } = marigoldFieldPalette().plots;
   assert.deepEqual([green, earth], [fieldPalette.plots.green, fieldPalette.plots.earth]);
   assert.deepEqual(crop, [fieldPalette.plots.crop[0], marigoldPlot, fieldPalette.plots.crop[2]]);
   const used = new Set([
@@ -857,7 +858,7 @@ test('the marigold field is only new to Fields, in no other colours', () => {
 
 test('marigold plots exist for the default seed, exactly where the pale crop was', () => {
   const before = fieldsPlots(fieldPalette);
-  const after = fieldsPlots(marigoldFieldPalette);
+  const after = fieldsPlots(marigoldFieldPalette());
   assert.equal(after.length, before.length);
   const wasPale = before.map(({ underlay, wanted }) =>
     underlay === PALE_ON_TAN.underlay && wanted.spec.kind !== 'road'
@@ -875,8 +876,44 @@ test('marigold plots exist for the default seed, exactly where the pale crop was
   });
 });
 
+test('marigold B is Quince and Walking on Sunshine with Matcha Mecha on Ficus, no sky blues', () => {
+  const { B } = marigoldPlots;
+  const used = new Set([B.underlay, ...B.lines, ...(B.blossoms ?? [])]);
+  assert.deepEqual([...used].sort(), ['#345536', '#99AD70', '#DAD061', '#EFF59A']);
+  assert.equal(B.underlay, '#345536');
+});
+
+/** A spec with its colours left out. */
+const withoutColours = (spec: FillSpec) => {
+  const { colors: _, ...rest } = spec;
+  return { ...rest, blossoms: undefined };
+};
+
+test('the marigold switch changes the marigold plots only, and leaves every other plot as it was', () => {
+  const [a, b] = (['A', 'B'] as const).map((colouring) =>
+    fieldsPlots(marigoldFieldPalette(colouring)),
+  );
+  assert.equal(a.length, b.length);
+  let marigolds = 0;
+  a.forEach((patch, i) => {
+    const other = b[i];
+    if (isMarigold(patch)) {
+      marigolds++;
+      assert.equal(other.underlay, marigoldPlots.B.underlay);
+      assert.notDeepEqual(other.wanted.spec, patch.wanted.spec);
+      // The same place, size and seed: only the colours differ.
+      assert.deepEqual(withoutColours(other.wanted.spec), withoutColours(patch.wanted.spec));
+      return;
+    }
+    assert.equal(other.underlay, patch.underlay);
+    assert.deepEqual(other.wanted.spec, patch.wanted.spec);
+  });
+  assert.ok(marigolds > 0);
+  assert.equal(b.filter((patch) => patch.underlay === marigoldPlots.B.underlay).length, marigolds);
+});
+
 const marigoldSpecs = (spacing: number) =>
-  fieldsPlots(marigoldFieldPalette)
+  fieldsPlots(marigoldFieldPalette())
     .filter(isMarigold)
     .slice(0, 6)
     .map((patch) => patch.fitAt(spacing).spec);

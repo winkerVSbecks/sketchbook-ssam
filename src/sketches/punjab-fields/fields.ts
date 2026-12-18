@@ -7,7 +7,8 @@
  * place, so it looks the same however it came into view. Under its lines each
  * plot is solid in a deeper shade of their colour, so bare dirt shows only in the
  * bunds and along the ways. Some crop plots are marigold fields: yellow lines on
- * dark olive, thick with square blossoms (`marigoldFieldPalette`). Roads are
+ * dark olive, thick with square blossoms (`marigoldFieldPalette`); the panel
+ * switches them to Varun's second colouring, B. Roads are
  * filled too, by finer lines that keep turning. Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
@@ -43,10 +44,13 @@ import {
 } from './patches';
 import type { Bounds, FillWorkers, Patch } from './patches';
 import { marigoldFieldPalette, overlayPalette } from './palette';
+import type { MarigoldColouring } from './palette';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
 /** The seed the panel starts from. */
 const SEED = 'punjab';
+/** The marigold colouring the panel starts with: Varun's A or B. */
+const MARIGOLD: MarigoldColouring = 'A';
 /** Where the panel's switch starts: true grows the picture in, false shows it finished at once. */
 const ANIMATE = false;
 /** Angle of the whole patchwork, in degrees. */
@@ -103,8 +107,14 @@ interface Scene {
   finish(view: View): void;
 }
 
-function createScene(props: SketchProps, seed: string, workers: FillWorkers): Scene {
+function createScene(
+  props: SketchProps,
+  seed: string,
+  workers: FillWorkers,
+  marigold: MarigoldColouring,
+): Scene {
   const { context, width, height, pixelRatio } = props;
+  const fieldPalette = marigoldFieldPalette(marigold);
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
@@ -121,7 +131,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
     if (made) return made;
     const tileToWorld: DomainToWorld = (x, y) => toWorld(tile.x + x, tile.y + y);
     const scene: SceneTile = {
-      plots: plotPatches(tile, toWorld, marigoldFieldPalette),
+      plots: plotPatches(tile, toWorld, fieldPalette),
       roads: LAYERS.roads ? roadPatches(tile, toWorld, overlayPalette) : [],
       overlays: createOverlays({
         seed: tile.seed,
@@ -211,7 +221,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
       const missing = [...toBuild(shown, view), ...toBuild(inView(view, READY_MARGIN), view)];
       workers.want(missing);
 
-      context.fillStyle = marigoldFieldPalette.ground;
+      context.fillStyle = fieldPalette.ground;
       context.fillRect(0, 0, width, height);
       context.save();
       const origin = originOf(view);
@@ -228,6 +238,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
 export const sketch = (props: SketchProps) => {
   const { wrap, canvas, width, height } = props;
   const params: PanelParams = { seed: SEED, animate: ANIMATE };
+  const colouring = { marigold: MARIGOLD };
   const pan: Pt = { x: 0, y: 0 };
   const view: View = { pan, zoom: 1 };
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
@@ -240,7 +251,7 @@ export const sketch = (props: SketchProps) => {
   };
 
   const workers = createFillWorkers(redraw);
-  let scene = createScene(props, params.seed, workers);
+  let scene = createScene(props, params.seed, workers, colouring.marigold);
   scene.finish(view);
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
@@ -273,8 +284,17 @@ export const sketch = (props: SketchProps) => {
     params,
     onSeed: () => {
       panTo({ x: 0, y: 0 });
-      scene = createScene(props, params.seed, workers);
+      scene = createScene(props, params.seed, workers, colouring.marigold);
       restart();
+    },
+    // Only the marigold plots change colour; the view stays where it is.
+    marigold: {
+      params: colouring,
+      onChange: () => {
+        scene = createScene(props, params.seed, workers, colouring.marigold);
+        scene.finish(view);
+        restart();
+      },
     },
     onAnimate: restart,
     zoom: { view, ...ZOOM, onZoom: redraw },
