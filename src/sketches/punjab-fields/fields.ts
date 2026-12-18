@@ -61,10 +61,11 @@
  * The camera folder's `widescreen` lays Black Stallion bars over the top and
  * bottom (`widescreen.ts`), leaving a centred 2.39:1 opening, in exports and
  * video too; a mask only, with or without drift, and nothing is rebuilt.
- * A video export (ssam's record hotkey) with the drift on starts from the top
- * of the drift's loop; a glide's is one loop long, start to last frame, its
- * title fading in at the last zoom move, and every frame is fully built before
- * it is recorded (`take.ts`). Afterwards the live view starts its run again.
+ * A video export (ssam's record hotkey) starts from the top of the drift's
+ * loop, and with the drift off it records the glide anyway, turning it off
+ * again after; a glide's take is one loop long, start to last frame, its title
+ * fading in at the last zoom move, and every frame is fully built before it is
+ * recorded (`take.ts`). Afterwards the live view starts its run again.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
@@ -142,7 +143,7 @@ import {
 import type { Tractor } from './tractor';
 import { drawRigs } from './tractor-draw';
 import type { RigDrawing } from './tractor-draw';
-import { runPlayheadAt, takeSeconds } from './take';
+import { runPlayheadAt, takeCamera, takeSeconds } from './take';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -744,29 +745,47 @@ export const sketch = (props: SketchProps) => {
     props.exportFrame();
   });
 
-  // A video export (ssam's record hotkey) with the drift on starts the drift
-  // from the top of its loop: ssam has just set its clock back to 0, so with the
-  // phase and any easing between moves cleared, the take opens on the glide's
-  // first frame (or the wander's). A glide take is one loop long: ssam's
-  // `duration` is the loop until the take ends (`take.ts`), and the title fades
-  // in at the last zoom move as it does live. Drift off, the take is as before.
-  let takeDuration: number | null = null;
+  // A video export (ssam's record hotkey) starts the drift from the top of its
+  // loop: ssam has just set its clock back to 0, so with the phase and any
+  // easing between moves cleared, the take opens on the glide's first frame (or
+  // the wander's). With the drift off, the take turns the glide on for itself,
+  // at the panel's zoom path and loop length, and turns it off again after. A
+  // glide take is one loop long: ssam's `duration` is the loop until the take
+  // ends (`take.ts`), and the title fades in at the last zoom move as it does live.
+  /** What a take changed, to put back when it ends: ssam's duration, and the camera if it was off. */
+  interface TakeChanges {
+    duration: boolean;
+    camera: Pick<DriftParams, 'drift' | 'move'> | null;
+  }
+  let takeChanges: TakeChanges | null = null;
   wrap.preExport = () => {
-    if (!drift.drift) return;
+    const camera = takeCamera(drift);
+    takeChanges = {
+      duration: false,
+      camera: camera === drift ? null : { drift: drift.drift, move: drift.move },
+    };
+    Object.assign(drift, camera);
     driftPhase = 0;
     blend = null;
     shownShot = shotOf(drift);
     const seconds = takeSeconds(drift);
     if (seconds !== RUN_SECONDS) {
-      takeDuration = seconds;
+      takeChanges.duration = true;
       props.update({ duration: seconds * 1000 });
     }
   };
-  // ssam starts its clock again from 0 when a take ends; the run goes back to its length.
+  // ssam starts its clock again from 0 when a take ends; the run goes back to
+  // its length and a glide turned on for the take goes off, back to the user's view.
   wrap.postExport = () => {
-    if (takeDuration === null) return;
-    takeDuration = null;
-    props.update({ duration: RUN_SECONDS * 1000 });
+    if (!takeChanges) return;
+    if (takeChanges.duration) props.update({ duration: RUN_SECONDS * 1000 });
+    if (takeChanges.camera) {
+      Object.assign(drift, takeChanges.camera);
+      shownShot = shotOf(drift);
+      blend = null;
+    }
+    takeChanges = null;
+    redraw();
   };
 
   wrap.render = ({ time, recording }: SketchProps) => {
@@ -804,7 +823,7 @@ export const settings: SketchSettings = {
   animate: true,
   // 120 s: a whole number of drift loops at every loop length, so the run closes
   // on itself (1 loop at 120 s, 3 at 40 s, 12 at 10 s). A glide's video export
-  // shortens it to one loop while it records (`take.ts`).
+  // (the drift off records the glide too) shortens it to one loop (`take.ts`).
   duration: RUN_SECONDS * 1000,
   framesFormat: ['mp4'],
   playFps: 60,

@@ -20,8 +20,17 @@ import type { DriftParams } from './drift';
 export type TakeCamera = Pick<DriftParams, 'drift' | 'move' | 'loopSeconds'>;
 
 /**
- * How long a video export records, in seconds: one loop of the glide, from its
- * start, when the drift glides; otherwise the whole run, as before.
+ * The camera a video export records with: with the drift off, the glide (at
+ * the panel's zoom path and loop length), turned on for the take only; with it
+ * on, the camera as it is.
+ */
+export function takeCamera<Camera extends TakeCamera>(camera: Camera): Camera {
+  return camera.drift ? camera : { ...camera, drift: true, move: 'glide' };
+}
+
+/**
+ * How long a video export with `camera` records, in seconds: one loop of the
+ * glide, from its start, when the drift glides; the whole run for the wander.
  */
 export function takeSeconds({ drift, move, loopSeconds }: TakeCamera): number {
   return drift && move === 'glide' ? loopSeconds : RUN_SECONDS;

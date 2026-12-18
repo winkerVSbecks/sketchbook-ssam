@@ -154,7 +154,12 @@ import {
   titleOpacityAt,
 } from '../src/sketches/punjab-fields/title';
 import type { TitleScratch, TitleSwitch } from '../src/sketches/punjab-fields/title';
-import { runPlayheadAt, takeFrameTimes, takeSeconds } from '../src/sketches/punjab-fields/take';
+import {
+  runPlayheadAt,
+  takeCamera,
+  takeFrameTimes,
+  takeSeconds,
+} from '../src/sketches/punjab-fields/take';
 import { convexHull } from '../src/sketches/punjab-fields/pind-draw';
 import type { Farmstead } from '../src/sketches/punjab-fields/pind';
 import {
@@ -3631,10 +3636,27 @@ test('in a glide take the title fades in at the last zoom move over a second, an
   }
 });
 
-test('the wander and drift off keep the whole run as their take', () => {
+test('with the drift off a take records the glide; the wander keeps the whole run', () => {
   for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
-    assert.equal(takeSeconds({ drift: true, move: 'wander', loopSeconds }), RUN_SECONDS);
-    assert.equal(takeSeconds({ drift: false, move: 'glide', loopSeconds }), RUN_SECONDS);
+    for (const move of DRIFT_RANGES.move) {
+      const off = {
+        ...DRIFT_DEFAULTS,
+        drift: false,
+        move,
+        loopSeconds,
+        zoomPath: 'pullOut' as const,
+      };
+      const take = takeCamera(off);
+      assert.deepEqual(take, { ...off, drift: true, move: 'glide' });
+      assert.equal(off.drift, false, 'the panel settings are left alone');
+      assert.equal(takeSeconds(take), loopSeconds);
+    }
+    const wander = { ...DRIFT_DEFAULTS, drift: true, move: 'wander' as const, loopSeconds };
+    assert.equal(takeCamera(wander), wander);
+    assert.equal(takeSeconds(wander), RUN_SECONDS);
+    const glide = { ...DRIFT_DEFAULTS, drift: true, loopSeconds };
+    assert.equal(takeCamera(glide), glide);
+    assert.equal(takeSeconds(glide), loopSeconds);
   }
   assert.equal(takeFrameTimes(RUN_SECONDS, EXPORT_FPS).length, EXPORT_FPS * RUN_SECONDS);
 });
