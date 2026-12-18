@@ -53,6 +53,7 @@ import {
   driftedView,
   growthAt,
   loopsPerRun,
+  phaseAfterChange,
   RUN_SECONDS,
 } from './drift';
 import type { DriftParams } from './drift';
@@ -314,6 +315,9 @@ export const sketch = (props: SketchProps) => {
   const view: View = { pan, zoom: 1 };
   const drift: DriftParams = { ...DRIFT_DEFAULTS };
   let driftAt = createDrift(params.seed);
+  /** Loops a run at the loop length drawn, and the phase that carried the view over the last change. */
+  let driftLoops = loopsPerRun(drift.loopSeconds);
+  let driftPhase = 0;
   /** The playhead last drawn, so an export catches the drift where it is. */
   let playheadNow = 0;
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
@@ -333,7 +337,18 @@ export const sketch = (props: SketchProps) => {
   const driftLimits = { size: { x: width, y: height }, reach, zoomRange: ZOOM };
   /** The view drawn at a playhead: the user's own, or with the drift on, wandering round it. */
   const shownView = (playhead: number): View =>
-    drift.drift ? driftedView(view, driftAt(playhead, loopsPerRun(drift.loopSeconds)), drift, driftLimits) : view;
+    drift.drift
+      ? driftedView(view, driftAt(playhead, driftLoops, driftPhase), drift, driftLimits)
+      : view;
+  /** A new loop length carries on from where the drift is, with no jump, and still closes the run. */
+  const onCamera = () => {
+    const loops = loopsPerRun(drift.loopSeconds);
+    if (loops !== driftLoops) {
+      driftPhase = phaseAfterChange(playheadNow, driftLoops, driftPhase, loops);
+      driftLoops = loops;
+    }
+    redraw();
+  };
   /** Moves the view, as far as it goes. */
   const panTo = ({ x, y }: Pt) => {
     pan.x = clamp(x, -reach.x, reach.x);
@@ -355,6 +370,8 @@ export const sketch = (props: SketchProps) => {
       props.render();
       return;
     }
+    // The run starts again from 0, so the drift does too.
+    driftPhase = 0;
     if (wrap.states.paused) props.togglePlay();
     wrap.states.timeResetted = true;
   };
@@ -380,7 +397,7 @@ export const sketch = (props: SketchProps) => {
       onPan: redraw,
       onReset: () => viewTo({ pan: { x: 0, y: 0 }, zoom: 1 }),
     },
-    camera: { params: drift, ...DRIFT_RANGES, onChange: redraw },
+    camera: { params: drift, ...DRIFT_RANGES, onChange: onCamera },
   });
 
   const detachGestures = attachGestures(canvas, {
@@ -415,7 +432,7 @@ export const sketch = (props: SketchProps) => {
   wrap.render = ({ playhead }: SketchProps) => {
     playheadNow = playhead;
     if (params.animate || drift.drift) {
-      // The grow-in takes `GROWN_SECONDS` of the 40 s run, then holds.
+      // The grow-in takes `GROWN_SECONDS` of the 120 s run, then holds.
       const growth = params.animate ? growthAt(playhead) : 1;
       // Lines and plants for the user's zoom: the drift's breathing scales them like
       // a camera, and rebuilds none.
@@ -432,7 +449,8 @@ export const settings: SketchSettings = {
   pixelRatio: window.devicePixelRatio,
   // The loop always runs, so the panel can start the grow-in; a finished picture skips its frames.
   animate: true,
-  // One slow drift loop; a video export is this long and holds one whole loop.
+  // 120 s: a whole number of drift loops at every loop length, so a video export
+  // this long closes on itself (1 loop at 120 s, 3 at 40 s, 12 at 10 s).
   duration: RUN_SECONDS * 1000,
   framesFormat: ['mp4'],
   playFps: 60,

@@ -114,6 +114,7 @@ import {
   GROWN_SECONDS,
   growthAt,
   loopsPerRun,
+  phaseAfterChange,
   RUN_SECONDS,
   softLimit,
 } from '../src/sketches/punjab-fields/drift';
@@ -2553,18 +2554,45 @@ test('the drift loop closes at every loop length: the same at 0 and 1, no bigger
   }
 });
 
-test('the run is 40 s; loops of 40, 20 and 10 s divide it, 40 s by default', () => {
-  assert.equal(RUN_SECONDS, 40);
-  assert.deepEqual(DRIFT_RANGES.loopSeconds, [40, 20, 10]);
+test('the run is 120 s; loops of 120, 60, 40, 20 and 10 s divide it, 40 s by default', () => {
+  assert.equal(RUN_SECONDS, 120);
+  assert.deepEqual(DRIFT_RANGES.loopSeconds, [120, 60, 40, 20, 10]);
   assert.equal(DRIFT_DEFAULTS.loopSeconds, 40);
+  assert.deepEqual(
+    DRIFT_RANGES.loopSeconds.map((s) => loopsPerRun(s)),
+    [1, 2, 3, 6, 12],
+  );
   for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
     const loops = loopsPerRun(loopSeconds);
     assert.ok(Number.isInteger(RUN_SECONDS / loopSeconds), `${loopSeconds} s divides the run`);
     assert.equal(loops * loopSeconds, RUN_SECONDS);
   }
-  // The pan and zoom amounts are as they were.
+  assert.equal(DRIFT_DEFAULTS.drift, false);
   assert.equal(DRIFT_DEFAULTS.panAmount, 1 / 3);
   assert.equal(DRIFT_DEFAULTS.zoomAmount, 0.2);
+});
+
+test('changing the loop length part way keeps the view where it is, and the run still closes', () => {
+  const drift = createDrift('punjab');
+  const lengths = DRIFT_RANGES.loopSeconds;
+  for (const from of lengths) {
+    for (const to of lengths) {
+      for (const playhead of [0, 0.013, 0.37, 0.5, 0.999]) {
+        for (const fromPhase of [0, 0.42]) {
+          const [a, b] = [loopsPerRun(from), loopsPerRun(to)];
+          const phase = phaseAfterChange(playhead, a, fromPhase, b);
+          assert.ok(phase >= 0 && phase < 1, `phase ${phase}`);
+          const label = `${from} → ${to} s at ${playhead}`;
+          assert.ok(
+            offsetGap(drift(playhead, a, fromPhase), drift(playhead, b, phase)) < 1e-9,
+            label,
+          );
+          // A whole number of loops still fits the run, so its end meets its start.
+          assert.ok(offsetGap(drift(0, b, phase), drift(1, b, phase)) < 1e-9, `${label} closes`);
+        }
+      }
+    }
+  }
 });
 
 test('the grow-in still takes 5.6 s (0.7 of the old 8 s run) and then holds', () => {
@@ -2574,7 +2602,8 @@ test('the grow-in still takes 5.6 s (0.7 of the old 8 s run) and then holds', ()
   assert.ok(Math.abs(growthAt(playheadAt(2.8)) - 0.5) < 1e-12);
   assert.ok(growthAt(playheadAt(5.59)) < 1);
   assert.equal(growthAt(playheadAt(5.6)), 1);
-  for (const seconds of [6, 10, 20, 39.9]) assert.equal(growthAt(playheadAt(seconds)), 1);
+  for (const seconds of [6, 10, 20, 39.9, 60, 119.9])
+    assert.equal(growthAt(playheadAt(seconds)), 1);
   // The same seconds as the old run's growth, playhead / 0.7 of 8 s.
   for (const seconds of [0.5, 1, 3, 5]) {
     assert.ok(Math.abs(growthAt(playheadAt(seconds)) - seconds / 8 / 0.7) < 1e-12);
