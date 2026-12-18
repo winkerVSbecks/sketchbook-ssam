@@ -114,6 +114,7 @@ import {
   DRIFT_DEFAULTS,
   DRIFT_RANGES,
   driftedView,
+  widestView,
   GROWN_SECONDS,
   growthAt,
   loopsPerRun,
@@ -2721,6 +2722,64 @@ test('the drifted view stays within the pan reach and zoom limits, wherever the 
       );
       assert.ok(view.zoom >= ZOOM.min && view.zoom <= ZOOM.max, `zoom ${view.zoom}`);
       assert.ok(Math.abs(view.pan.x) <= 2 * CANVAS && Math.abs(view.pan.y) <= 2 * CANVAS);
+    }
+  }
+});
+
+test('at zoom amount 1 the zoom swings between half and double, positive, inside the limits, and the loop closes', () => {
+  assert.equal(DRIFT_RANGES.zoomAmount.max, 1);
+  const params = { panAmount: 1, zoomAmount: DRIFT_RANGES.zoomAmount.max };
+  for (const seed of ['punjab', 'malwa', 'doaba']) {
+    const drift = createDrift(seed);
+    for (const zoom of [ZOOM.min, 0.5, 1, 1.5, ZOOM.max]) {
+      const centre = { pan: { x: 0, y: 0 }, zoom };
+      for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+        const loops = loopsPerRun(loopSeconds);
+        const at = (playhead: number) =>
+          driftedView(centre, drift(playhead, loops), params, driftLimits);
+        for (let i = 0; i <= 400; i++) {
+          const view = at(i / 400);
+          assert.ok(view.zoom > 0 && Number.isFinite(view.zoom), `${seed} ${zoom}: ${view.zoom}`);
+          assert.ok(
+            view.zoom >= ZOOM.min && view.zoom <= ZOOM.max,
+            `${seed} ${zoom}: ${view.zoom}`,
+          );
+          // Never past half or double the user's zoom.
+          assert.ok(view.zoom >= zoom / 2 - 1e-9 && view.zoom <= zoom * 2 + 1e-9);
+          // The widest view built ahead is at least as wide as the one shown.
+          const widest = widestView(centre, drift(i / 400, loops), params, driftLimits);
+          assert.ok(widest.zoom <= view.zoom + 1e-12 && widest.zoom >= ZOOM.min);
+          assert.deepEqual(widest.pan, view.pan);
+        }
+        const [start, end] = [at(0), at(1)];
+        assert.ok(Math.abs(start.zoom - end.zoom) < 1e-9, `${seed} ${loopSeconds} s closes`);
+        assert.ok(Math.abs(start.pan.x - end.pan.x) < 1e-6);
+        assert.ok(Math.abs(start.pan.y - end.pan.y) < 1e-6);
+      }
+    }
+    // From zoom 1 it reaches well out and well in.
+    const zooms = Array.from(
+      { length: 1000 },
+      (_, i) =>
+        driftedView({ pan: { x: 0, y: 0 }, zoom: 1 }, drift(i / 1000), params, driftLimits).zoom,
+    );
+    assert.ok(Math.min(...zooms) < 0.75 && Math.max(...zooms) > 1.4, `${seed} ${zooms.length}`);
+  }
+});
+
+test("amounts up to 0.5 drift exactly as before: the zoom is the user's times (1 + amount) to the drift", () => {
+  const drift = createDrift('punjab');
+  for (const zoomAmount of [0.1, 0.2, 0.35, 0.5]) {
+    for (let i = 0; i < 200; i++) {
+      const offset = drift(i / 200);
+      const view = driftedView(
+        { pan: { x: 0, y: 0 }, zoom: 1 },
+        offset,
+        { panAmount: 0, zoomAmount },
+        driftLimits,
+      );
+      // Well inside the limits at zoom 1, so nothing eases.
+      assert.ok(Math.abs(view.zoom - (1 + zoomAmount) ** offset.zoom) < 1e-9);
     }
   }
 });

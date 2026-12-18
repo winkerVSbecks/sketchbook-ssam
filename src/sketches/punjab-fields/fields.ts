@@ -51,6 +51,7 @@ import {
   DRIFT_DEFAULTS,
   DRIFT_RANGES,
   driftedView,
+  widestView,
   growthAt,
   loopsPerRun,
   phaseAfterChange,
@@ -132,9 +133,10 @@ interface Scene {
    * Draws what the view holds, at a growth of 0 to 1, with the lines and plants
    * `fitZoom` calls for (the view's own zoom if left out), scaled to the view's
    * zoom as they are. Returns whether all of it, and the land around it, has the
-   * lines it should.
+   * lines it should. `ahead`, a wider view (the drift's widest), has its lines
+   * built after those, so a zoom out finds them ready.
    */
-  draw(growth: number, view: View, fitZoom?: number): boolean;
+  draw(growth: number, view: View, fitZoom?: number, ahead?: View): boolean;
   /** Builds all that shows before returning. */
   finish(view: View, fitZoom?: number): void;
 }
@@ -284,11 +286,12 @@ function createScene(
   };
 
   return {
-    draw: (growth, view, fitZoom = view.zoom) => {
+    draw: (growth, view, fitZoom = view.zoom, ahead) => {
       const shown = inView(view);
       const missing = [
         ...toBuild(shown, view, fitZoom),
         ...toBuild(inView(view, READY_MARGIN), view, fitZoom),
+        ...(ahead ? toBuild(inView(ahead, READY_MARGIN), view, fitZoom) : []),
       ];
       workers.want(missing);
 
@@ -340,6 +343,11 @@ export const sketch = (props: SketchProps) => {
     drift.drift
       ? driftedView(view, driftAt(playhead, driftLoops, driftPhase), drift, driftLimits)
       : view;
+  /** With the drift on, the widest it can show from here, built ahead. */
+  const aheadView = (playhead: number): View | undefined =>
+    drift.drift
+      ? widestView(view, driftAt(playhead, driftLoops, driftPhase), drift, driftLimits)
+      : undefined;
   /** A new loop length carries on from where the drift is, with no jump, and still closes the run. */
   const onCamera = () => {
     const loops = loopsPerRun(drift.loopSeconds);
@@ -436,7 +444,7 @@ export const sketch = (props: SketchProps) => {
       const growth = params.animate ? growthAt(playhead) : 1;
       // Lines and plants for the user's zoom: the drift's breathing scales them like
       // a camera, and rebuilds none.
-      scene.draw(growth, shownView(playhead), view.zoom);
+      scene.draw(growth, shownView(playhead), view.zoom, aheadView(playhead));
     } else if (!settled) {
       settled = scene.draw(1, view);
     }

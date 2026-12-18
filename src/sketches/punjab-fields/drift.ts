@@ -23,7 +23,11 @@ export interface DriftParams {
   drift: boolean;
   /** How far the middle wanders, as a share of the canvas on screen. */
   panAmount: number;
-  /** How far the zoom breathes either way, as a share of the user's zoom. */
+  /**
+   * How far the zoom breathes either way: out to the user's zoom over
+   * `1 + zoomAmount`, in to it times `1 + zoomAmount`. So 0.2 swings between
+   * about 0.83 and 1.2 times it, and 1 between half and double.
+   */
   zoomAmount: number;
   /** Seconds one loop takes; one of `DRIFT_RANGES.loopSeconds`. */
   loopSeconds: number;
@@ -44,7 +48,7 @@ export const DRIFT_DEFAULTS: DriftParams = {
 /** The panel's ranges. Every loop length divides `RUN_SECONDS` exactly. */
 export const DRIFT_RANGES = {
   panAmount: { min: 0, max: 1 },
-  zoomAmount: { min: 0, max: 0.5 },
+  zoomAmount: { min: 0, max: 1 },
   loopSeconds: [120, 60, 40, 20, 10],
 };
 
@@ -163,4 +167,17 @@ export function driftedView(
       LIMIT_KNEE * most,
     );
   return { pan: { x: pan('x', size.x, reach.x), y: pan('y', size.y, reach.y) }, zoom };
+}
+
+/**
+ * The widest the drift can show from where its pan is now: the drifted view at
+ * its farthest out. Fills for it are built ahead, so a zoom out finds them ready.
+ */
+export function widestView(
+  centre: View,
+  offset: DriftOffset,
+  params: Pick<DriftParams, 'panAmount' | 'zoomAmount'>,
+  limits: DriftLimits,
+): View {
+  return driftedView(centre, { ...offset, zoom: -1 }, params, limits);
 }
