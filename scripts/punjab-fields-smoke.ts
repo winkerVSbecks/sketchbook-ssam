@@ -5,7 +5,8 @@
  * (placed by `overlays.ts`),
  * and `fills.ts`, the Nalee lines of
  * each plot and road (with the canola field's blossoms, the speckled field's flecks, the patchy field's tints, the edge strips, and which plots
- * `patches.ts` gives them), and `gestures.ts`, which moves the view (on a stand-in canvas).
+ * `patches.ts` gives them), `gestures.ts`, which moves the view (on a stand-in canvas),
+ * and the grow-in's one clock (`patches.ts` drawn on a recording stand-in context).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -45,6 +46,9 @@ import {
   HAY_SHARE,
   moundShapes,
   placeMounds,
+  plantGrowth,
+  wayGrowth,
+  wayGrownAt,
 } from '../src/sketches/punjab-fields/overlays';
 import type { Mound } from '../src/sketches/punjab-fields/overlays';
 import {
@@ -59,11 +63,14 @@ import {
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
 import {
+  buildNow,
   CANOLA_SHARE,
+  drawPatch,
   EDGE_SHARE,
   isPlainGround,
   PATCHY_SHARE,
   plotPatches,
+  roadPatches,
   SPECKLED_SHARE,
 } from '../src/sketches/punjab-fields/patches';
 import type { Patch } from '../src/sketches/punjab-fields/patches';
@@ -1736,6 +1743,133 @@ test("block shadows are lighter than the dots' shadows, which Weave keeps as the
   const { shadowAlpha, blockShadowAlpha } = overlayPalette;
   assert.equal(shadowAlpha, 0.7);
   assert.ok(blockShadowAlpha >= 0.35 && blockShadowAlpha <= 0.5, `${blockShadowAlpha}`);
+});
+
+console.log('grow-in: one clock');
+
+/** Every plot and road patch of the default seed's land around the start. */
+const clockPatches = () =>
+  createLand({ seed: 'punjab', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+    .tilesIn(WIDE)
+    .flatMap((tile) => [
+      ...plotPatches(tile, lattice.toWorld, fieldsPalette()),
+      ...roadPatches(tile, lattice.toWorld, overlayPalette),
+    ]);
+
+test('every plot and road starts at growth 0 and takes all of it, for the default seed', () => {
+  const patches = clockPatches();
+  assert.ok(patches.some(({ kind }) => kind === 'road') && patches.length > 100);
+  patches.forEach(({ delay, span }) => assert.deepEqual({ delay, span }, { delay: 0, span: 1 }));
+});
+
+/** Records what is drawn: calls and property sets, with paths written out. */
+class RecordedPath {
+  ops: unknown[] = [];
+  moveTo(...args: number[]) {
+    this.ops.push(['moveTo', ...args]);
+  }
+  lineTo(...args: number[]) {
+    this.ops.push(['lineTo', ...args]);
+  }
+}
+function recordingContext() {
+  const log: unknown[] = [];
+  const write = (value: unknown) => (value instanceof RecordedPath ? value.ops : value);
+  let transform = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  const target: Record<string, unknown> = {
+    getTransform: () => ({ ...transform }),
+    transform: (a: number, b: number, c: number, d: number, e: number, f: number) => {
+      log.push(['transform', a, b, c, d, e, f]);
+      transform = { a, b, c, d, e, f };
+    },
+  };
+  const context = new Proxy(target, {
+    get: (object, key: string) =>
+      key in object ? object[key] : (...args: unknown[]) => log.push([key, ...args.map(write)]),
+    set: (object, key: string, value) => {
+      log.push(['set', key, value]);
+      return true;
+    },
+  });
+  return { context: context as unknown as CanvasRenderingContext2D, log };
+}
+
+test('a patch drawn at growth 1 is drawn exactly as with the old staggered timing', () => {
+  Object.assign(globalThis, { Path2D: RecordedPath });
+  const tile = createLand({ seed: 'punjab', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+    .tilesIn(WIDE)
+    .find((t) => t.x === 0 && t.y === 0)!;
+  const patches = [
+    ...plotPatches(tile, lattice.toWorld, fieldsPalette()),
+    ...roadPatches(tile, lattice.toWorld, overlayPalette),
+  ];
+  buildNow(patches);
+  const drawn = (patch: Patch) => {
+    const { context, log } = recordingContext();
+    drawPatch(context, patch, lattice.toWorld, 1, lineFit(1));
+    return log;
+  };
+  // The latest the old timing finished: a plot in the last wave, a road at the far edge.
+  const old = (patch: Patch) =>
+    patch.kind === 'road' ? { delay: 0.65, span: 0.35 } : { delay: 0.55, span: 0.45 };
+  let blossoms = 0;
+  patches.forEach((patch) => {
+    const now = drawn(patch);
+    assert.deepEqual(drawn({ ...patch, ...old(patch) }), now);
+    // Whole: solid at full strength, every line stroked in full, every blossom open.
+    const alphas = now.filter((entry) => (entry as unknown[])[1] === 'globalAlpha');
+    if (patch.underlay)
+      assert.deepEqual(alphas, [
+        ['set', 'globalAlpha', 1],
+        ['set', 'globalAlpha', 1],
+      ]);
+    const dashed = now.filter(
+      (entry) =>
+        (entry as unknown[])[0] === 'setLineDash' && ((entry as unknown[])[1] as []).length,
+    );
+    assert.equal(dashed.length, 0);
+    const rects = now.filter((entry) => (entry as unknown[])[0] === 'rect').length;
+    const opens = (patch.fill!.blossoms ?? []).reduce((n, { opens }) => n + opens.length, 0);
+    assert.equal(rects, opens);
+    blossoms += rects;
+  });
+  assert.ok(blossoms > 0, 'some patch has blossoms');
+});
+
+test('part grown, every plot and road is equally far along, wherever it lies', () => {
+  const patches = clockPatches();
+  [0.1, 0.5, 0.9].forEach((growth) => {
+    const along = new Set(
+      patches.map(({ delay, span }) => Math.min(1, Math.max(0, (growth - delay) / span))),
+    );
+    assert.equal(along.size, 1);
+  });
+});
+
+test('Fields plants, mounds and shadows rise together in the last third, ways over all of it', () => {
+  const rows = ROWS;
+  const spans = [0, rows / 3, rows - 1].map((y) => plantGrowth('together', y, rows));
+  spans.forEach((span) => assert.deepEqual(span, spans[0]));
+  assert.ok(Math.abs(spans[0].delay - 2 / 3) < 1e-9);
+  // Fully up at growth 1 exactly, not a hair short.
+  assert.equal((1 - spans[0].delay) / spans[0].span, 1);
+  const layout = createFieldLayout({ seed: 'punjab', cols: COLS, rows });
+  layout.ways.forEach((way) =>
+    assert.deepEqual(wayGrowth('together', way, layout), { delay: 0, span: 1 }),
+  );
+});
+
+test("Weave's staggered timing is as it was: ways early and in turn, plants down the canvas", () => {
+  const rows = ROWS;
+  assert.deepEqual(plantGrowth('staggered', 0, rows), { delay: 0.25, span: 0.25 });
+  assert.deepEqual(plantGrowth('staggered', rows, rows), { delay: 0.75, span: 0.25 });
+  const layout = createFieldLayout({ seed: 'punjab', cols: COLS, rows });
+  layout.ways.forEach((way) => {
+    const { delay, span } = wayGrowth('staggered', way, layout);
+    const expected = 0.2 * (way.along === 'x' ? way.y / rows : way.x / COLS);
+    assert.ok(Math.abs(delay - expected) < 1e-12 && span === 0.45);
+    assert.equal(wayGrownAt(way, layout), delay + span);
+  });
 });
 
 console.log(`\n${passed} tests passed`);

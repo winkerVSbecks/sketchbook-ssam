@@ -22,6 +22,11 @@
  * stacks of cubes (`voxels.ts`), and on about one plain green or earth plot in
  * twelve a low dome of hay, or a pair, near a corner or an edge; `LAYERS` turns
  * each off.
+ * With the grow-in on, everything keeps one clock: every plot's solid comes up
+ * and its lines draw from the start to the finish of the growth, whatever its
+ * size or place, as do the roads and laneways; trees, bushes and hay mounds rise
+ * all at once, with their shadows, in the last third. A tile that comes into
+ * view part way is as grown as the rest.
  * `panel.ts` changes the seed, turns the grow-in on and off, and zooms and moves
  * the view; `gestures.ts` does so from the canvas. `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
@@ -146,6 +151,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
         cell: PLAN_CELL,
         palette: overlayPalette,
         plants: 'blocks',
+        timing: 'together',
         hay: LAYERS.hayMounds
           ? tile.layout.plots.filter((plot) => isPlainGround(plot, tile.seed, fieldPalette))
           : undefined,

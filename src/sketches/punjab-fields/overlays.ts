@@ -7,6 +7,12 @@
  * cubes instead (`voxels.ts`), drawn in whole device pixels so they stay crisp
  * at any zoom and while the view moves. Given plots to stand on (`hay`), blocks
  * also bring hay mounds: low domes of straw near a corner or edge of some plots.
+ *
+ * `timing` says when each thing grows. `'staggered'` (the default, Weave's) runs
+ * the ways out early, one after another down and across the canvas, and raises
+ * the plants down the canvas as the fields beside them fill. `'together'`
+ * (Fields') runs every way out over the whole growing time and raises every
+ * plant, mound and shadow at once in its last third.
  */
 import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
@@ -53,11 +59,22 @@ const HAY_CLEAR = 0.5;
 /** Places tried in a plot before it goes without. */
 const HAY_TRIES = 16;
 
-/** Shares of the growing time: ways run out early, plants come up as the fields beside them fill. */
+/** Staggered shares of the growing time: ways run out early, plants rise as the fields fill. */
 const WAY_SPAN = 0.45;
 const LAST_WAY_START = 0.2;
 const PLANT_START = 0.25;
 const PLANT_SPAN = 0.25;
+/** Growth at which every plant starts to come up, together: it takes the last third. */
+const PLANTS_TOGETHER_START = 2 / 3;
+
+/** When things grow: see the top of this file. */
+export type GrowthTiming = 'staggered' | 'together';
+
+/** The growth at which something starts, and how much growth it takes. */
+export interface GrowthSpan {
+  delay: number;
+  span: number;
+}
 
 /** `size` enlarges plants where they stand; ways ignore it. */
 type DrawLayer = (context: CanvasRenderingContext2D, growth: number, size?: number) => void;
@@ -110,6 +127,8 @@ interface OverlayConfig {
   plants?: PlantStyle;
   /** Plots of the layout hay mounds may stand on. Only block plants bring mounds. */
   hay?: Plot[];
+  /** When ways and plants grow: `'staggered'` (the default) or `'together'`. */
+  timing?: GrowthTiming;
 }
 
 export type PlantStyle = 'dots' | 'blocks';
@@ -129,12 +148,13 @@ interface Plant {
   tones: keyof OverlayPalette['blocks'];
   /** Shadow length in canvas units. */
   shadow: number;
-  /** Growth at which it starts to come up. */
-  delay: number;
+  /** When it comes up. */
+  grows: GrowthSpan;
 }
 
 export function createOverlays(config: OverlayConfig): Overlays {
   const { seed, layout, toWorld, cell, palette, plants: style = 'dots' } = config;
+  const timing = config.timing ?? 'staggered';
   const { ways, plantings, cols, rows } = layout;
   // Its own generator, so the plants cannot shift the fills.
   const rng = Random.createRandom(`${seed}-overlays`);
@@ -151,7 +171,7 @@ export function createOverlays(config: OverlayConfig): Overlays {
       color: isTree ? treeColor : palette.bush,
       tones: isTree ? (straw ? 'straw' : 'canopy') : 'bush',
       shadow: cell * (isTree ? TREE_SHADOW : BUSH_SHADOW),
-      delay: PLANT_START + (1 - PLANT_START - PLANT_SPAN) * (y / rows),
+      grows: plantGrowth(timing, y, rows),
     };
   };
   const plants = (kind: Planting['kind']) =>
@@ -169,7 +189,7 @@ export function createOverlays(config: OverlayConfig): Overlays {
     (context, growth) => {
       const shown = ways.filter((way) => way.kind === kind);
       const grown = (way: Way) =>
-        eases.sineInOut(progress(growth, wayDelay(way, { cols, rows }), WAY_SPAN));
+        eases.sineInOut(progressIn(growth, wayGrowth(timing, way, { cols, rows })));
 
       context.setLineDash([]);
       context.lineCap = 'butt';
@@ -186,7 +206,7 @@ export function createOverlays(config: OverlayConfig): Overlays {
       const standing = group
         .map((plant) => ({
           plant,
-          scale: size * eases.sineOut(progress(growth, plant.delay, PLANT_SPAN)),
+          scale: size * eases.sineOut(progressIn(growth, plant.grows)),
         }))
         .filter(({ scale }) => scale > 0);
 
@@ -220,7 +240,7 @@ export function createOverlays(config: OverlayConfig): Overlays {
       ({ x, y, shape }): BlockPlant => ({
         at: toWorld(x, y),
         tones: 'hay',
-        delay: PLANT_START + (1 - PLANT_START - PLANT_SPAN) * (y / rows),
+        grows: plantGrowth(timing, y, rows),
         shape,
       }),
     );
@@ -255,8 +275,8 @@ export function createOverlays(config: OverlayConfig): Overlays {
 interface BlockPlant {
   at: Point;
   tones: keyof OverlayPalette['blocks'];
-  /** Growth at which it starts to come up. */
-  delay: number;
+  /** When it comes up, its shadow with it. */
+  grows: GrowthSpan;
   shape: number;
 }
 
@@ -269,10 +289,10 @@ function blockPlants(kind: Planting['kind'], group: Plant[], seed: string) {
   const rng = Random.createRandom(`${seed}-blocks-${kind}`);
   const shapes = blockShapes(kind, rng);
   const placed = group.map(
-    ({ at, tones, delay }): BlockPlant => ({
+    ({ at, tones, grows }): BlockPlant => ({
       at,
       tones,
-      delay,
+      grows,
       shape: rng.rangeFloor(0, shapes.length),
     }),
   );
@@ -320,7 +340,7 @@ function drawBlocks(
           at: [x, y],
           shape,
         } = plant;
-        const grown = eases.sineOut(progress(growth, plant.delay, PLANT_SPAN));
+        const grown = eases.sineOut(progressIn(growth, plant.grows));
         return {
           plant,
           shape,
@@ -535,15 +555,28 @@ function scratchFor(w: number, h: number): HTMLCanvasElement | undefined {
   return scratch;
 }
 
-const progress = (growth: number, delay: number, span: number) =>
+const progressIn = (growth: number, { delay, span }: GrowthSpan) =>
   Math.min(1, Math.max(0, (growth - delay) / span));
 
-const wayDelay = ({ along, x, y }: Way, { cols, rows }: Pick<FieldLayout, 'cols' | 'rows'>) =>
+type Lattice = Pick<FieldLayout, 'cols' | 'rows'>;
+
+const wayDelay = ({ along, x, y }: Way, { cols, rows }: Lattice) =>
   LAST_WAY_START * (along === 'x' ? y / rows : x / cols);
 
-/** The growth at which a way has run out to its full length. */
-export const wayGrownAt = (way: Way, lattice: Pick<FieldLayout, 'cols' | 'rows'>) =>
-  wayDelay(way, lattice) + WAY_SPAN;
+/** When a way runs out to its full length. */
+export const wayGrowth = (timing: GrowthTiming, way: Way, lattice: Lattice): GrowthSpan =>
+  timing === 'together'
+    ? { delay: 0, span: 1 }
+    : { delay: wayDelay(way, lattice), span: WAY_SPAN };
+
+/** The growth at which a way has run out to its full length, staggered: Weave's roads start then. */
+export const wayGrownAt = (way: Way, lattice: Lattice) => wayDelay(way, lattice) + WAY_SPAN;
+
+/** When a plant or mound standing `y` cells down a layout `rows` high comes up. */
+export const plantGrowth = (timing: GrowthTiming, y: number, rows: number): GrowthSpan =>
+  timing === 'together'
+    ? { delay: PLANTS_TOGETHER_START, span: 1 - PLANTS_TOGETHER_START }
+    : { delay: PLANT_START + (1 - PLANT_START - PLANT_SPAN) * (y / rows), span: PLANT_SPAN };
 
 const wayWidth = ({ along, w, h }: Way) => (along === 'x' ? h : w);
 

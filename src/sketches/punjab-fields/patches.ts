@@ -13,7 +13,6 @@ import type { EdgeColors, Fill, FillLine, FillSpec, Side } from './fills';
 import type { LandTile } from './land';
 import { plotPolygon } from './layout';
 import type { FieldLayout, LatticeRect, Plot } from './layout';
-import { wayGrownAt } from './overlays';
 import type { FieldPalette, OverlayPalette, PlotColors } from './palette';
 import type { LineFit } from './zoom';
 
@@ -50,15 +49,16 @@ export interface Patch extends LatticeRect {
   bounds: Bounds;
   /** Solid beneath the lines; a road's is drawn by its overlay. */
   underlay?: string;
-  /** Growth at which it starts, and how much growth its lines take. */
+  /**
+   * Growth at which it starts, and how much growth its lines take. Every patch
+   * starts at 0 and takes all of it, so all the fields and roads grow together.
+   */
   delay: number;
   span: number;
 }
 
 /** Plots closer than this, in plan cells, count as neighbours: wider than a laneway. */
 const NEIGHBOUR_GAP = 3;
-/** Share of the growing time that one plot takes; the rest staggers the plots. */
-const PLOT_SPAN = 0.45;
 /** Share of the growing time that a plot's underlay takes to come up, ahead of its lines. */
 const UNDERLAY_SPAN = 0.12;
 /** How far a plot's solid colour stays clear of its edge, in plan cells. */
@@ -116,30 +116,25 @@ export function plotPatches(tile: LandTile, toWorld: DomainToWorld, palette: Fie
       at: placed,
       spec: plotFillSpec(plot, seed, colors[i].lines, spacing, marks),
     });
-    const wanted = fitAt(1);
-    // Plots start in a ragged wave down the tile.
-    const ragged = Random.createRandom(`${wanted.spec.seed}/delay`).value();
-    const wave = 0.75 * ((plot.y + plot.h / 2) / layout.rows) + 0.25 * ragged;
     return {
       ...placed,
       kind: plot.kind,
       fitAt,
-      wanted,
+      wanted: fitAt(1),
       wantedSpacing: 1,
       underlay: colors[i].underlay,
-      delay: wave * (1 - PLOT_SPAN),
-      span: PLOT_SPAN,
+      delay: 0,
+      span: 1,
     };
   });
 }
 
-/** A tile's roads. Their lines start once the road has run out to its full length. */
+/** A tile's roads. Their lines grow as the road runs out, over the same time as the plots. */
 export function roadPatches(tile: LandTile, toWorld: DomainToWorld, palette: OverlayPalette) {
   const { seed, layout } = tile;
   return layout.ways
     .filter((way) => way.kind === 'road')
     .flatMap((road) => {
-      const delay = wayGrownAt(road, layout);
       const stretchesAt = (spacing: number) =>
         roadStretches(road, seed, palette.roadLines, spacing).map(({ x, y, spec }): PatchFit => ({
           at: { x: tile.x + x, y: tile.y + y },
@@ -152,8 +147,8 @@ export function roadPatches(tile: LandTile, toWorld: DomainToWorld, palette: Ove
         fitAt: (spacing) => stretchesAt(spacing)[i],
         wanted: usual[i],
         wantedSpacing: 1,
-        delay,
-        span: 1 - delay,
+        delay: 0,
+        span: 1,
       }));
     });
 }
