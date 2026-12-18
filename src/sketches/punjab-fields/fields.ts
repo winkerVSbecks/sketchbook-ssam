@@ -45,6 +45,9 @@
  * noise loop round the user's own zoom; its lines and plants stay as that zoom
  * has them, so its breathing scales them like a camera and rebuilds none.
  * Changing the move eases from one to the other.
+ * In the glide, when the last zoom move starts, ਪਿੰਡ ਦਾ ਨਕਸ਼ਾ (map of the village)
+ * writes itself out in white pixel letters fixed to the screen (`title.ts`),
+ * held to the loop's end; the camera folder's `title` turns it off.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
@@ -98,6 +101,7 @@ import {
 } from './patches';
 import type { Bounds, FillJob, FillWorkers, Patch } from './patches';
 import { fieldsPalette, overlayPalette, yardPlot } from './palette';
+import { drawTitle, titleCellsAt, titleLayout } from './title';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
 /** The seed the panel starts from. */
@@ -355,7 +359,8 @@ export const sketch = (props: SketchProps) => {
   const pan: Pt = { x: 0, y: 0 };
   /** The view the user has set: the pad, slider and gestures move it; the drift wanders round it. */
   const view: View = { pan, zoom: 1 };
-  const drift: DriftParams = { ...DRIFT_DEFAULTS };
+  /** The camera folder's settings: the drift's, and whether the glide shows its title. */
+  const drift: DriftParams & { title: boolean } = { ...DRIFT_DEFAULTS, title: true };
   /** The glide on each zoom path: the same for every seed. */
   const glides = Object.fromEntries(
     Object.values(DRIFT_RANGES.zoomPath).map((path) => [path, createGlide(path)]),
@@ -391,6 +396,19 @@ export const sketch = (props: SketchProps) => {
   };
   const offsetAt = ({ move, zoomPath }: Shot, playhead: number) =>
     (move === 'glide' ? glides[zoomPath] : wander)(playhead, driftLoops, driftPhase);
+
+  const title = titleLayout(width, height, props.pixelRatio);
+  /** The title over the frame at `playhead`, as far as it is written; nothing outside the glide. */
+  const drawTitleAt = (playhead: number) =>
+    drawTitle(
+      props.context,
+      title,
+      titleCellsAt(
+        { ...drift, ...shownShot },
+        driftLoops * playhead + driftPhase,
+        RUN_SECONDS / driftLoops,
+      ),
+    );
 
   /** Has the loop draw again, or draws at once if it is paused. */
   const redraw = () => {
@@ -530,6 +548,7 @@ export const sketch = (props: SketchProps) => {
     const options = drift.drift ? driftDraw(playheadNow, shown) : {};
     scene.finish(shown, options.buildZoom ?? options.fitZoom ?? view.zoom);
     scene.draw(1, shown, options);
+    drawTitleAt(playheadNow);
     props.exportFrame();
   });
 
@@ -541,6 +560,7 @@ export const sketch = (props: SketchProps) => {
       const growth = params.animate ? growthAt(playhead) : 1;
       const shown = shownView(playhead);
       scene.draw(growth, shown, drift.drift ? driftDraw(playhead, shown) : {});
+      drawTitleAt(playhead);
     } else if (!settled) {
       settled = scene.draw(1, view);
     }
