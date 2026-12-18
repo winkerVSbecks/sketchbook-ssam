@@ -765,6 +765,8 @@ export const sketch = (props: SketchProps) => {
       camera: camera === drift ? null : { drift: drift.drift, move: drift.move },
     };
     Object.assign(drift, camera);
+    // The panel shows the glide on while the take records it.
+    if (takeChanges.camera) panel.refreshCamera();
     driftPhase = 0;
     blend = null;
     shownShot = shotOf(drift);
@@ -781,6 +783,7 @@ export const sketch = (props: SketchProps) => {
     if (takeChanges.duration) props.update({ duration: RUN_SECONDS * 1000 });
     if (takeChanges.camera) {
       Object.assign(drift, takeChanges.camera);
+      panel.refreshCamera();
       shownShot = shotOf(drift);
       blend = null;
     }

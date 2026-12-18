@@ -95,6 +95,8 @@ export interface Panel {
   refreshPan(): void;
   /** Shows a zoom that changed elsewhere. Does not fire `onZoom`. */
   refreshZoom(): void;
+  /** Shows the camera's drift and move as changed elsewhere (a video take). Does not fire `onChange`. */
+  refreshCamera(): void;
 }
 
 export function createPanel({
@@ -187,10 +189,15 @@ export function createPanel({
     );
   }
 
+  let refreshCamera = () => {};
   if (camera) {
     const folder = pane.addFolder({ title: 'camera' });
-    const { params: drift, onChange } = camera;
-    folder.addBinding(drift, 'drift', { label: 'drift' }).on('change', onChange);
+    const { params: drift } = camera;
+    const onChange = () => {
+      if (!refreshing) camera.onChange();
+    };
+    const driftField = folder.addBinding(drift, 'drift', { label: 'drift' });
+    driftField.on('change', onChange);
     const moveField = folder.addBinding(drift, 'move', {
       label: 'move',
       options: Object.fromEntries(camera.move.map((m) => [m, m])),
@@ -232,6 +239,11 @@ export function createPanel({
       showZoomAmount();
       onChange();
     });
+    refreshCamera = () => {
+      refresh(driftField);
+      refresh(moveField);
+      showZoomAmount();
+    };
     folder
       .addBinding(drift, 'loopSeconds', {
         label: 'loop',
@@ -256,5 +268,6 @@ export function createPanel({
       shown.zoom = zoom?.view.zoom ?? 1;
       refresh(zoomField);
     },
+    refreshCamera: () => refreshCamera(),
   });
 }
