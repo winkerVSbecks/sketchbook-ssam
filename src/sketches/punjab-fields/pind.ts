@@ -55,13 +55,33 @@ export interface Building extends LatticeRect {
   seed: string;
 }
 
-/** A farmstead with its buildings and the compound wall round its yard. */
+/** A tree of the ring round a yard: where it stands, and which of the tile's tree shapes it is. */
+export interface RingTree extends Coord {
+  shape: number;
+}
+
+/** A farmstead with its buildings, the compound wall round its yard and its ring of trees. */
 export interface Farmstead extends FarmPlot {
   /** Three to six, the first the largest. */
   buildings: Building[];
   /** Straight pieces of wall, one cell thick, round the yard; the front piece has a gate. */
   wall: LatticeRect[];
+  /** Four to ten, along the yard's inside edge, most away from the way. */
+  trees: RingTree[];
 }
+
+/** The ring's sides in a plot's own frame: by the way, opposite it, and the two between. */
+type RingSide = 'front' | 'back' | 'start' | 'end';
+/** Trees round a yard. */
+const RING_TREES: [number, number] = [4, 10];
+/** How much a cell of each side draws trees: the front little, the back most. */
+const RING_WEIGHT = { front: 0.25, flank: 1, back: 2 };
+/** How far in from the plot's edge the trees stand, just within the wall, in plan cells. */
+const RING_INSET = 3;
+/** Least room between a tree's crown and a building's silhouette, and between two trees' feet. */
+const RING_CLEAR = 0.5;
+const RING_GAP = 3.5;
+const RING_TRIES = 200;
 
 /** Block levels in a storey: a level rises half a block on the canvas. */
 export const STOREY = 2;
@@ -73,16 +93,16 @@ const LARGEST_TWO_STOREYS = 0.5;
  * largest is the biggest thing in the picture after the fields.
  */
 const LARGEST: [[number, number], [number, number]] = [
-  [0.5, 0.62],
-  [0.36, 0.46],
+  [0.58, 0.72],
+  [0.4, 0.5],
 ];
 const SMALLER: [[number, number], [number, number]] = [
-  [0.28, 0.4],
-  [0.25, 0.34],
+  [0.32, 0.44],
+  [0.28, 0.38],
 ];
 const L_SHAPED: [[number, number], [number, number]] = [
-  [0.34, 0.46],
-  [0.3, 0.4],
+  [0.38, 0.5],
+  [0.34, 0.44],
 ];
 /** No building is narrower than this, in plan cells. */
 const LEAST_SIDE = 5;
@@ -92,6 +112,8 @@ const L_SHARE = 0.35;
 const NOTCH: [number, number] = [0.45, 0.6];
 /** The largest building's courtyard, as a share of its footprint each way. */
 const COURTYARD: [number, number] = [0.35, 0.5];
+/** Least building round a courtyard, in plan cells. */
+const COURTYARD_WALL = 2;
 /** Buildings on a farmstead. */
 const BUILDINGS: [number, number] = [3, 6];
 /** The compound wall: how far in from the plot's edge, how thick, and the gate's width, in plan cells. */
@@ -104,7 +126,7 @@ const GATE_CLEAR = 3;
 const FRONT_INSET = 3;
 const SIDE_INSET = 3;
 /** The buildings keep to this share of the plot's depth from the front, leaving the back to trees. */
-const COMPOUND_DEPTH = 0.75;
+const COMPOUND_DEPTH = 0.66;
 /** Least and most room between a building and the one it stands by, in plan cells: a lane. */
 export const LANE: [number, number] = [1.5, 2.5];
 const BUILDING_TRIES = 300;
@@ -114,8 +136,9 @@ const SHRINK = 0.88;
 
 /**
  * The tile's farmsteads: about `PIND_SHARE` of its plots that may be one, by a
- * chance seeded by the plot's place alone, each with its buildings and wall. A
- * chosen plot where three buildings do not fit stays a field.
+ * chance seeded by the plot's place alone, each with its buildings, wall and
+ * ring of trees. A chosen plot where three buildings or four trees do not fit
+ * stays a field.
  */
 export function chooseFarmsteads(
   seed: string,
@@ -123,16 +146,23 @@ export function chooseFarmsteads(
   palette: FieldPalette,
 ): Farmstead[] {
   const plantReach = plantReaches(seed);
+  const treeReach = treeShapes(seed).map((shape) => spriteReach(shape));
   return candidates(seed, layout, palette)
     .filter(({ plot }) =>
       Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/pind`).chance(PIND_SHARE),
     )
     .map((farm) => {
       const { wall, gateway } = compoundWall(farm, seed);
-      return { ...farm, buildings: placeBuildings(farm, layout, seed, plantReach, gateway), wall };
+      const buildings = placeBuildings(farm, layout, seed, plantReach, gateway);
+      const trees = placeTrees(farm, buildings, gateway, seed, treeReach);
+      return { ...farm, buildings, wall, trees };
     })
-    .filter(({ buildings }) => buildings.length >= BUILDINGS[0]);
+    .filter(({ buildings, trees }) => buildings.length >= BUILDINGS[0] && trees.length >= RING_TREES[0]);
 }
+
+/** The tile's tree shapes, the same its other trees take: a ring tree picks one. */
+export const treeShapes = (seed: string) =>
+  blockShapes('tree', Random.createRandom(`${seed}-blocks-tree`));
 
 /** How far the tile's trees and bushes reach from their foot, at most, in blocks. */
 function plantReaches(seed: string): Record<PlantingKind, number> {
@@ -144,6 +174,8 @@ function plantReaches(seed: string): Record<PlantingKind, number> {
     );
   return { tree: reachOf('tree'), bush: reachOf('bush') };
 }
+
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
 const clamp = (value: number, least: number, most: number) =>
   Math.min(most, Math.max(least, value));
@@ -294,11 +326,72 @@ function placeBuildings(
   return placed;
 }
 
-/** A courtyard inside a building, with at least two cells of building all round. */
-function courtyardIn({ x, y, w, h }: LatticeRect, rng: typeof Random): LatticeRect {
-  const [cw, ch] = [Math.round(w * rng.range(...COURTYARD)), Math.round(h * rng.range(...COURTYARD))];
-  const [cx, cy] = [x + rng.range(2, w - 2 - cw), y + rng.range(2, h - 2 - ch)];
-  return { x: cx, y: cy, w: cw, h: ch };
+/**
+ * Four to ten trees round the yard's inside edge, just within the wall: a side
+ * is picked by its length and weight (`RING_WEIGHT`: few at the front, most at
+ * the back), then a place along it. A tree's crown and its lift keep clear of
+ * every building's silhouette, of the way in from the gate, and a little apart
+ * from the other trees.
+ */
+function placeTrees(
+  farm: FarmPlot,
+  buildings: Building[],
+  gateway: LatticeRect,
+  seed: string,
+  reaches: number[],
+): RingTree[] {
+  const { plot } = farm;
+  const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/pind-trees`);
+  const { length, depth, toRect } = frameOf(farm);
+  const sides: { side: RingSide; weight: number; run: number }[] = [
+    { side: 'front', weight: RING_WEIGHT.front, run: length },
+    { side: 'back', weight: RING_WEIGHT.back, run: length },
+    { side: 'start', weight: RING_WEIGHT.flank, run: depth },
+    { side: 'end', weight: RING_WEIGHT.flank, run: depth },
+  ];
+  const total = sum(sides.map(({ weight, run }) => weight * run));
+  /** A point in the plot's frame, as a lattice point. */
+  const at = (along: number, deep: number): Coord => {
+    const { x, y } = toRect({ along, deep, wide: 0, far: 0 });
+    return { x, y };
+  };
+  const wanted = rng.rangeFloor(RING_TREES[0], RING_TREES[1] + 1);
+  const trees: RingTree[] = [];
+  for (let attempt = 0; attempt < RING_TRIES && trees.length < wanted; attempt++) {
+    let pick = rng.range(0, total);
+    const { side, run } = sides.find(({ weight, run }) => (pick -= weight * run) < 0) ?? sides[1];
+    const along = rng.range(RING_INSET, run - RING_INSET);
+    const point =
+      side === 'front'
+        ? at(along, RING_INSET)
+        : side === 'back'
+          ? at(along, depth - RING_INSET)
+          : side === 'start'
+            ? at(RING_INSET, along)
+            : at(length - RING_INSET, along);
+    const shape = rng.rangeFloor(0, reaches.length);
+    const reach = reaches[shape];
+    const clear =
+      buildings.every((b) => distanceTo(b, point) >= reach + riseOf(b) + RING_CLEAR) &&
+      distanceTo(gateway, point) >= reach &&
+      trees.every((tree) => Math.hypot(tree.x - point.x, tree.y - point.y) >= RING_GAP);
+    if (clear) trees.push({ ...point, shape });
+  }
+  return trees;
+}
+
+/**
+ * A courtyard inside a building, with at least `COURTYARD_WALL` cells of
+ * building all round; none in one too small to hold it.
+ */
+function courtyardIn({ x, y, w, h }: LatticeRect, rng: typeof Random): LatticeRect | undefined {
+  const across = (side: number) =>
+    Math.min(Math.round(side * rng.range(...COURTYARD)), side - 2 * COURTYARD_WALL);
+  const [cw, ch] = [across(w), across(h)];
+  if (cw < 2 || ch < 2) return undefined;
+  const at = (start: number, side: number, inner: number) =>
+    start + rng.range(COURTYARD_WALL, side - COURTYARD_WALL - inner);
+  return { x: at(x, w, cw), y: at(y, h, ch), w: cw, h: ch };
 }
 
 /** A notch at one corner of a building, which makes it an L. */

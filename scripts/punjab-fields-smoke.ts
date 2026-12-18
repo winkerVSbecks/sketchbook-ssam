@@ -101,6 +101,7 @@ import {
   PIND_SHARE,
   PIND_SIDES,
   riseOf,
+  treeShapes,
   wayAlong,
   withYards,
 } from '../src/sketches/punjab-fields/pind';
@@ -2285,20 +2286,30 @@ const buildingArea = (b: Parameters<typeof piecesOf>[0]) =>
   sum(piecesOf(b).map(area)) - (b.courtyard ? area(b.courtyard) : 0);
 
 test('buildings: three to six a farmstead, the first the largest, with a courtyard inside it', () => {
+  assert.ok(
+    allFarmsteads.filter(({ buildings }) => buildings[0].courtyard).length >
+      allFarmsteads.length * 0.7,
+  );
   allFarmsteads.forEach(({ buildings }) => {
     assert.ok(buildings.length >= 3 && buildings.length <= 6, `${buildings.length} buildings`);
     const [largest, ...rest] = buildings;
     rest.forEach((b) => assert.ok(area(largest) > area(b)));
     const yard = largest.courtyard!;
-    assert.ok(yard, 'the largest has a courtyard');
+    // Every largest big enough to hold one has its courtyard.
+    if (!yard) {
+      assert.ok(Math.min(largest.w, largest.h) < 8, 'the largest has a courtyard');
+      return;
+    }
     assert.ok(
       yard.x >= largest.x + 2 &&
         yard.y >= largest.y + 2 &&
         yard.x + yard.w <= largest.x + largest.w - 2 &&
         yard.y + yard.h <= largest.y + largest.h - 2,
     );
-    rest.forEach((b) => assert.equal(b.courtyard, undefined));
   });
+  allFarmsteads.forEach(({ buildings: [, ...rest] }) =>
+    rest.forEach((b) => assert.equal(b.courtyard, undefined)),
+  );
 });
 
 test('buildings: big, several times a tree crown, filling about a quarter of the plot or more', () => {
@@ -2441,6 +2452,46 @@ test("farmstead colours are Varun's seven and one mix; roofs Horseradish, red on
   assert.equal(openings, '#201A06');
   // The rim is darker than the roof, so each roof reads as an outlined rectangle.
   [plaster, brick].forEach((tones) => assert.ok(oklch(tones.rim)!.l < oklch(tones.roof)!.l - 0.1));
+});
+
+test('ring trees: four to ten, the tile’s own tree shapes, round the yard’s inside edge', () => {
+  pindTiles.forEach(({ tile, farmsteads }) => {
+    const shapes = treeShapes(tile.seed);
+    // The same shapes as the tile's other trees.
+    assert.deepEqual(shapes.map(signature), shapesOf('tree', tile.seed).map(signature));
+    farmsteads.forEach(({ plot, trees }) => {
+      assert.ok(trees.length >= 4 && trees.length <= 10, `${trees.length} trees`);
+      trees.forEach(({ x, y, shape }) => {
+        assert.ok(shape >= 0 && shape < shapes.length);
+        const nearest = Math.min(x - plot.x, plot.x + plot.w - x, y - plot.y, plot.y + plot.h - y);
+        assert.ok(Math.abs(nearest - 3) < 1e-9, 'three cells in from the edge, inside the wall');
+      });
+    });
+  });
+});
+
+test('ring trees never overlap a building, and stand thickest away from the way', () => {
+  let [front, back] = [0, 0];
+  pindTiles.forEach(({ tile, farmsteads }) => {
+    const reaches = treeShapes(tile.seed).map((shape) => spriteReach(shape));
+    farmsteads.forEach(({ plot, front: side, buildings, trees }) => {
+      trees.forEach((tree) => {
+        buildings.forEach((b) =>
+          assert.ok(distanceTo(b, tree) >= reaches[tree.shape] + riseOf(b), 'a crown on a roof'),
+        );
+        const toFront = {
+          top: tree.y - plot.y,
+          bottom: plot.y + plot.h - tree.y,
+          left: tree.x - plot.x,
+          right: plot.x + plot.w - tree.x,
+        }[side];
+        const depth = side === 'top' || side === 'bottom' ? plot.h : plot.w;
+        if (toFront < 3 + 1e-9) front++;
+        if (toFront > depth - 3 - 1e-9) back++;
+      });
+    });
+  });
+  assert.ok(back > 3 * front, `${back} at the back, ${front} at the front`);
 });
 
 test('a shadow is the hull of a footprint swept along the light', () => {

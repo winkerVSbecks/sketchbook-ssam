@@ -137,7 +137,8 @@ interface OverlayConfig {
   timing?: GrowthTiming;
   /**
    * Farmsteads (`pind.ts`), with blocks only: `layer` draws their buildings and
-   * walls (`pind-draw.ts`) as the `pind` layer, its shadows with the rest.
+   * walls (`pind-draw.ts`) as the `pind` layer, with their rings of trees as
+   * blocks, its shadows with the rest.
    * `shown` says whether farmsteads are shown, read as each frame is drawn:
    * while they are, no mound stands on or right beside one.
    */
@@ -262,6 +263,23 @@ export function createOverlays(config: OverlayConfig): Overlays {
     );
     return drawBlocks(shapes, placed, cell, palette);
   };
+  /** The farmsteads' rings of trees, in the tile's own tree shapes and the canopy greens. */
+  const ringLayer = (): BlockLayer | undefined => {
+    const farmsteads = config.pind?.farmsteads ?? [];
+    if (!farmsteads.some(({ trees }) => trees.length)) return undefined;
+    const placed = farmsteads.flatMap(({ trees }) =>
+      trees.map(
+        ({ x, y, shape }): BlockPlant => ({
+          at: toWorld(x, y),
+          tones: 'canopy',
+          grows: plantGrowth(timing, y, rows),
+          shape,
+        }),
+      ),
+    );
+    // The tile's tree shapes, as `pind.ts` picks them (`treeShapes`).
+    return drawBlocks(blockShapes('tree', Random.createRandom(`${seed}-blocks-tree`)), placed, cell, palette);
+  };
   const wayLayers = { roads: drawWays('road'), laneways: drawWays('laneway') };
   if (style !== 'blocks') {
     return {
@@ -277,7 +295,7 @@ export function createOverlays(config: OverlayConfig): Overlays {
     trees: blockLayer('tree', trees),
     bushes: blockLayer('bush', bushes),
     hayMounds: hayLayer(),
-    pind: config.pind?.layer,
+    pind: both(config.pind?.layer, ringLayer()),
   };
   return {
     ...wayLayers,
@@ -287,6 +305,25 @@ export function createOverlays(config: OverlayConfig): Overlays {
     pind: layers.pind?.body ?? nothing,
     shadows: (scratch, context, growth, size, names) =>
       names.forEach((name) => layers[name]?.cast(scratch, context, growth, size)),
+  };
+}
+
+/**
+ * Two layers drawn as one: the first's bodies, then the second's. Their
+ * silhouettes never overlap (`pind.ts` keeps the ring trees clear of the
+ * buildings), so the order between them does not show.
+ */
+function both(first?: BlockLayer, second?: BlockLayer): BlockLayer | undefined {
+  if (!first || !second) return first ?? second;
+  return {
+    body: (context, growth, size) => {
+      first.body(context, growth, size);
+      second.body(context, growth, size);
+    },
+    cast: (scratch, context, growth, size) => {
+      first.cast(scratch, context, growth, size);
+      second.cast(scratch, context, growth, size);
+    },
   };
 }
 
