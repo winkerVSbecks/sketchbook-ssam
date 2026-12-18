@@ -1,6 +1,6 @@
 /**
- * Field colours: Varun's own palette, used as given, plus one brown mixed from
- * two of them (`DERIVED`). Only the plants' shadows are laid on with alpha.
+ * Field colours: Varun's own palette, used as given, plus two browns mixed from
+ * pairs of them (`DERIVED`). Only the plants' shadows are laid on with alpha.
  *
  * Source: https://okpalette.color.pizza/
  */
@@ -65,6 +65,8 @@ const GREENS = {
 const DERIVED = {
   /** Road earth, 35% of the way from Asphalt to Woodgrain in OKLab: #3f2710. */
   roadEarth: formatHex(interpolate([OK.asphalt, OK.woodgrain], 'oklab')(0.35)),
+  /** Dry straw, halfway from Caramel Essence to Woodgrain in OKLab: the pale trees' lit side. */
+  straw: formatHex(interpolate([OK.caramelEssence, OK.woodgrain], 'oklab')(0.5)),
 };
 
 export interface PlotColors {
@@ -250,7 +252,7 @@ export const overlayPalette: OverlayPalette = {
   shadowAlpha: 0.7,
   blocks: {
     canopy: { top: OK.overgrownTemple, lit: OK.jungleJam, shade: OK.lindwormGreen },
-    straw: { top: OK.magnoliaPetal, lit: OK.vinaigrette, shade: OK.caramelEssence },
+    straw: { top: OK.caramelEssence, lit: DERIVED.straw, shade: OK.woodgrain },
     bush: { top: OK.rosemarried, lit: OK.lusciousLemongrass, shade: OK.overgrownTemple },
     trunk: { top: OK.caramelEssence, lit: OK.woodgrain, shade: DERIVED.roadEarth },
   },
