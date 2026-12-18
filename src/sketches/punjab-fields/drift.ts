@@ -67,7 +67,7 @@ export const DRIFT_DEFAULTS: DriftParams = {
   drift: false,
   move: 'glide',
   zoomPath: 'pushIn',
-  panAmount: 1 / 3,
+  panAmount: 1,
   zoomAmount: 0.2,
   loopSeconds: 120,
 };

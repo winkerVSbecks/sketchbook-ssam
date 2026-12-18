@@ -2657,7 +2657,8 @@ test('the run is 120 s; loops of 120, 60, 40, 20 and 10 s divide it, 120 s by de
     assert.equal(loops * loopSeconds, RUN_SECONDS);
   }
   assert.equal(DRIFT_DEFAULTS.drift, false);
-  assert.equal(DRIFT_DEFAULTS.panAmount, 1 / 3);
+  assert.equal(DRIFT_DEFAULTS.panAmount, 1);
+  assert.equal(DRIFT_DEFAULTS.panAmount, DRIFT_RANGES.panAmount.max);
   assert.equal(DRIFT_DEFAULTS.zoomAmount, 0.2);
   assert.equal(DRIFT_DEFAULTS.move, 'glide');
   assert.deepEqual(DRIFT_RANGES.move, ['glide', 'wander']);
@@ -2820,14 +2821,15 @@ test("amounts up to 0.5 drift exactly as before: the zoom is the user's times (1
   }
 });
 
-test('at the defaults the middle wanders about a third of the canvas and the zoom about ±20%', () => {
+test('at the defaults the middle wanders up to the pan amount (a whole canvas) and the zoom about ±20%', () => {
   const drift = createDrift('punjab');
   const centre = { pan: { x: 0, y: 0 }, zoom: 1 };
   const views = Array.from({ length: 1000 }, (_, i) =>
     driftedView(centre, drift(i / 1000), DRIFT_DEFAULTS, driftLimits),
   );
   const far = Math.max(...views.map(({ pan }) => Math.max(Math.abs(pan.x), Math.abs(pan.y))));
-  assert.ok(far > CANVAS / 5 && far <= CANVAS / 3 + 1e-9, `wanders ${far}`);
+  const reach = DRIFT_DEFAULTS.panAmount * CANVAS;
+  assert.ok(far > (reach * 3) / 5 && far <= reach + 1e-9, `wanders ${far}`);
   const zooms = views.map(({ zoom }) => zoom);
   assert.ok(Math.max(...zooms) <= 1.2 + 1e-9 && Math.min(...zooms) >= 1 / 1.2 - 1e-9);
   assert.ok(Math.max(...zooms) - Math.min(...zooms) > 0.2, 'breathes');
