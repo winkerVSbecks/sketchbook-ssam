@@ -3,7 +3,7 @@
  * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
  * `land.ts`, which sets many side by side, `voxels.ts`, the block trees and bushes,
  * and `fills.ts`, the Nalee lines of
- * each plot and road (with the marigold field's blossoms, and which plots
+ * each plot and road (with the marigold field's blossoms, the speckled field's flecks, and which plots
  * `patches.ts` gives them), and `gestures.ts`, which moves the view (on a stand-in canvas).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
@@ -35,12 +35,14 @@ import { lineFit, plantSize, ZOOM } from '../src/sketches/punjab-fields/zoom';
 import { blockShapes, blockUnit } from '../src/sketches/punjab-fields/overlays';
 import {
   fieldPalette,
+  fieldsPalette,
   marigoldFieldPalette,
   marigoldPlot,
   marigoldPlots,
+  speckledPlot,
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
-import { plotPatches } from '../src/sketches/punjab-fields/patches';
+import { plotPatches, SPECKLED_SHARE } from '../src/sketches/punjab-fields/patches';
 import {
   EDGE,
   grownTo,
@@ -960,6 +962,152 @@ test('zoomed out, blossoms are packed closer on the canvas, as the lines are', (
       const count = sum((buildFill(spec).blossoms ?? []).map(({ opens }) => opens.length));
       return count / (spec.kind === 'road' ? 1 : spec.w * spec.h * zoom ** 2);
     });
+  const [near, far] = [density(1), density(ZOOM.min)];
+  near.forEach((atOne, i) => assert.ok(far[i] > 2 * atOne, `${far[i]} against ${atOne}`));
+});
+
+// --- Speckled field (palette.ts, fills.ts, patches.ts) ---
+
+console.log('speckled field');
+
+/** Varun's ten greens for speckled and patchy fields. */
+const TEN_GREENS = [
+  '#163527',
+  '#2A4411',
+  '#2C521D',
+  '#405316',
+  '#44671E',
+  '#5F7727',
+  '#6F8934',
+  '#8B9B40',
+  '#C4D479',
+  '#E4F69F',
+];
+const isSpeckled = (patch: { underlay?: string; wanted: { spec: FillSpec } }) =>
+  patch.wanted.spec.kind !== 'road' && !!patch.wanted.spec.speckle;
+const fleckCount = ({ blossoms }: Fill) => sum((blossoms ?? []).map(({ opens }) => opens.length));
+
+test("the speckled field is Fields only, in Varun's ten greens and nothing else", () => {
+  assert.equal(fieldPalette.speckled, undefined);
+  assert.equal(marigoldFieldPalette().speckled, undefined);
+  (['A', 'B'] as const).forEach((colouring) =>
+    assert.equal(fieldsPalette(colouring).speckled, speckledPlot),
+  );
+  const used = [
+    speckledPlot.underlay,
+    ...speckledPlot.lines,
+    ...(speckledPlot.blossoms ?? []),
+    speckledPlot.speckle?.shade ?? '',
+  ];
+  used.forEach((color) => assert.ok(TEN_GREENS.includes(color), color));
+  // The brightest fleck is the rarest.
+  const share = (color: string) => speckledPlot.blossoms!.filter((c) => c === color).length;
+  assert.ok(share('#E4F69F') < share('#C4D479') && share('#C4D479') < share('#8B9B40'));
+});
+
+const marigoldOnly = fieldsPlots(marigoldFieldPalette());
+const withSpeckles = fieldsPlots(fieldsPalette());
+
+test('about one green plot in six is speckled, and every other plot is as it was', () => {
+  assert.equal(withSpeckles.length, marigoldOnly.length);
+  const greens = withSpeckles.filter(({ kind }) => kind === 'green');
+  const speckled = withSpeckles.filter(isSpeckled);
+  assert.ok(speckled.every(({ kind }) => kind === 'green'));
+  const share = speckled.length / greens.length;
+  assert.ok(Math.abs(share - SPECKLED_SHARE) < 0.06, `${speckled.length} of ${greens.length}`);
+  withSpeckles.forEach((patch, i) => {
+    if (isSpeckled(patch)) {
+      assert.equal(patch.underlay, speckledPlot.underlay);
+      return;
+    }
+    assert.equal(patch.underlay, marigoldOnly[i].underlay);
+    assert.deepEqual(patch.wanted.spec, marigoldOnly[i].wanted.spec);
+  });
+  // The same plots, whichever tile was made first.
+  assert.deepEqual(fieldsPlots(fieldsPalette()).map(isSpeckled), withSpeckles.map(isSpeckled));
+});
+
+const speckledSpecs = (spacing: number) =>
+  withSpeckles
+    .filter(isSpeckled)
+    .slice(0, 8)
+    .map((patch) => patch.fitAt(spacing).spec);
+
+test('flecks are the same for the same seed, and leave the lines as they were', () => {
+  for (const spec of speckledSpecs(1)) {
+    const fill = buildFill(spec);
+    assert.ok(fleckCount(fill) > 0);
+    Random.value();
+    assert.deepEqual(buildFill(spec), fill);
+    assert.deepEqual(structuredClone(fill), fill);
+    const { blossoms: _, ...lines } = fill;
+    assert.deepEqual(buildFill({ ...spec, blossoms: undefined, speckle: undefined }), lines);
+  }
+});
+
+test('flecks stay inside their plot at any zoom', () => {
+  for (const spacing of FITS) {
+    for (const spec of speckledSpecs(spacing)) {
+      if (spec.kind === 'road') continue;
+      const fill = buildFill(spec);
+      const margin = fill.step / 2;
+      for (const { points, opens } of fill.blossoms ?? []) {
+        assert.equal(points.length, 2 * opens.length);
+        points.forEach((v, i) => {
+          const side = i % 2 === 0 ? spec.w : spec.h;
+          assert.ok(v > margin && v < side - margin, `${v} in ${side}`);
+        });
+      }
+    }
+  }
+});
+
+test('flecks are thick in parts of a plot and nearly gone in others', () => {
+  /** Flecks per node in blocks of the plot about eight cells square. */
+  const BLOCK = 8;
+  let varied = 0;
+  const specs = speckledSpecs(1).filter((spec) => spec.w * spec.h >= 4 * BLOCK * BLOCK);
+  assert.ok(specs.length > 0, 'some large speckled plots');
+  for (const spec of specs) {
+    if (spec.kind === 'road') continue;
+    const fill = buildFill(spec);
+    const key = (x: number, y: number) => `${Math.floor(x / BLOCK)},${Math.floor(y / BLOCK)}`;
+    const nodes = new Map<string, number>();
+    nodesOf(spec, fill).forEach((node) => {
+      const [x, y] = node.split(',').map(Number);
+      const k = key(x * (spec.w / spec.columns), y * (spec.h / spec.rows));
+      nodes.set(k, (nodes.get(k) ?? 0) + 1);
+    });
+    const flecks = new Map<string, number>();
+    fill.blossoms
+      ?.filter(({ color }) => color !== speckledPlot.speckle?.shade)
+      .forEach(({ points }) => {
+        for (let i = 0; i < points.length; i += 2) {
+          const k = key(points[i], points[i + 1]);
+          flecks.set(k, (flecks.get(k) ?? 0) + 1);
+        }
+      });
+    const rates = [...nodes]
+      .filter(([, count]) => count >= 20)
+      .map(([k, count]) => (flecks.get(k) ?? 0) / count);
+    if (rates.length >= 3 && Math.max(...rates) > 0.35 && Math.min(...rates) < 0.12) varied++;
+  }
+  assert.ok(varied >= specs.length / 2, `${varied} of ${specs.length} plots vary`);
+});
+
+test('a speckled plot has far fewer marks than a marigold field', () => {
+  const perNode = (specs: FillSpec[]) =>
+    sum(specs.map((spec) => fleckCount(buildFill(spec)))) /
+    sum(specs.map((spec) => nodesOf(spec).length));
+  const [speckles, blossoms] = [perNode(speckledSpecs(1)), perNode(marigoldSpecs(1))];
+  assert.ok(speckles < 0.5 * blossoms, `${speckles} against ${blossoms} per node`);
+});
+
+test('zoomed out, flecks are packed closer on the canvas, as the lines are', () => {
+  const density = (zoom: number) =>
+    speckledSpecs(lineFit(zoom).spacing).map((spec) =>
+      spec.kind === 'road' ? 0 : fleckCount(buildFill(spec)) / (spec.w * spec.h * zoom ** 2),
+    );
   const [near, far] = [density(1), density(ZOOM.min)];
   near.forEach((atOne, i) => assert.ok(far[i] > 2 * atOne, `${far[i]} against ${atOne}`));
 });

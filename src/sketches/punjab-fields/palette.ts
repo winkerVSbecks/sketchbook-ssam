@@ -62,6 +62,25 @@ const NAMED = {
   stormyOceans: '#708596',
 } as const;
 
+// --- Varun's greens for speckled and patchy fields (2026-12-18) ---
+/**
+ * Ten named greens: the speckled and patchy plots in Fields use these and no
+ * others, underlay, lines and marks alike.
+ */
+const GREENS = {
+  pitchBlackForests: '#163527',
+  treetopCathedral: '#2A4411',
+  mysteriousMixture: '#2C521D',
+  godzilla: '#405316',
+  botanical: '#44671E',
+  muddyGreen: '#5F7727',
+  pestoDiRucola: '#6F8934',
+  chorusOfFrogs: '#8B9B40',
+  alligatorAlley: '#C4D479',
+  creamyAvocado: '#E4F69F',
+} as const;
+// --- end of Varun's greens ---
+
 /** Derived: not one of Varun's 18, but mixed from them. */
 const DERIVED = {
   /** Road earth, 35% of the way from Asphalt to Woodgrain in OKLab: #3f2710. */
@@ -75,9 +94,15 @@ export interface PlotColors {
   lines: string[];
   /**
    * Square blossoms dotted along the lines, each one of these picked evenly, so
-   * a colour given twice is twice as common. Only the marigold field has them.
+   * a colour given twice is twice as common. The marigold field has them, and
+   * the speckled field as flecks.
    */
   blossoms?: string[];
+  /**
+   * Makes the blossoms flecks: smaller, thick in some places and thin in
+   * others; where they are thin a few are in this shadow colour instead.
+   */
+  speckle?: { shade: string };
 }
 
 export interface FieldPalette {
@@ -85,6 +110,8 @@ export interface FieldPalette {
   ground: string;
   /** Each plot takes one entry of its kind. */
   plots: Record<PlotKind, PlotColors[]>;
+  /** If given, some green plots take this instead: green mottled with uneven flecks. */
+  speckled?: PlotColors;
 }
 
 export const fieldPalette: FieldPalette = {
@@ -144,6 +171,33 @@ export const marigoldFieldPalette = (colouring: MarigoldColouring = 'A'): FieldP
     ...fieldPalette.plots,
     crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? marigoldPlots[colouring] : colors)),
   },
+});
+
+/**
+ * A speckled field: green lines on a deep green, mottled with flecks of lighter
+ * green and yellow, the brightest the rarest, and dark ones where they thin out.
+ */
+export const speckledPlot: PlotColors = {
+  underlay: GREENS.treetopCathedral,
+  lines: [GREENS.botanical, GREENS.muddyGreen],
+  blossoms: [
+    GREENS.chorusOfFrogs,
+    GREENS.chorusOfFrogs,
+    GREENS.chorusOfFrogs,
+    GREENS.alligatorAlley,
+    GREENS.alligatorAlley,
+    GREENS.creamyAvocado,
+  ],
+  speckle: { shade: GREENS.pitchBlackForests },
+};
+
+/**
+ * Fields' own palette: the marigold field (`marigoldFieldPalette`) plus the
+ * speckled green plots. Weave and Irrigation read `fieldPalette` itself.
+ */
+export const fieldsPalette = (colouring: MarigoldColouring = 'A'): FieldPalette => ({
+  ...marigoldFieldPalette(colouring),
+  speckled: speckledPlot,
 });
 
 export interface OverlayPalette {

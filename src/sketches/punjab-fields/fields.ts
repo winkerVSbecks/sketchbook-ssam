@@ -8,7 +8,8 @@
  * plot is solid in a deeper shade of their colour, so bare dirt shows only in the
  * bunds and along the ways. Some crop plots are marigold fields: yellow lines on
  * dark olive, thick with square blossoms (`marigoldFieldPalette`); the panel
- * switches them to Varun's second colouring, B. Roads are
+ * switches them to Varun's second colouring, B. About one green plot in six is
+ * speckled: mottled with flecks, thick in places and thin in others. Roads are
  * filled too, by finer lines that keep turning. Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
@@ -43,7 +44,7 @@ import {
   roadPatches,
 } from './patches';
 import type { Bounds, FillWorkers, Patch } from './patches';
-import { marigoldFieldPalette, overlayPalette } from './palette';
+import { fieldsPalette, overlayPalette } from './palette';
 import type { MarigoldColouring } from './palette';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -114,7 +115,7 @@ function createScene(
   marigold: MarigoldColouring,
 ): Scene {
   const { context, width, height, pixelRatio } = props;
-  const fieldPalette = marigoldFieldPalette(marigold);
+  const fieldPalette = fieldsPalette(marigold);
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });

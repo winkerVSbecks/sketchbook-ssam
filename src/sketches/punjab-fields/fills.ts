@@ -10,7 +10,9 @@
  *   road   five fine rows of lines that keep turning
  *
  * A plot whose colours bring blossoms (the marigold field) also has square
- * blossoms dotted along its lines, about a line's spacing apart.
+ * blossoms dotted along its lines, about a line's spacing apart. A speckled plot
+ * has the same marks as flecks, thinned out by noise across the plot, so they
+ * are thick in some places and almost gone in others.
  *
  * Everything is measured in plan cells, from the fill's own corner.
  */
@@ -33,6 +35,12 @@ interface PlotFillSpec {
   colors: string[];
   /** Blossoms along the lines pick from these; none if absent. */
   blossoms?: string[];
+  /** Thins the blossoms into uneven flecks, with some of `shade` where they are thin. */
+  speckle?: Speckle;
+}
+
+export interface Speckle {
+  shade: string;
 }
 
 interface RoadFillSpec {
@@ -115,6 +123,15 @@ const ROAD_STRETCH = 60;
 const BLOSSOM_GAP: [number, number] = [0.55, 1.05];
 /** How far a blossom may sit off its line, either side, in steps: well short of the next line. */
 const BLOSSOM_DRIFT = 0.2;
+/**
+ * Flecks: how often the noise that thins them turns, per plan cell, so a patch
+ * of thick or thin flecks is several cells across. Its second octave is finer.
+ */
+const SPECKLE_FREQUENCY = 0.07;
+/** At its thickest a speckled plot keeps this share of the blossoms a marigold field has. */
+const SPECKLE_PEAK = 0.6;
+/** Where flecks are thinnest, this share of the dropped ones come back in the shade colour. */
+const SPECKLE_SHADE = 0.12;
 /** A plot with fewer rows than this has its furrows centred; with more, half a row does not show. */
 const CENTRED_FURROWS = 10;
 
@@ -130,7 +147,17 @@ export function buildFill(spec: FillSpec): Fill {
   return spec.kind === 'road' ? buildRoad(spec) : buildPlot(spec);
 }
 
-function buildPlot({ kind, seed, w, h, columns, rows, colors, blossoms }: PlotFillSpec): Fill {
+function buildPlot({
+  kind,
+  seed,
+  w,
+  h,
+  columns,
+  rows,
+  colors,
+  blossoms,
+  speckle,
+}: PlotFillSpec): Fill {
   const area: LatticeRect = { x: 0, y: 0, w: columns, h: rows };
   const inside = clipDomain(makeDomain([area.w, area.h], onLattice), plotPolygon(area));
   const nodes = kind === 'earth' ? furrows(inside, area) : inside;
@@ -155,26 +182,61 @@ function buildPlot({ kind, seed, w, h, columns, rows, colors, blossoms }: PlotFi
   const step = Math.min(stepX, stepY);
   const lines = toLines(closed, stepX, stepY);
   if (!blossoms?.length) return { weight, step, lines };
-  return { weight, step, lines, blossoms: blossomsAlong(lines, step, blossoms, `${seed}/blossoms`) };
+  return {
+    weight,
+    step,
+    lines,
+    blossoms: blossomsAlong(lines, step, blossoms, `${seed}/blossoms`, speckle),
+  };
+}
+
+/**
+ * How thick flecks are at a place on the plot, 0 to 1, from two octaves of noise
+ * seeded by the plot. It is read in plan cells, so it does not move with the
+ * spacing: zoomed out, the same places are thick and thin.
+ */
+export function speckleDensity(seed: string): (x: number, y: number) => number {
+  const noise = Random.createRandom(seed);
+  return (x, y) => {
+    const n =
+      noise.noise2D(x, y, SPECKLE_FREQUENCY) + 0.5 * noise.noise2D(x, y, 2.3 * SPECKLE_FREQUENCY);
+    // About -1 to 1, mostly nearer 0: a narrow band of it runs from none to all.
+    const t = Math.min(1, Math.max(0, (n / 1.5 + 0.15) / 0.4));
+    return t * t * (3 - 2 * t);
+  };
 }
 
 /**
  * Dots blossoms along the lines, a little more than every half step to every
  * step, each nudged a little off its line. They have their own generator, so
- * the lines are the same with them or without.
+ * the lines are the same with them or without. With `speckle` each is kept by
+ * the chance `speckleDensity` gives its place; where that is low a few dropped
+ * ones come back in the shade colour.
  */
 function blossomsAlong(
   lines: FillLine[],
   step: number,
   colors: string[],
   seed: string,
+  speckle?: Speckle,
 ): BlossomGroup[] {
   const rng = Random.createRandom(seed);
+  const density = speckle && speckleDensity(`${seed}/speckle`);
   const groups = new Map<string, BlossomGroup>(
-    colors.map((color) => [color, { color, points: [], opens: [] }]),
+    [...colors, ...(speckle ? [speckle.shade] : [])].map((color) => [
+      color,
+      { color, points: [], opens: [] },
+    ]),
   );
   const add = (x: number, y: number, opens: number) => {
-    const group = groups.get(rng.pick(colors))!;
+    let color: string | undefined;
+    if (speckle && density) {
+      const thick = density(x, y);
+      if (rng.chance(thick * SPECKLE_PEAK)) color = rng.pick(colors);
+      else if (rng.chance(SPECKLE_SHADE * (1 - thick))) color = speckle.shade;
+      else return;
+    }
+    const group = groups.get(color ?? rng.pick(colors))!;
     const drift = () => rng.range(-BLOSSOM_DRIFT, BLOSSOM_DRIFT) * step;
     group.points.push(x + drift(), y + drift());
     group.opens.push(opens);
@@ -279,6 +341,7 @@ export function plotFillSpec(
   colors: string[],
   spacing = 1,
   blossoms?: string[],
+  speckle?: Speckle,
 ): FillSpec {
   const steps = (length: number) => Math.max(2, Math.round(length / spacing));
   // Furrows run on every other row, so an even number leaves the same margin on both sides.
@@ -288,7 +351,8 @@ export function plotFillSpec(
       : steps(length);
   const [columns, rows] = w >= h ? [steps(w), across(h)] : [across(w), steps(h)];
   const spec: PlotFillSpec = { kind, seed: `${seed}/plot/${x},${y}`, w, h, columns, rows, colors };
-  return blossoms ? { ...spec, blossoms } : spec;
+  if (!blossoms) return spec;
+  return speckle ? { ...spec, blossoms, speckle } : { ...spec, blossoms };
 }
 
 interface WalkedPath {

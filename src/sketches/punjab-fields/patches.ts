@@ -65,6 +65,10 @@ const UNDERLAY_SPAN = 0.12;
 const UNDERLAY_INSET = 0.5;
 /** A blossom's side against the line width, before it is rounded to whole device pixels. */
 const BLOSSOM_SIZE = 1.5;
+/** A speckled plot's fleck, the same way: smaller, so the lines show between them. */
+const FLECK_SIZE = 1;
+/** Share of green plots that are speckled, where the palette has a speckled field. */
+export const SPECKLED_SHARE = 1 / 6;
 /** No blossom is smaller than this many device pixels across. */
 const BLOSSOM_LEAST = 2;
 const MAX_WORKERS = 4;
@@ -94,12 +98,21 @@ export function boundsOf(points: Point[]): Bounds {
 /** A tile's plots; `toWorld` places the whole land's lattice on the canvas. */
 export function plotPatches(tile: LandTile, toWorld: DomainToWorld, palette: FieldPalette) {
   const { seed, layout } = tile;
-  const colors = colorPlots(layout.plots, seed, palette);
+  const colors = colorPlots(layout.plots, seed, palette).map((picked, i) =>
+    textured(picked, layout.plots[i], seed, palette),
+  );
   return layout.plots.map((plot, i): Patch => {
     const placed = place(plot, tile, toWorld);
     const fitAt = (spacing: number): PatchFit => ({
       at: placed,
-      spec: plotFillSpec(plot, seed, colors[i].lines, spacing, colors[i].blossoms),
+      spec: plotFillSpec(
+        plot,
+        seed,
+        colors[i].lines,
+        spacing,
+        colors[i].blossoms,
+        colors[i].speckle,
+      ),
     });
     const wanted = fitAt(1);
     // Plots start in a ragged wave down the tile.
@@ -175,6 +188,17 @@ function colorPlots(plots: Plot[], seed: string, palette: FieldPalette): PlotCol
     picked.push(rng.pick(options.filter((_, i) => uses[i] === fewest)));
   });
   return picked;
+}
+
+/**
+ * Swaps some green plots' colours for the palette's speckled field, by a chance
+ * seeded by the plot's place alone, so neither the order nor the other plots
+ * matter. Without a speckled field in the palette nothing changes.
+ */
+function textured(picked: PlotColors, plot: Plot, seed: string, palette: FieldPalette) {
+  if (plot.kind !== 'green' || !palette.speckled) return picked;
+  const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/texture`);
+  return rng.chance(SPECKLED_SHARE) ? palette.speckled : picked;
 }
 
 /**
@@ -327,14 +351,15 @@ export function drawPatch(
  */
 function drawBlossoms(
   context: CanvasRenderingContext2D,
-  { blossoms }: TracedFill,
+  { blossoms, spec }: TracedFill,
   lineWidth: number,
   grown: number,
 ) {
   if (!blossoms || grown <= 0) return;
   const m = context.getTransform();
   const perCell = Math.hypot(m.a, m.b);
-  const size = Math.max(BLOSSOM_LEAST, Math.round(lineWidth * BLOSSOM_SIZE * perCell));
+  const share = spec.kind !== 'road' && spec.speckle ? FLECK_SIZE : BLOSSOM_SIZE;
+  const size = Math.max(BLOSSOM_LEAST, Math.round(lineWidth * share * perCell));
   const half = size / 2;
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);
