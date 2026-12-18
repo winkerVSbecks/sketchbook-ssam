@@ -1,17 +1,18 @@
 /**
  * The layers of the Fields picture that can be shown or hidden, in one table:
  * each has its label in the panel and whether it starts shown. A new layer is
- * one entry here, and a step in `paintSteps` that draws it.
+ * one entry here, and a step in `paintSteps` that draws it. Labels are one
+ * short word, so none wraps in the panel.
  *
  *   roads, laneways  the dark ways; a road's turning lines go with it
  *   trees, bushes    the block plants
- *   hay mounds       the straw domes on plain plots
- *   pind             the farmsteads, yard and buildings with their shadows: off,
- *                    their plots are the fields they would be
+ *   hay              the straw domes on plain plots
+ *   pind             the farmsteads: yard, wall, buildings and tree ring, with
+ *                    their shadows; off, their plots are the fields they would be
  *   shadows          every block's shadow, as one layer
- *   canola blossoms  the square blossoms on canola fields
- *   speckles ...     the speckled fields' flecks and the patchy fields' rectangles
- *   edge highlights  the light strips along one side of some green plots
+ *   canola           the square blossoms on canola fields
+ *   speckles         the speckled fields' flecks and the patchy fields' rectangles
+ *   edges            the light strips along one side of some green plots
  *
  * A texture left off keeps its plots' lines and solids, in their own colours.
  */
@@ -28,12 +29,12 @@ export const LAYERS = {
   laneways: { label: 'laneways', shown: true },
   trees: { label: 'trees', shown: true },
   bushes: { label: 'bushes', shown: true },
-  hayMounds: { label: 'hay mounds', shown: true },
-  pind: { label: 'farmsteads (pind)', shown: true },
+  hayMounds: { label: 'hay', shown: true },
+  pind: { label: 'pind', shown: true },
   shadows: { label: 'shadows', shown: true },
-  canola: { label: 'canola blossoms', shown: true },
-  speckles: { label: 'speckles and patches', shown: true },
-  edges: { label: 'edge highlights', shown: true },
+  canola: { label: 'canola', shown: true },
+  speckles: { label: 'speckles', shown: true },
+  edges: { label: 'edges', shown: true },
 } satisfies Record<string, LayerEntry>;
 
 export type LayerName = keyof typeof LAYERS;
