@@ -184,8 +184,12 @@ export function titleOpacityAt(
   return elapsed <= 0 ? 0 : ease(elapsed / FADE_SECONDS);
 }
 
-/** Share of the canvas's width the title spans. */
-export const TITLE_WIDTH = 0.7;
+/**
+ * Share of the canvas's width the title aims for: 75% of the first 0.7. On the
+ * 1080 canvas that rounds to 5-unit cells (5 device pixels at ratio 1, 10 at 2),
+ * 545 units across, about 50% of the width.
+ */
+export const TITLE_WIDTH = 0.525;
 
 /** Where the title sits on a canvas: its top left and the side of a cell, in canvas units. */
 export interface TitleLayout {

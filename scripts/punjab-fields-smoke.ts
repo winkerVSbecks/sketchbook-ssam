@@ -3322,12 +3322,12 @@ const titleRects = (pixelRatio: number, opacity: number) => {
   return { layout, rects, alphaAfter: stand.globalAlpha };
 };
 
-test('drawn centred, 70% wide, white squares on whole device pixels over one-cell dark shadows', () => {
+test('drawn centred, about half as wide as the canvas (5-unit cells at ratio 1 and 2), white squares on whole device pixels over one-cell dark shadows', () => {
   for (const pixelRatio of [1, 2, 3]) {
     const layout = titleLayout(1080, 1080, pixelRatio);
     const cols = TITLE_ROWS[0].length;
-    assert.ok(layout.cell >= 6, `cell ${layout.cell}`);
-    assert.ok(Math.abs((cols * layout.cell) / 1080 - TITLE_WIDTH) < 0.02);
+    if (pixelRatio <= 2) assert.equal(layout.cell, 5, `cell ${layout.cell}`);
+    assert.ok(Math.abs((cols * layout.cell) / 1080 - TITLE_WIDTH) < 0.025);
     assert.ok(Math.abs(layout.x + (cols * layout.cell) / 2 - 540) <= 1);
     assert.ok(Math.abs(layout.y + (TITLE_ROWS.length * layout.cell) / 2 - 540) <= 1);
     const { rects } = titleRects(pixelRatio, 1);
