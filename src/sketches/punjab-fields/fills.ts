@@ -214,9 +214,12 @@ export const EDGE_LEAST_LINES = 2;
  * from the outermost line in, where the clumps are thickest: the rim is
  * bright two lines deep and thinning on the third.
  */
-const RIM_FLECKS = [0.9, 0.7, 0.4];
+const RIM_FLECKS = [1, 0.85, 0.55];
 /** The same along a row of flecks inside the plot. */
 const ROW_FLECKS = 0.6;
+/** How far the clumps of the rim, and of the rows inside, spread into the gaps (see `clumps`). */
+const RIM_CLUMP_SPREAD = 0.3;
+const ROW_CLUMP_SPREAD = 0.15;
 /**
  * How often the noise that breaks the rim and rows into clumps turns, per plan
  * cell along them: a clump or a gap is a few cells long.
@@ -411,13 +414,15 @@ export const edgeLinesFit = (w: number, h: number, step = 1) =>
 /**
  * How thick the clumps of flecks are at a place along a line of them, 0 to 1:
  * noise read in plan cells, so the clumps and gaps stay put at any spacing.
+ * `spread` moves the band where a gap turns into a clump: higher, and the
+ * clumps run longer and the gaps shorter.
  */
-function clumps(seed: string): (along: number, line: number) => number {
+function clumps(seed: string): (along: number, line: number, spread?: number) => number {
   const noise = Random.createRandom(seed);
-  return (along, line) => {
+  return (along, line, spread = ROW_CLUMP_SPREAD) => {
     const n = noise.noise2D(along, line * 7.3, CLUMP_FREQUENCY);
     // Noise is about -1 to 1: a narrow band of it runs from a gap to a full clump.
-    const t = Math.min(1, Math.max(0, (n + 0.15) / 0.3));
+    const t = Math.min(1, Math.max(0, (n + spread) / 0.3));
     return t * t * (3 - 2 * t);
   };
 }
@@ -463,7 +468,7 @@ function edgeFlecks(
     const j = fromFar ? acrossCount - k : k;
     for (let i = 2; i <= 2 * (alongCount - 1); i++) {
       const [along, across] = [(i / 2) * alongStep, j * acrossStep];
-      const chance = RIM_FLECKS[k - 1] * clumped(along, k);
+      const chance = RIM_FLECKS[k - 1] * clumped(along, k, RIM_CLUMP_SPREAD);
       const opens = i / (2 * alongCount);
       if (alongX) add(along, across, chance, opens);
       else add(across, along, chance, opens);
