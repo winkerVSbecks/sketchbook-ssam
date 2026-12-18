@@ -36,8 +36,8 @@ import type { View } from './gestures';
 import { createLand } from './land';
 import type { LandTile } from './land';
 import { createTiltedLattice } from './layout';
-import { createOverlays } from './overlays';
-import type { Overlays } from './overlays';
+import { createOverlays, drawShadowLayer } from './overlays';
+import type { BlockLayerName, Overlays } from './overlays';
 import { createPanel } from './panel';
 import type { PanelParams } from './panel';
 import {
@@ -86,10 +86,13 @@ const LAYERS = {
   trees: true,
 };
 
+/** The layers of blocks, each with a shadow. */
+const PLANT_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'trees'];
+
 /** The picture is finished at this playhead and holds for the rest of the loop. */
 const GROWN_AT = 0.7;
-/** Room for a tree and its shadow, in plan cells: plants this far off may reach into view. */
-const PLANT_REACH = 8;
+/** Room for a tree and its long shadow, in plan cells: plants this far off may reach into view. */
+const PLANT_REACH = 16;
 
 /** A tile of land with all that is drawn on it. */
 interface SceneTile {
@@ -182,13 +185,18 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
   const paint = ({ tiles, plots, roads }: Content, growth: number, zoom: number) => {
     const fit = lineFit(zoom);
     const plants = plantSize(zoom);
-    const drawOverlay = (layer: keyof Overlays) => {
+    const drawOverlay = (layer: keyof typeof LAYERS) => {
       if (LAYERS[layer]) tiles.forEach(({ overlays }) => overlays[layer](context, growth, plants));
     };
     drawOverlay('laneways');
     drawOverlay('roads');
     roads.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
     plots.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
+    // Every plant's shadow first, as one layer, so none falls on a plant.
+    const shaded = PLANT_LAYERS.filter((layer) => LAYERS[layer]);
+    drawShadowLayer(context, overlayPalette.shadowAlpha, (scratch) =>
+      tiles.forEach(({ overlays }) => overlays.shadows(scratch, context, growth, plants, shaded)),
+    );
     drawOverlay('bushes');
     drawOverlay('hayMounds');
     drawOverlay('trees');

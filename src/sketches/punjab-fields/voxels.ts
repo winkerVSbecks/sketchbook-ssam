@@ -22,8 +22,12 @@ export const EDGE = 2;
 export const RISE = 1;
 /** Every shadow falls this way, as an angle on the canvas (90 degrees is straight down). */
 const SHADOW_ANGLE = (75 * Math.PI) / 180;
-/** Shadow length per level of height, in blocks. */
-const SHADOW_SLOPE = 0.6;
+/**
+ * Shadow length per level of height, in blocks: long, low evening light, so a
+ * tree throws a narrow shadow two to three times its height (2.5 times the 0.6
+ * it once was). A bush or mound's is as much longer, for its height.
+ */
+export const SHADOW_SLOPE = 1.5;
 
 export type Material = 'leaf' | 'trunk';
 export type Face = 'top' | 'lit' | 'shade';
@@ -128,12 +132,14 @@ export function voxelMound(rng: typeof Random): VoxelPlant {
 }
 
 /**
- * How far a plant's body or shadow reaches from its foot, in any direction, in
- * blocks: the radius of the smallest circle round the foot that holds both.
+ * How far a plant's body, and with `shadow` its shadow too, reaches from its
+ * foot in any direction, in blocks: the radius of the smallest circle round the
+ * foot that holds them.
  */
-export function spriteReach({ voxels }: VoxelPlant): number {
+export function spriteReach({ voxels }: VoxelPlant, shadow = false): number {
   let reach = 0;
-  [rasterise(voxels), rasteriseShadow(voxels)].forEach(({ width, left, top, pixels }) =>
+  const sprites = shadow ? [rasterise(voxels), rasteriseShadow(voxels)] : [rasterise(voxels)];
+  sprites.forEach(({ width, left, top, pixels }) =>
     pixels.forEach((tone, index) => {
       if (tone === 0) return;
       const [x, y] = [left + (index % width), top + Math.floor(index / width)];

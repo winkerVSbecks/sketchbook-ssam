@@ -46,9 +46,9 @@ export const HAY_SHARE = 1 / 12;
 const HAY_PAIR = 0.2;
 /** Mound shapes made per tile; each mound takes one by seed. */
 const HAY_SHAPES = 5;
-/** Room left between a mound's reach and its plot's edge, in plan cells. */
+/** Room left between a mound's body and its plot's edge, in plan cells. */
 const HAY_INSET = 1;
-/** Room left between a mound's reach and a plant's, and between the footprints of a pair. */
+/** Room left between a mound's body and a plant's, and between the footprints of a pair. */
 const HAY_CLEAR = 0.5;
 /** Places tried in a plot before it goes without. */
 const HAY_TRIES = 16;
@@ -69,6 +69,34 @@ export interface Overlays {
   bushes: DrawLayer;
   /** Draws nothing unless the plants are blocks and plots were given for them. */
   hayMounds: DrawLayer;
+  /**
+   * Block plants only: their shadows, opaque, in device pixels, into a scratch
+   * canvas (`drawShadowLayer`) for the layers named. Block layers draw no
+   * shadow themselves, so every shadow lies under every plant. Dots draw their
+   * own and this draws nothing.
+   */
+  shadows: CastShadows;
+}
+
+export type BlockLayerName = 'trees' | 'bushes' | 'hayMounds';
+
+type CastShadows = (
+  scratch: CanvasRenderingContext2D,
+  context: CanvasRenderingContext2D,
+  growth: number,
+  size: number,
+  layers: BlockLayerName[],
+) => void;
+
+/** A layer of blocks: its bodies, and its shadows cast into a scratch canvas. */
+interface BlockLayer {
+  body: DrawLayer;
+  cast: (
+    scratch: CanvasRenderingContext2D,
+    context: CanvasRenderingContext2D,
+    growth: number,
+    size: number,
+  ) => void;
 }
 
 interface OverlayConfig {
@@ -179,14 +207,13 @@ export function createOverlays(config: OverlayConfig): Overlays {
       });
     };
 
-  const blocks = style === 'blocks';
   const nothing: DrawLayer = () => {};
   const blockLayer = (kind: Planting['kind'], group: Plant[]) => {
     const { shapes, placed } = blockPlants(kind, group, seed);
     return drawBlocks(shapes, placed, cell, palette);
   };
-  const hayLayer = (): DrawLayer => {
-    if (!config.hay?.length) return nothing;
+  const hayLayer = (): BlockLayer | undefined => {
+    if (!config.hay?.length) return undefined;
     const shapes = moundShapes(seed);
     const mounds = placeMounds({ seed, layout, plots: config.hay, shapes });
     const placed = mounds.map(
@@ -199,12 +226,28 @@ export function createOverlays(config: OverlayConfig): Overlays {
     );
     return drawBlocks(shapes, placed, cell, palette);
   };
+  const wayLayers = { roads: drawWays('road'), laneways: drawWays('laneway') };
+  if (style !== 'blocks') {
+    return {
+      ...wayLayers,
+      trees: drawPlants(trees),
+      bushes: drawPlants(bushes),
+      hayMounds: nothing,
+      shadows: () => {},
+    };
+  }
+  const layers: Partial<Record<BlockLayerName, BlockLayer>> = {
+    trees: blockLayer('tree', trees),
+    bushes: blockLayer('bush', bushes),
+    hayMounds: hayLayer(),
+  };
   return {
-    roads: drawWays('road'),
-    laneways: drawWays('laneway'),
-    trees: blocks ? blockLayer('tree', trees) : drawPlants(trees),
-    bushes: blocks ? blockLayer('bush', bushes) : drawPlants(bushes),
-    hayMounds: blocks ? hayLayer() : nothing,
+    ...wayLayers,
+    trees: layers.trees!.body,
+    bushes: layers.bushes!.body,
+    hayMounds: layers.hayMounds?.body ?? nothing,
+    shadows: (scratch, context, growth, size, names) =>
+      names.forEach((name) => layers[name]?.cast(scratch, context, growth, size)),
   };
 }
 
@@ -245,7 +288,7 @@ function drawBlocks(
   unsorted: BlockPlant[],
   cell: number,
   palette: OverlayPalette,
-): DrawLayer {
+): BlockLayer {
   // Nearer is south and west: it is drawn last, over what stands behind it.
   const placed = [...unsorted].sort((a, b) => a.at[1] - a.at[0] - (b.at[1] - b.at[0]));
 
@@ -263,14 +306,20 @@ function drawBlocks(
       [palette.shadow],
     ]);
 
-  return (context, growth, size = 1) => {
+  /** What stands at this growth near the canvas, with its foot in device pixels. */
+  const standingIn = (context: CanvasRenderingContext2D, growth: number, size: number) => {
     const m = context.getTransform();
     // Device pixels per sprite pixel: never less than one, always whole.
     const unit = blockUnit(cell, m.a, size);
     const { width, height } = context.canvas;
+    // Room for the longest shadow, in device pixels.
+    const margin = 48 * EDGE * unit;
     const standing = placed
       .map((plant) => {
-        const { at: [x, y], shape } = plant;
+        const {
+          at: [x, y],
+          shape,
+        } = plant;
         const grown = eases.sineOut(progress(growth, plant.delay, PLANT_SPAN));
         return {
           plant,
@@ -280,39 +329,57 @@ function drawBlocks(
         };
       })
       .filter(({ levels, foot: [x, y] }) => {
-        const margin = 24 * EDGE * unit;
         const near = x > -margin && y > -margin && x < width + margin && y < height + margin;
         return levels > 0 && near;
       });
-    if (standing.length === 0) return;
-
-    context.save();
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.imageSmoothingEnabled = false;
-    // Shadows go on opaque into a scratch canvas, then over the fields in one
-    // pass, so where they overlap they stay one flat tone.
-    const cast = standing.map(({ shape, levels, foot }) => ({
-      sprite: shadowOf(shape, levels),
-      foot,
-    }));
-    const box = clip(spriteBounds(cast, unit), width, height);
-    const scratch = scratchFor(box.w, box.h);
-    if (scratch) {
-      const scratchContext = scratch.getContext('2d')!;
-      scratchContext.clearRect(0, 0, box.w, box.h);
-      scratchContext.imageSmoothingEnabled = false;
-      cast.forEach(({ sprite, foot }) =>
-        drawSprite(scratchContext, sprite, [foot[0] - box.x, foot[1] - box.y], unit),
-      );
-      context.globalAlpha = palette.shadowAlpha;
-      context.drawImage(scratch, 0, 0, box.w, box.h, box.x, box.y, box.w, box.h);
-      context.globalAlpha = 1;
-    }
-    standing.forEach(({ plant, shape, levels, foot }) =>
-      drawSprite(context, bodyOf(shape, palette.blocks[plant.tones], levels), foot, unit),
-    );
-    context.restore();
+    return { standing, unit };
   };
+
+  return {
+    body: (context, growth, size = 1) => {
+      const { standing, unit } = standingIn(context, growth, size);
+      if (standing.length === 0) return;
+      context.save();
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.imageSmoothingEnabled = false;
+      standing.forEach(({ plant, shape, levels, foot }) =>
+        drawSprite(context, bodyOf(shape, palette.blocks[plant.tones], levels), foot, unit),
+      );
+      context.restore();
+    },
+    cast: (scratch, context, growth, size) => {
+      const { standing, unit } = standingIn(context, growth, size);
+      standing.forEach(({ shape, levels, foot }) =>
+        drawSprite(scratch, shadowOf(shape, levels), foot, unit),
+      );
+    },
+  };
+}
+
+/**
+ * Lays shadows over what is drawn so far, as one layer: `cast` draws them
+ * opaque into a scratch canvas the size of the canvas, with no transform, and
+ * that goes over the canvas once at `alpha`, so where shadows overlap, within
+ * a tile or across tiles, they stay one flat tone.
+ */
+export function drawShadowLayer(
+  context: CanvasRenderingContext2D,
+  alpha: number,
+  cast: (scratch: CanvasRenderingContext2D) => void,
+) {
+  const { width, height } = context.canvas;
+  const canvas = scratchFor(width, height);
+  if (!canvas) return;
+  const scratch = canvas.getContext('2d')!;
+  scratch.setTransform(1, 0, 0, 1, 0, 0);
+  scratch.clearRect(0, 0, width, height);
+  scratch.imageSmoothingEnabled = false;
+  cast(scratch);
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.globalAlpha = alpha;
+  context.drawImage(canvas, 0, 0, width, height, 0, 0, width, height);
+  context.restore();
 }
 
 type SpriteImage = Sprite & { image: CanvasImageSource };
@@ -353,24 +420,26 @@ interface MoundConfig {
 /**
  * Hay mounds for some plots: on about `HAY_SHARE` of them one, now and then a
  * pair, by chances seeded by the plot's place alone. A mound stands near a
- * corner or along an edge, its body and shadow `HAY_INSET` inside the plot, and
- * clear of every tree and bush (at the farthest any of the tile's shapes reach).
+ * corner or along an edge, its body `HAY_INSET` inside the plot, and clear of
+ * every tree and bush (at the farthest any of the tile's shapes reach). Shadows
+ * may fall across edges: they lie under every plant.
  * A plot with no such place goes without.
  */
 export function placeMounds({ seed, layout, plots, shapes }: MoundConfig): Mound[] {
   const reachOf = (kind: Planting['kind']) => {
     const plants = blockShapes(kind, Random.createRandom(`${seed}-blocks-${kind}`));
-    return Math.max(...plants.map(spriteReach));
+    return Math.max(...plants.map((plant) => spriteReach(plant)));
   };
   const plantReach = { tree: reachOf('tree'), bush: reachOf('bush') };
-  const reaches = shapes.map(spriteReach);
+  const reaches = shapes.map((plant) => spriteReach(plant));
   // The two of a pair stand closer: only their footprints keep apart.
   const feet = shapes.map(
     ({ voxels }) => Math.max(...voxels.map(({ i, j }) => Math.hypot(i, j))) + 1,
   );
 
   const fits = (plot: Plot, { x, y, shape }: Mound, others: Mound[]) => {
-    const room = reaches[shape] + HAY_INSET;
+    // A hair less, so a mound put exactly `room` in is not lost to rounding.
+    const room = reaches[shape] + HAY_INSET - 1e-9;
     const inside =
       x - plot.x >= room &&
       plot.x + plot.w - x >= room &&
@@ -456,31 +525,8 @@ function drawSprite(
   context.drawImage(image, x + left * unit, y + top * unit, width * unit, height * unit);
 }
 
-/** The device pixel box round some placed sprites. */
-function spriteBounds(placed: { sprite: Sprite; foot: Point }[], unit: number): Box {
-  const lefts = placed.map(({ sprite, foot }) => foot[0] + sprite.left * unit);
-  const tops = placed.map(({ sprite, foot }) => foot[1] + sprite.top * unit);
-  const rights = placed.map(({ sprite, foot }) => foot[0] + (sprite.left + sprite.width) * unit);
-  const bottoms = placed.map(({ sprite, foot }) => foot[1] + (sprite.top + sprite.height) * unit);
-  const [x, y] = [Math.min(...lefts), Math.min(...tops)];
-  return { x, y, w: Math.max(...rights) - x, h: Math.max(...bottoms) - y };
-}
-
-/** A box cut down to the canvas. */
-function clip({ x, y, w, h }: Box, width: number, height: number): Box {
-  const [left, top] = [Math.max(0, x), Math.max(0, y)];
-  return { x: left, y: top, w: Math.min(width, x + w) - left, h: Math.min(height, y + h) - top };
-}
-
-interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 let scratch: HTMLCanvasElement | undefined;
-/** One scratch canvas for every tile, grown as needed. */
+/** One scratch canvas for the shadows of every tile, grown as needed. */
 function scratchFor(w: number, h: number): HTMLCanvasElement | undefined {
   if (w <= 0 || h <= 0) return undefined;
   scratch ??= document.createElement('canvas');

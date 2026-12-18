@@ -1605,15 +1605,16 @@ test('hay mounds stand inside their plot, clear of its edges, the ways and every
   let count = 0;
   hayTiles.forEach(({ tile, ground, shapes, mounds }) => {
     const plantReach = {
-      tree: Math.max(...shapesOf('tree', tile.seed).map(spriteReach)),
-      bush: Math.max(...shapesOf('bush', tile.seed).map(spriteReach)),
+      tree: Math.max(...shapesOf('tree', tile.seed).map((plant) => spriteReach(plant))),
+      bush: Math.max(...shapesOf('bush', tile.seed).map((plant) => spriteReach(plant))),
     };
     mounds.forEach((mound) => {
       count++;
       const plot = holder(ground, mound);
       assert.ok(plot, `${tile.seed}: a mound off its plots`);
-      // Body and shadow, as a circle round the foot, a cell or more inside the plot.
-      const reach = spriteReach(shapes[mound.shape]) + 1;
+      // The body, as a circle round the foot, a cell or more inside the plot. Its shadow may
+      // fall across the edge.
+      const reach = spriteReach(shapes[mound.shape]) + 1 - 1e-6;
       const { x, y } = mound;
       assert.ok(x - plot.x >= reach && plot.x + plot.w - x >= reach, `${tile.seed} x`);
       assert.ok(y - plot.y >= reach && plot.y + plot.h - y >= reach, `${tile.seed} y`);
@@ -1627,8 +1628,8 @@ test('hay mounds stand inside their plot, clear of its edges, the ways and every
       // Near a corner or an edge: no farther in than the widest mound's reach and a cell (a
       // pair's second keeps the first one's line).
       const nearest = Math.min(x - plot.x, plot.x + plot.w - x, y - plot.y, plot.y + plot.h - y);
-      const widest = Math.max(...shapes.map(spriteReach)) + 1;
-      assert.ok(nearest <= widest + 0.01, `${tile.seed}: in the middle of the plot`);
+      const widest = Math.max(...shapes.map((plant) => spriteReach(plant))) + 1;
+      assert.ok(nearest <= widest + 1e-6, `${tile.seed}: in the middle of the plot`);
     });
     // The two of a pair do not stand on each other.
     mounds.forEach((a, i) =>
@@ -1703,6 +1704,32 @@ test('hay tones: paler than the straw trees, clearly not white', () => {
   });
   assert.equal(formatHex(hay.lit), '#dfb269');
   assert.equal(formatHex(hay.shade), '#b69993');
+});
+
+test('block shadows are long: every plant casts 1.5 blocks per level, trees the longest', () => {
+  /** How far a plant's shadow runs from its foot, in blocks. */
+  const shadowLength = ({ voxels }: VoxelPlant) => {
+    const { width, left, top, pixels } = rasteriseShadow(voxels);
+    let most = 0;
+    pixels.forEach((filled, index) => {
+      if (!filled) return;
+      const [x, y] = [left + (index % width) + 0.5, top + Math.floor(index / width) + 0.5];
+      most = Math.max(most, Math.hypot(x, y) / EDGE);
+    });
+    return most;
+  };
+  const tile = SEEDS.slice(0, 10);
+  const trees = tile.flatMap((seed) => shapesOf('tree', seed));
+  const lows = tile.flatMap((seed) => [...shapesOf('bush', seed), ...moundShapes(seed)]);
+  // As long as the plant has levels, give or take its width and a block's rounding.
+  [...trees, ...lows].forEach((plant) => {
+    const length = shadowLength(plant);
+    assert.ok(length >= 1.5 * plant.height - 0.5, `${length} for ${plant.height} levels`);
+  });
+  trees.forEach((tree) => assert.ok(shadowLength(tree) >= 6, `tree shadow ${shadowLength(tree)}`));
+  const shortestTree = Math.min(...trees.map(shadowLength));
+  const longestLow = Math.max(...lows.map(shadowLength));
+  assert.ok(longestLow < shortestTree, `bush or mound ${longestLow} vs tree ${shortestTree}`);
 });
 
 console.log(`\n${passed} tests passed`);
