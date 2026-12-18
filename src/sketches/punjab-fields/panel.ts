@@ -35,14 +35,17 @@ interface CameraControl {
   params: {
     drift: boolean;
     move: string;
+    zoomPath: string;
     panAmount: number;
     zoomAmount: number;
     loopSeconds: number;
   };
   /** The choices of move. */
   move: string[];
-  /** Moves with a zoom of their own: the zoom amount is hidden while one is chosen. */
-  ownZoom: string[];
+  /** Moves that glide: while one is chosen the zoom path shows in place of the zoom amount. */
+  glides: string[];
+  /** The zoom paths, by label. */
+  zoomPath: Record<string, string>;
   panAmount: { min: number; max: number };
   zoomAmount: { min: number; max: number };
   /** The choices of loop length, in seconds. */
@@ -190,8 +193,15 @@ export function createPanel({
       step: 0.01,
     });
     zoomAmountField.on('change', onChange);
+    const zoomPathField = folder.addBinding(drift, 'zoomPath', {
+      label: 'zoom path',
+      options: camera.zoomPath,
+    });
+    zoomPathField.on('change', onChange);
     const showZoomAmount = () => {
-      zoomAmountField.hidden = camera.ownZoom.includes(drift.move);
+      const glides = camera.glides.includes(drift.move);
+      zoomAmountField.hidden = glides;
+      zoomPathField.hidden = !glides;
     };
     showZoomAmount();
     moveField.on('change', () => {

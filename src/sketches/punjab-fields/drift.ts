@@ -2,13 +2,15 @@
  * Camera drift: the view moves over the land and its zoom pushes in and pulls
  * out, on a loop that comes back to where it began. Two moves:
  *
- * - `glide` (`createGlide`), the default: one steady aerial shot. The middle of
- *   the view travels once a loop round an ellipse twice as long as it is wide,
- *   its long axis along the lattice's roads, at a constant pace and always the
- *   same way round. Its zoom is absolute, off the waypoints in `GLIDE_ZOOM`:
- *   from the widest (0.25) a long slow push in to the closest (2), an ease back
- *   to 1, and a short smooth pull back out to 0.25 that closes the loop. The
- *   seed picks which way round it goes and where on the ellipse it starts.
+ * - `glide` (`createGlide`), the default: one steady aerial shot, a drone flying
+ *   forward. The middle of the view goes straight up the screen at a constant
+ *   speed for the whole loop, so the land slides down past it; it passes the
+ *   user's own centre half-way, `pan amount` of the pan's whole span long. When
+ *   the loop ends it starts again from the bottom: a plain cut, no fade. Its
+ *   zoom is absolute, along one of the paths in `GLIDE_ZOOM` (push in 0.25 → 2 →
+ *   1 → 0.25, pull out 2 → 0.25 → 1 → 2, out and in 1 → 0.25 → 2 → 1), each the
+ *   same at both ends, so only the position changes across the cut. It takes
+ *   nothing from the seed.
  * - `wander` (`createDrift`): the seeded noise drift below.
  *
  * Both read the loop's turn `loops × playhead + phase`, so the timing, the loop
@@ -30,14 +32,21 @@ import Random from 'canvas-sketch-util/random';
 import type { Pt } from '../../ui';
 import type { View } from './gestures';
 
-/** How the camera moves: one steady glide round an ellipse, or the noise wander. */
+/** How the camera moves: one steady glide up the screen, or the noise wander. */
 export type DriftMove = 'glide' | 'wander';
+/** Which way the glide's zoom goes: see `GLIDE_ZOOM`. */
+export type ZoomPath = 'pushIn' | 'pullOut' | 'outAndIn';
 
 /** What the panel's camera folder sets. */
 export interface DriftParams {
   drift: boolean;
   move: DriftMove;
-  /** How far the middle wanders, as a share of the canvas on screen. */
+  /** The glide's zoom path. */
+  zoomPath: ZoomPath;
+  /**
+   * The wander: how far the middle wanders, as a share of the canvas on screen.
+   * The glide: how far it flies, as a share of the whole span the pan reaches.
+   */
   panAmount: number;
   /**
    * How far the wander's zoom breathes either way: out to the user's zoom over
@@ -58,6 +67,7 @@ export const GROWN_SECONDS = 5.6;
 export const DRIFT_DEFAULTS: DriftParams = {
   drift: false,
   move: 'glide',
+  zoomPath: 'pushIn',
   panAmount: 1 / 3,
   zoomAmount: 0.2,
   loopSeconds: 120,
@@ -66,6 +76,11 @@ export const DRIFT_DEFAULTS: DriftParams = {
 /** The panel's ranges. Every loop length divides `RUN_SECONDS` exactly. */
 export const DRIFT_RANGES = {
   move: ['glide', 'wander'] as DriftMove[],
+  /** The zoom paths, by the panel's labels. */
+  zoomPath: { 'push in': 'pushIn', 'pull out': 'pullOut', 'out and in': 'outAndIn' } as Record<
+    string,
+    ZoomPath
+  >,
   panAmount: { min: 0, max: 1 },
   zoomAmount: { min: 0, max: 1 },
   loopSeconds: [120, 60, 40, 20, 10],
@@ -119,7 +134,8 @@ export interface DriftOffset {
   zoom: number;
   /**
    * A zoom to show as it is, whatever the user's zoom and `zoomAmount`: the
-   * glide's. Its pan is then measured at zoom 1, not the user's.
+   * glide's. Its `y` is then where it is on its flight, 1 at the bottom to -1
+   * at the top, and `x` is 0 (`glideView`).
    */
   fixedZoom?: number;
 }
@@ -146,65 +162,34 @@ export function createDrift(seed: string): DriftPath {
   };
 }
 
-/** The glide's ellipse: its short axis over its long one. */
-export const GLIDE_ASPECT = 0.5;
-/** Cosine terms kept of the ellipse's speed; they shrink by about a third each. */
-const GLIDE_TERMS = 32;
-/** Samples of the speed the terms are read from (spectrally exact for a smooth loop). */
-const GLIDE_SAMPLES = 512;
-
 /**
- * Arc length round the ellipse `(cos φ, b sin φ)` as a smooth function of φ, so
- * a constant pace can be had by solving for φ.
- * The speed `√(sin²φ + b² cos²φ)` is even and repeats every π, so it is a sum of
- * `cos 2kφ`; its integral, the arc length, is the mean speed times φ plus a sum
- * of `sin 2kφ`. `angleAt` inverts that by Newton's method from φ = the even
- * share of the turn, which is already close; three or four steps reach machine
- * precision, so the pace is constant and every derivative stays smooth.
+ * The glide's zoom paths: at each share of the loop, the zoom it is at. Each
+ * ends where it starts, so the loop's cut changes only the position. Varun's
+ * push in is 0.25 → 2 → 1; its last leg back out to 0.25 is there to close it.
  */
-function ellipseArc(aspect: number) {
-  const speed = (phi: number) => Math.hypot(Math.sin(phi), aspect * Math.cos(phi));
-  const terms = Array.from({ length: GLIDE_TERMS + 1 }, (_, k) => {
-    let sum = 0;
-    for (let i = 0; i < GLIDE_SAMPLES; i++) {
-      const phi = (2 * Math.PI * i) / GLIDE_SAMPLES;
-      sum += speed(phi) * Math.cos(2 * k * phi);
-    }
-    return ((k === 0 ? 1 : 2) * sum) / GLIDE_SAMPLES;
-  });
-  const mean = terms[0];
-  const arc = (phi: number) =>
-    terms.reduce(
-      (s, c, k) => (k === 0 ? s + c * phi : s + (c * Math.sin(2 * k * phi)) / (2 * k)),
-      0,
-    );
-  return {
-    /** The ellipse's angle that has gone `share` of the way round (any real number). */
-    angleAt: (share: number) => {
-      const target = mean * 2 * Math.PI * share;
-      let phi = 2 * Math.PI * share;
-      for (let i = 0; i < 6; i++) phi -= (arc(phi) - target) / speed(phi);
-      return phi;
-    },
-  };
-}
-
-const glideArc = ellipseArc(GLIDE_ASPECT);
+export const GLIDE_ZOOM: Record<ZoomPath, { at: number; zoom: number }[]> = {
+  pushIn: [
+    { at: 0, zoom: 0.25 },
+    { at: 0.6, zoom: 2 },
+    { at: 0.88, zoom: 1 },
+    { at: 1, zoom: 0.25 },
+  ],
+  pullOut: [
+    { at: 0, zoom: 2 },
+    { at: 0.6, zoom: 0.25 },
+    { at: 0.88, zoom: 1 },
+    { at: 1, zoom: 2 },
+  ],
+  outAndIn: [
+    { at: 0, zoom: 1 },
+    { at: 1 / 3, zoom: 0.25 },
+    { at: 0.75, zoom: 2 },
+    { at: 1, zoom: 1 },
+  ],
+};
 
 /**
- * The glide's zoom through one loop: at each share of the loop, the zoom it is
- * at. Varun's shot is 0.25 → 2 → 1; the last leg, 1 back out to 0.25, is only
- * there so the loop closes without a jump. The first and last must match.
- */
-export const GLIDE_ZOOM: { at: number; zoom: number }[] = [
-  { at: 0, zoom: 0.25 },
-  { at: 0.6, zoom: 2 },
-  { at: 0.88, zoom: 1 },
-  { at: 1, zoom: 0.25 },
-];
-
-/**
- * The glide's zoom at a turn of the loop (any real number; only the share past
+ * A zoom path's zoom at a turn of the loop (any real number; only the share past
  * the whole turns counts). Between waypoints it goes in log zoom along a cubic
  * whose slope at each waypoint is set the Fritsch–Butland way: 0 where the zoom
  * turns back (so the widest and closest are where the table says, never passed)
@@ -212,8 +197,8 @@ export const GLIDE_ZOOM: { at: number; zoom: number }[] = [
  * way. So it never overshoots a waypoint, and its rate of change has no jump,
  * at the waypoints or across the seam.
  */
-export const glideZoom = (() => {
-  const points = GLIDE_ZOOM.map(({ at, zoom }) => ({ at, log: Math.log(zoom) }));
+function zoomAlong(waypoints: { at: number; zoom: number }[]) {
+  const points = waypoints.map(({ at, zoom }) => ({ at, log: Math.log(zoom) }));
   const legs = points.slice(1).map((b, i) => (b.log - points[i].log) / (b.at - points[i].at));
   // The loop wraps: the leg before the first waypoint is the last one.
   const slopes = points.map((_, i) => {
@@ -233,7 +218,14 @@ export const glideZoom = (() => {
       (u ** 3 - u ** 2) * h * slopes[i + 1];
     return Math.exp(log);
   };
-})();
+}
+
+const zoomPaths = Object.fromEntries(
+  Object.entries(GLIDE_ZOOM).map(([name, waypoints]) => [name, zoomAlong(waypoints)]),
+) as Record<ZoomPath, (turn: number) => number>;
+
+/** The glide's zoom on a path at a turn of the loop. */
+export const glideZoom = (path: ZoomPath, turn: number) => zoomPaths[path](turn);
 
 /**
  * Zooms the glide builds its lines for: each rung twice the last. The view's
@@ -249,27 +241,16 @@ export const glideStage = (zoom: number) =>
   );
 
 /**
- * The glide for a seed: the middle goes once a loop round an ellipse, long axis
- * at `axis` radians (along the roads), at a constant pace, the same way round
- * throughout, x and y in -1 to 1 as the wander's are; the zoom is `glideZoom`,
- * absolute, as `fixedZoom`. The seed picks the way round and the starting place
- * on the ellipse.
+ * The glide on a zoom path: once a loop the middle flies straight up the screen
+ * at a constant speed, `y` from 1 (the bottom of its flight) to -1 (the top),
+ * `x` held at 0; the zoom is `glideZoom`, as `fixedZoom`. The same for every
+ * seed. At the turn of the loop it starts again from the bottom: a plain cut.
  */
-export function createGlide(seed: string, axis: number): DriftPath {
-  const random = Random.createRandom(`${seed}/drift/glide`);
-  const way = random.boolean() ? 1 : -1;
-  const start = random.value();
-  const [cos, sin] = [Math.cos(axis), Math.sin(axis)];
+export function createGlide(path: ZoomPath): DriftPath {
   return (playhead, loops = 1, phase = 0) => {
     const turn = loops * playhead + phase;
-    const phi = glideArc.angleAt(start + way * turn);
-    const [along, across] = [Math.cos(phi), GLIDE_ASPECT * Math.sin(phi)];
-    return {
-      x: along * cos - across * sin,
-      y: along * sin + across * cos,
-      zoom: 0,
-      fixedZoom: glideZoom(turn),
-    };
+    const share = turn - Math.floor(turn);
+    return { x: 0, y: 1 - 2 * share, zoom: 0, fixedZoom: glideZoom(path, turn) };
   };
 }
 
@@ -305,6 +286,9 @@ export function softLimit(value: number, lo: number, hi: number, knee: number): 
   return value;
 }
 
+/** What the drift's size is set by. */
+type DriftAmounts = Pick<DriftParams, 'panAmount' | 'zoomAmount'>;
+
 interface DriftLimits {
   /** Canvas size, in canvas units. */
   size: Pt;
@@ -317,33 +301,28 @@ interface DriftLimits {
  * The view shown: the user's `centre` moved by the drift. The pan wanders by
  * `panAmount` of the canvas as it appears on screen, so it looks the same at any
  * zoom; the zoom breathes by `zoomAmount` either way, evenly in and out. Both
- * ease into their limits. An offset with a `fixedZoom` (the glide) shows that
- * zoom as it is, kept inside the limits but not eased (its path already stays
- * within them and must reach them), and its pan is measured at zoom 1.
+ * ease into their limits. An offset with a `fixedZoom` is the glide's (`glideView`).
  */
 export function driftedView(
   centre: View,
   offset: DriftOffset,
-  { panAmount, zoomAmount }: Pick<DriftParams, 'panAmount' | 'zoomAmount'>,
+  { panAmount, zoomAmount }: DriftAmounts,
   { size, reach, zoomRange }: DriftLimits,
 ): View {
+  if (offset.fixedZoom !== undefined) {
+    return glideView(centre, { ...offset, fixedZoom: offset.fixedZoom }, panAmount, {
+      reach,
+      zoomRange,
+    });
+  }
   const logRange = { min: Math.log(zoomRange.min), max: Math.log(zoomRange.max) };
   const logZoom = Math.log(centre.zoom) + Math.log1p(zoomAmount) * offset.zoom;
-  const zoom =
-    offset.fixedZoom !== undefined
-      ? Math.min(zoomRange.max, Math.max(zoomRange.min, offset.fixedZoom))
-      : Math.exp(
-          softLimit(
-            logZoom,
-            logRange.min,
-            logRange.max,
-            LIMIT_KNEE * (logRange.max - logRange.min),
-          ),
-        );
-  const scale = offset.fixedZoom !== undefined ? 1 : centre.zoom;
+  const zoom = Math.exp(
+    softLimit(logZoom, logRange.min, logRange.max, LIMIT_KNEE * (logRange.max - logRange.min)),
+  );
   const pan = (axis: 'x' | 'y', across: number, most: number) =>
     softLimit(
-      centre.pan[axis] + (panAmount * across * offset[axis]) / scale,
+      centre.pan[axis] + (panAmount * across * offset[axis]) / centre.zoom,
       -most,
       most,
       LIMIT_KNEE * most,
@@ -352,15 +331,39 @@ export function driftedView(
 }
 
 /**
+ * The glide's view: its zoom as it is (its path already stays inside the limits
+ * and must reach them, so it is not eased), and its middle on a straight
+ * vertical flight `panAmount` of the pan's whole span long (at 1, from one limit
+ * to the other), through the user's centre half-way; across it the middle stays
+ * at the user's. Where the flight would pass a limit the whole of it slides back
+ * inside, so it stays straight and keeps its speed.
+ */
+export function glideView(
+  centre: View,
+  { y, fixedZoom }: DriftOffset & { fixedZoom: number },
+  panAmount: number,
+  { reach, zoomRange }: Pick<DriftLimits, 'reach' | 'zoomRange'>,
+): View {
+  const half = Math.min(1, Math.max(0, panAmount)) * reach.y;
+  const middle = Math.min(reach.y - half, Math.max(-reach.y + half, centre.pan.y));
+  return {
+    pan: {
+      x: Math.min(reach.x, Math.max(-reach.x, centre.pan.x)),
+      y: Math.min(reach.y, Math.max(-reach.y, middle + half * y)),
+    },
+    zoom: Math.min(zoomRange.max, Math.max(zoomRange.min, fixedZoom)),
+  };
+}
+
+/**
  * The widest the drift can show from where its pan is at `offset`: the drifted
  * view at its farthest out. Fills for it are built ahead, so a zoom out finds
- * them ready; the sketch passes the offset a little ahead on the path, so land
- * the camera is heading for is ready too.
+ * them ready.
  */
 export function widestView(
   centre: View,
   offset: DriftOffset,
-  params: Pick<DriftParams, 'panAmount' | 'zoomAmount'>,
+  params: DriftAmounts,
   limits: DriftLimits,
 ): View {
   return driftedView(centre, { ...offset, zoom: -1 }, params, limits);

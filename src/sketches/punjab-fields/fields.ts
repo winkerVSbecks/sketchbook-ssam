@@ -35,9 +35,10 @@
  * layers, and zooms and moves the view; `gestures.ts` does so from the canvas.
  * The panel's camera folder sets the view drifting (`drift.ts`) round the view
  * the user has set, back where it began at the end of each loop. Its `glide`, the
- * default, is one steady aerial shot: round an ellipse laid along the roads at a
- * constant pace while the zoom goes 0.25 → 2 → 1 and back out to close the
- * loop. Across that range the lines are built for the nearest of a few zooms
+ * default, is one steady aerial shot: a drone flying forward, straight up the
+ * screen at a constant speed, while the zoom follows one of three paths (push
+ * in 0.25 → 2 → 1 → 0.25 by default); at the end of each loop it starts again
+ * from the bottom, a plain cut. Across that range the lines are built for the nearest of a few zooms
  * (`GLIDE_STAGES`), the next one ahead of need and kept spare until it is
  * reached, and drawn as wide as the zoom shown calls for. `wander` is a seeded
  * noise loop round the user's own zoom; its lines and plants stay as that zoom
@@ -66,7 +67,7 @@ import {
   phaseAfterChange,
   RUN_SECONDS,
 } from './drift';
-import type { DriftMove, DriftParams, DriftPath } from './drift';
+import type { DriftMove, DriftParams, DriftPath, ZoomPath } from './drift';
 import { attachGestures } from './gestures';
 import type { View } from './gestures';
 import { createLand } from './land';
@@ -104,12 +105,6 @@ const SEED = 'punjab';
 const ANIMATE = false;
 /** Angle of the whole patchwork, in degrees. */
 const TILT = 35;
-/**
- * The glide's long axis, in radians: the lattice's y axis, along which each
- * tile's first and longest road runs, so the camera tracks along the grain on
- * the ellipse's long sides and sweeps across it at the ends.
- */
-const GLIDE_AXIS = ((TILT + 90) * Math.PI) / 180;
 /**
  * The glide builds ahead for where it will be this many seconds on: the land it
  * heads for, and the lines for the next of `GLIDE_STAGES` before it gets there.
@@ -360,11 +355,19 @@ export const sketch = (props: SketchProps) => {
   /** The view the user has set: the pad, slider and gestures move it; the drift wanders round it. */
   const view: View = { pan, zoom: 1 };
   const drift: DriftParams = { ...DRIFT_DEFAULTS };
-  const paths = (seed: string): Record<DriftMove, DriftPath> => ({
-    glide: createGlide(seed, GLIDE_AXIS),
-    wander: createDrift(seed),
-  });
-  let driftPaths = paths(params.seed);
+  /** The glide on each zoom path: the same for every seed. */
+  const glides = Object.fromEntries(
+    Object.values(DRIFT_RANGES.zoomPath).map((path) => [path, createGlide(path)]),
+  ) as Record<ZoomPath, DriftPath>;
+  let wander = createDrift(params.seed);
+  /** A move, and for the glide which zoom path. */
+  interface Shot {
+    move: DriftMove;
+    zoomPath: ZoomPath;
+  }
+  const shotOf = ({ move, zoomPath }: DriftParams): Shot => ({ move, zoomPath });
+  const sameShot = (a: Shot, b: Shot) =>
+    a.move === b.move && (a.move !== 'glide' || a.zoomPath === b.zoomPath);
   /** Loops a run at the loop length drawn, and the phase that carried the view over the last change. */
   let driftLoops = loopsPerRun(drift.loopSeconds);
   let driftPhase = 0;
@@ -377,16 +380,16 @@ export const sketch = (props: SketchProps) => {
     from: (playhead: number) => View;
     startedAt: number;
   }
-  /** The move drawn, which `drift.move` may have just left, and any easing from the last. */
-  let shownMove = drift.move;
+  /** The shot drawn, which the panel may have just left, and any easing from the last. */
+  let shownShot = shotOf(drift);
   let blend: MoveBlend | null = null;
   /** How far through its easing a change of move is at `playhead`, 0 to 1 (and on, once done). */
   const blendShare = ({ startedAt }: MoveBlend, playhead: number) => {
     const turn = playhead - startedAt;
     return ((turn - Math.floor(turn)) * RUN_SECONDS) / MOVE_BLEND_SECONDS;
   };
-  const offsetAt = (move: DriftMove, playhead: number) =>
-    driftPaths[move](playhead, driftLoops, driftPhase);
+  const offsetAt = ({ move, zoomPath }: Shot, playhead: number) =>
+    (move === 'glide' ? glides[zoomPath] : wander)(playhead, driftLoops, driftPhase);
 
   /** Has the loop draw again, or draws at once if it is paused. */
   const redraw = () => {
@@ -402,26 +405,26 @@ export const sketch = (props: SketchProps) => {
   const driftLimits = { size: { x: width, y: height }, reach, zoomRange: ZOOM };
   /** The view a move shows round the user's, eased in from `easing`'s if one is under way. */
   const viewOf =
-    (move: DriftMove, easing: MoveBlend | null) =>
+    (shot: Shot, easing: MoveBlend | null) =>
     (playhead: number): View => {
-      const to = driftedView(view, offsetAt(move, playhead), drift, driftLimits);
+      const to = driftedView(view, offsetAt(shot, playhead), drift, driftLimits);
       return easing ? blendViews(easing.from(playhead), to, blendShare(easing, playhead)) : to;
     };
   /** The view drawn at a playhead: the user's own, or with the drift on, moving round it. */
   const shownView = (playhead: number): View =>
-    drift.drift ? viewOf(shownMove, blend)(playhead) : view;
+    drift.drift ? viewOf(shownShot, blend)(playhead) : view;
   /**
    * Whether the lines follow the zoom shown, built in stages: in the glide, and
    * while easing to or from it, as its zoom is its own. Otherwise they keep to
    * the user's zoom and the drift scales them like a camera.
    */
-  const staged = () => shownMove === 'glide' || blend !== null;
+  const staged = () => shownShot.move === 'glide' || blend !== null;
   /** How the drift's frame at `playhead`, showing `shown`, is drawn and what is built ahead. */
   const driftDraw = (playhead: number, shown: View): DrawOptions => {
     if (!staged()) {
       return {
         fitZoom: view.zoom,
-        ahead: widestView(view, offsetAt(shownMove, playhead), drift, driftLimits),
+        ahead: widestView(view, offsetAt(shownShot, playhead), drift, driftLimits),
       };
     }
     const buildZoom = glideStage(shown.zoom);
@@ -433,12 +436,12 @@ export const sketch = (props: SketchProps) => {
   };
   /**
    * A new loop length carries on from where the drift is, with no jump, and still
-   * closes the run; a new move eases over from the old one.
+   * closes the run; a new move or zoom path eases over from the old one.
    */
   const onCamera = () => {
-    if (drift.move !== shownMove) {
-      blend = { from: viewOf(shownMove, blend), startedAt: playheadNow };
-      shownMove = drift.move;
+    if (!sameShot(shotOf(drift), shownShot)) {
+      blend = { from: viewOf(shownShot, blend), startedAt: playheadNow };
+      shownShot = shotOf(drift);
     }
     const loops = loopsPerRun(drift.loopSeconds);
     if (loops !== driftLoops) {
@@ -480,7 +483,7 @@ export const sketch = (props: SketchProps) => {
     onSeed: () => {
       panTo({ x: 0, y: 0 });
       scene = createScene(props, params.seed, workers, layers);
-      driftPaths = paths(params.seed);
+      wander = createDrift(params.seed);
       restart();
     },
     onAnimate: restart,
@@ -496,7 +499,7 @@ export const sketch = (props: SketchProps) => {
       onPan: redraw,
       onReset: () => viewTo({ pan: { x: 0, y: 0 }, zoom: 1 }),
     },
-    camera: { params: drift, ...DRIFT_RANGES, ownZoom: ['glide'], onChange: onCamera },
+    camera: { params: drift, ...DRIFT_RANGES, glides: ['glide'], onChange: onCamera },
   });
 
   const detachGestures = attachGestures(canvas, {
