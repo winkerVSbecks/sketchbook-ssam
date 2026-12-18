@@ -8,7 +8,7 @@
  * `patches.ts` gives them), `gestures.ts`, which moves the view (on a stand-in canvas),
  * the grow-in's one clock (`patches.ts` drawn on a recording stand-in context),
  * the layers the panel shows and hides (`layers.ts`, and the textures on the same stand-in),
- * and the camera drift's noise loop (`drift.ts`).
+ * the camera drift's noise loop (`drift.ts`), and the glide's pixel title (`title.ts`).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -130,6 +130,24 @@ import {
   softLimit,
 } from '../src/sketches/punjab-fields/drift';
 import * as driftModule from '../src/sketches/punjab-fields/drift';
+import {
+  drawTitle,
+  HEADLINE_ROWS,
+  HOLD_SECONDS,
+  inLetter,
+  lastMoveAt,
+  TITLE_CELLS,
+  TITLE_ROWS,
+  TITLE_TEXT,
+  TITLE_WIDTH,
+  TITLE_WORDS,
+  titleCellsAt,
+  titleLayout,
+  WRITE_SECONDS,
+  writeSeconds,
+  writingOrder,
+} from '../src/sketches/punjab-fields/title';
+import type { TitleSwitch } from '../src/sketches/punjab-fields/title';
 import { convexHull } from '../src/sketches/punjab-fields/pind-draw';
 import type { Farmstead } from '../src/sketches/punjab-fields/pind';
 import {
@@ -3113,6 +3131,209 @@ test('a change of move or zoom path eases from one view to the other with no jum
     };
     for (let i = 1; i <= 1000; i++) most = Math.max(most, gap(at(i), at(i - 1)));
     assert.ok(most < 3, `most step ${most}`);
+  }
+});
+
+console.log('title');
+
+const titleLit = (row: number, col: number) => TITLE_ROWS[row]?.[col] === '#';
+const TITLE_ON: TitleSwitch = { drift: true, move: 'glide', zoomPath: 'pushIn', title: true };
+
+test('the title is exactly ਪਿੰਡ ਦਾ ਨਕਸ਼ਾ, and ਸ਼ as one code point is the same text', () => {
+  assert.deepEqual(
+    [...TITLE_TEXT].map((ch) => ch.codePointAt(0)),
+    [0xa2a, 0xa3f, 0xa70, 0xa21, 0x20, 0xa26, 0xa3e, 0x20, 0xa28, 0xa15, 0xa38, 0xa3c, 0xa3e],
+  );
+  assert.equal(TITLE_TEXT, 'ਪਿੰਡ ਦਾ ਨਕਸ਼ਾ');
+  const precomposed = '\u0a2a\u0a3f\u0a70\u0a21 \u0a26\u0a3e \u0a28\u0a15\u0a36\u0a3e';
+  assert.equal(TITLE_TEXT.normalize('NFD'), precomposed.normalize('NFD'));
+});
+
+test('the bitmap is a rectangle of # and ., 18 rows tall', () => {
+  assert.equal(TITLE_ROWS.length, 18);
+  TITLE_ROWS.forEach((row) => {
+    assert.equal(row.length, TITLE_ROWS[0].length);
+    assert.match(row, /^[#.]+$/);
+  });
+});
+
+test('three headline bars, one per word, apart across the spaces; only ਪ leaves its top open', () => {
+  const cols = TITLE_ROWS[0].length;
+  const barCols = Array.from({ length: cols }, (_, c) => HEADLINE_ROWS.some((r) => titleLit(r, c)));
+  const runs: [number, number][] = [];
+  barCols.forEach((on, c) => {
+    if (!on) return;
+    const last = runs[runs.length - 1];
+    if (last && last[1] === c - 1) last[1] = c;
+    else runs.push([c, c]);
+  });
+  // Word by word: ਪਿੰਡ's bar breaks once, above ਪ between its arms; the others are whole.
+  const inWord = TITLE_WORDS.map(({ cols: [a, b] }) => runs.filter(([s, e]) => s >= a && e <= b));
+  assert.equal(runs.length, inWord.flat().length, 'no bar crosses a space');
+  assert.deepEqual(
+    inWord.map((r) => r.length),
+    [2, 1, 1],
+  );
+  const pa = TITLE_WORDS[0].letters[1];
+  const [gapFrom, gapTo] = [inWord[0][0][1] + 1, inWord[0][1][0] - 1];
+  assert.ok(gapTo - gapFrom < 8 && inLetter(pa, { row: 8, col: gapFrom }));
+  assert.ok(inLetter(pa, { row: 8, col: gapTo }));
+  // Each word's bar spans its letters: from its first lit column to its last.
+  TITLE_WORDS.forEach(({ cols: [a, b] }, w) => {
+    const litCols = [];
+    for (let c = a; c <= b; c++) if (TITLE_ROWS.some((_, r) => titleLit(r, c))) litCols.push(c);
+    const bars = inWord[w];
+    assert.ok(bars[0][0] <= litCols[0] + 2 && bars[bars.length - 1][1] >= litCols.at(-1)! - 2);
+  });
+  // The spaces between words are at least three dark columns wide.
+  for (const [left, right] of [
+    [TITLE_WORDS[0], TITLE_WORDS[1]],
+    [TITLE_WORDS[1], TITLE_WORDS[2]],
+  ]) {
+    const lastLit = Math.max(
+      ...writingOrder()
+        .filter((c) => c.col <= left.cols[1])
+        .map((c) => c.col),
+    );
+    const firstLit = Math.min(
+      ...writingOrder()
+        .filter((c) => c.col >= right.cols[0])
+        .map((c) => c.col),
+    );
+    assert.ok(firstLit - lastLit - 1 >= 3, `gap ${firstLit - lastLit - 1}`);
+  }
+});
+
+test('the small marks survive: the tippi above ਪਿੰਡ and the nukta under ਸ, each apart', () => {
+  const [tippi, nukta] = [TITLE_WORDS[0].letters[2], TITLE_WORDS[2].letters[3]];
+  assert.equal(tippi.sign, '\u0a70');
+  assert.equal(nukta.sign, '\u0a3c');
+  const cells = writingOrder();
+  for (const mark of [tippi, nukta]) {
+    const own = cells.filter((c) => inLetter(mark, c));
+    assert.ok(own.length >= 4, `${own.length} cells`);
+    // No lit cell of another letter touches it, even at a corner.
+    for (const { row, col } of own) {
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (!titleLit(row + dr, col + dc)) continue;
+          assert.ok(inLetter(mark, { row: row + dr, col: col + dc }), `${row + dr},${col + dc}`);
+        }
+      }
+    }
+  }
+  assert.ok(
+    Math.max(...cells.filter((c) => inLetter(tippi, c)).map((c) => c.row)) < HEADLINE_ROWS[0],
+  );
+  const sa = TITLE_WORDS[2].letters[2];
+  const saBowl = Math.max(...cells.filter((c) => inLetter(sa, c) && c.col < 97).map((c) => c.row));
+  assert.ok(Math.min(...cells.filter((c) => inLetter(nukta, c)).map((c) => c.row)) > saBowl);
+});
+
+test('writing order: every lit cell once, word by word, each headline before its letters', () => {
+  const order = writingOrder();
+  assert.equal(order.length, TITLE_CELLS);
+  const all = TITLE_ROWS.flatMap((row, r) =>
+    [...row].flatMap((ch, c) => (ch === '#' ? [`${r},${c}`] : [])),
+  );
+  assert.deepEqual([...order.map(({ row, col }) => `${row},${col}`)].sort(), all.sort());
+  // Each lit cell outside the headline is in exactly one letter.
+  order
+    .filter(({ row }) => !HEADLINE_ROWS.includes(row))
+    .forEach((cell) => {
+      const letters = TITLE_WORDS.flatMap((w) => w.letters).filter((l) => inLetter(l, cell));
+      assert.equal(letters.length, 1, `${cell.row},${cell.col}`);
+    });
+  const wordOf = (col: number) => TITLE_WORDS.findIndex(({ cols: [a, b] }) => col >= a && col <= b);
+  let word = 0;
+  let inBar = true;
+  order.forEach(({ row, col }) => {
+    const w = wordOf(col);
+    assert.ok(w === word || w === word + 1);
+    if (w !== word) [word, inBar] = [w, true];
+    const bar = HEADLINE_ROWS.includes(row);
+    if (!bar) inBar = false;
+    assert.ok(inBar || !bar, 'a headline cell after a letter');
+  });
+  // In ਪਿੰਡ the sihari comes first, though it stands left of ਪ, then ਪ, the tippi and ਡ.
+  const signs = TITLE_WORDS[0].letters.map((l) => l.sign).join('');
+  assert.equal(signs, '\u0a3f\u0a2a\u0a70\u0a21');
+});
+
+test('nothing is lit before the last move; the count rises to all over ~6 s and holds', () => {
+  for (const zoomPath of Object.keys(GLIDE_ZOOM) as (keyof typeof GLIDE_ZOOM)[]) {
+    const at = lastMoveAt(zoomPath);
+    assert.equal(at, GLIDE_ZOOM[zoomPath][1].at);
+    for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+      const loops = loopsPerRun(loopSeconds);
+      const write = writeSeconds(zoomPath, loopSeconds);
+      assert.ok(write <= WRITE_SECONDS);
+      if (loopSeconds >= 20) assert.equal(write, WRITE_SECONDS);
+      // It always finishes, and holds a while, before the loop ends.
+      assert.ok(at * loopSeconds + write <= loopSeconds - HOLD_SECONDS + 1e-9);
+      const fps = 60;
+      const frames = RUN_SECONDS * fps;
+      let previous = 0;
+      for (let f = 0; f < frames; f++) {
+        const playhead = f / frames;
+        const turn = loops * playhead;
+        const intoLoop = (turn - Math.floor(turn)) * loopSeconds;
+        const n = titleCellsAt({ ...TITLE_ON, zoomPath }, turn, loopSeconds);
+        const since = intoLoop - at * loopSeconds;
+        if (since <= 1e-9) assert.equal(n, 0, `${zoomPath} ${loopSeconds}s at ${intoLoop}`);
+        else if (since >= write - 1e-9) assert.equal(n, TITLE_CELLS);
+        else {
+          assert.ok(n >= previous && n < TITLE_CELLS, `${n} after ${previous}`);
+          assert.ok(Math.abs(n / TITLE_CELLS - since / write) < 0.01);
+        }
+        previous = since <= 0 ? 0 : n;
+      }
+    }
+  }
+});
+
+test('the title is gone with drift off, in the wander, or with title off', () => {
+  const finished = 0.99;
+  assert.equal(titleCellsAt(TITLE_ON, finished, 120), TITLE_CELLS);
+  for (const off of [{ drift: false }, { move: 'wander' as const }, { title: false }]) {
+    assert.equal(titleCellsAt({ ...TITLE_ON, ...off }, finished, 120), 0);
+  }
+  const calls: unknown[] = [];
+  const stand = { fillStyle: '' as unknown, fillRect: (...args: number[]) => calls.push(args) };
+  drawTitle(
+    stand,
+    titleLayout(1080, 1080, 2),
+    titleCellsAt({ ...TITLE_ON, title: false }, finished, 120),
+  );
+  assert.equal(calls.length, 0);
+});
+
+test('drawn centred, 70% wide, white squares on whole device pixels over one-cell dark shadows', () => {
+  for (const pixelRatio of [1, 2, 3]) {
+    const layout = titleLayout(1080, 1080, pixelRatio);
+    const cols = TITLE_ROWS[0].length;
+    assert.ok(layout.cell >= 6, `cell ${layout.cell}`);
+    assert.ok(Math.abs((cols * layout.cell) / 1080 - TITLE_WIDTH) < 0.02);
+    assert.ok(Math.abs(layout.x + (cols * layout.cell) / 2 - 540) <= 1);
+    assert.ok(Math.abs(layout.y + (TITLE_ROWS.length * layout.cell) / 2 - 540) <= 1);
+    const rects: { fill: unknown; r: number[] }[] = [];
+    const stand = {
+      fillStyle: '' as unknown,
+      fillRect(...r: number[]) {
+        rects.push({ fill: this.fillStyle, r });
+      },
+    };
+    drawTitle(stand, layout, TITLE_CELLS);
+    assert.equal(rects.length, 2 * TITLE_CELLS);
+    const whole = (v: number) => Math.abs(v * pixelRatio - Math.round(v * pixelRatio)) < 1e-6;
+    rects.forEach(({ r }) => assert.ok(r.every(whole)));
+    const [shadows, whites] = [rects.slice(0, TITLE_CELLS), rects.slice(TITLE_CELLS)];
+    assert.ok(shadows.every(({ fill }) => fill === '#031114'));
+    assert.ok(whites.every(({ fill }) => fill === '#FFFFFF'));
+    whites.forEach(({ r }, i) => {
+      assert.ok(Math.abs(shadows[i].r[0] - r[0] - layout.cell) < 1e-9);
+      assert.ok(Math.abs(shadows[i].r[1] - r[1] - layout.cell) < 1e-9);
+    });
   }
 });
 
