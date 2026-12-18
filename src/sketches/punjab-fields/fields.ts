@@ -48,7 +48,8 @@
  * In the glide, when the last zoom move starts, ਪਿੰਡ ਦਾ ਨਕਸ਼ਾ (map of the village)
  * fades in whole over a second in white pixel letters fixed to the screen
  * (`title.ts`), held to the loop's end; the camera folder's `title` turns it off,
- * and its `title style` sets the phrase in a font instead (`font`), same size and timing.
+ * and its `title style` sets the phrase in a font (`font`, the default) or in the
+ * pixel letters (`pixel`), same size and timing.
  * The camera folder's `widescreen` lays Black Stallion bars over the top and
  * bottom (`widescreen.ts`), leaving a centred 2.39:1 opening, in exports and
  * video too; a mask only, with or without drift, and nothing is rebuilt.
@@ -105,7 +106,14 @@ import {
 } from './patches';
 import type { Bounds, FillJob, FillWorkers, Patch } from './patches';
 import { fieldsPalette, overlayPalette, yardPlot } from './palette';
-import { drawFontTitle, drawTitle, TITLE_STYLES, titleLayout, titleOpacityAt } from './title';
+import {
+  DEFAULT_TITLE_STYLE,
+  drawFontTitle,
+  drawTitle,
+  TITLE_STYLES,
+  titleLayout,
+  titleOpacityAt,
+} from './title';
 import type { TitleScratch, TitleStyle } from './title';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
@@ -372,7 +380,7 @@ export const sketch = (props: SketchProps) => {
   const drift: DriftParams & { title: boolean; titleStyle: TitleStyle; widescreen: boolean } = {
     ...DRIFT_DEFAULTS,
     title: true,
-    titleStyle: 'pixel',
+    titleStyle: DEFAULT_TITLE_STYLE,
     widescreen: false,
   };
   /** The glide on each zoom path: the same for every seed. */

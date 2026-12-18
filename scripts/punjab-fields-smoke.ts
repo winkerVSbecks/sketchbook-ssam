@@ -132,6 +132,7 @@ import {
 } from '../src/sketches/punjab-fields/drift';
 import * as driftModule from '../src/sketches/punjab-fields/drift';
 import {
+  DEFAULT_TITLE_STYLE,
   drawFontTitle,
   drawTitle,
   FADE_SECONDS,
@@ -3412,8 +3413,10 @@ const fontTitleFrame = (pixelRatio: number, opacity: number) => {
   return { layout, texts, images, scratch, alphaAfter: context.globalAlpha };
 };
 
-test('title styles: pixel (the default, first) and font, the font stack as asked', () => {
+test('title styles: font is the default, pixel and font both selectable, the font stack as asked', () => {
+  assert.equal(DEFAULT_TITLE_STYLE, 'font');
   assert.deepEqual(TITLE_STYLES, ['pixel', 'font']);
+  assert.ok(TITLE_STYLES.includes(DEFAULT_TITLE_STYLE));
   assert.equal(
     TITLE_FONT,
     "'Gurmukhi Sangam MN', 'Gurmukhi MN', 'Mukta Mahee', 'Noto Sans Gurmukhi', sans-serif",

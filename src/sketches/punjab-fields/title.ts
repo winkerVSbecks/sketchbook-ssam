@@ -22,8 +22,9 @@
  * it, with no fade out. The cells stay hard-edged squares at every opacity.
  * All of it is read off the playhead, so exports match.
  *
- * The camera folder's `title style` can set the same phrase in a font instead
- * (`drawFontTitle`): canvas text, so the browser shapes the Gurmukhi, bold
+ * The camera folder's `title style` sets the same phrase in a font by default
+ * (`DEFAULT_TITLE_STYLE`; `pixel` switches back to these cells). The font
+ * style (`drawFontTitle`) is canvas text, so the browser shapes the Gurmukhi, bold
  * white from `TITLE_FONT`, smooth and anti-aliased, the same width, centre,
  * timing, fade and shadow as the pixel letters. It uses whichever of those
  * fonts the machine has, so unlike the pixel letters it can look different on
@@ -259,6 +260,8 @@ export function drawTitle(context: TitleContext, layout: TitleLayout, opacity: n
 /** The two ways to letter the title: the baked pixel cells, or a font the browser shapes. */
 export type TitleStyle = 'pixel' | 'font';
 export const TITLE_STYLES: TitleStyle[] = ['pixel', 'font'];
+/** The style a fresh load opens in: the font; `pixel` stays one choice away. */
+export const DEFAULT_TITLE_STYLE: TitleStyle = 'font';
 
 /** The `font` style's stack, first found wins; bold, as the pixel cells were taken from. */
 export const TITLE_FONT =
