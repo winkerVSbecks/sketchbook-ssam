@@ -108,6 +108,15 @@ import { layerNames, LAYERS, paintSteps, startingLayers } from './layers';
 import type { LayerSwitches, PaintStep } from './layers';
 import { createOverlays, drawShadowLayer, plantGrowth } from './overlays';
 import type { Overlays } from './overlays';
+import {
+  coverageAt,
+  createMist,
+  createMistLayer,
+  MIST_DEFAULTS,
+  mistCellPixels,
+  mistCells,
+} from './mist';
+import type { MistParams } from './mist';
 import { createPanel } from './panel';
 import { chooseFarmsteads, withYards } from './pind';
 import { drawFarmsteads } from './pind-draw';
@@ -128,7 +137,14 @@ import {
   yardPatch,
 } from './patches';
 import type { Bounds, FillJob, FillWorkers, Patch, PatchHarvest } from './patches';
-import { fieldsPalette, overlayPalette, stubble, tractorTones, yardPlot } from './palette';
+import {
+  fieldsPalette,
+  mistTone,
+  overlayPalette,
+  stubble,
+  tractorTones,
+  yardPlot,
+} from './palette';
 import {
   DEFAULT_TITLE_STYLE,
   drawFontTitle,
@@ -238,6 +254,8 @@ interface DrawOptions {
    * picture already there: what moves when nothing else does.
    */
   tractorsOnly?: boolean;
+  /** Where the mist's clock is, 0 to 1, if it is on (`mist.ts`); left out, there is no mist. */
+  mistTurn?: number;
 }
 
 interface Scene {
@@ -263,6 +281,8 @@ function createScene(
   layers: LayerSwitches,
   /** The frame shown, in canvas units: read each time, as the format can change it. */
   frame: Pt,
+  /** The panel's mist settings, read each time it draws. */
+  mistParams: MistParams,
 ): Scene {
   const { context } = props;
   // The plan is laid on the square in every format, so a seed is the same land.
@@ -365,6 +385,22 @@ function createScene(
     shadow: overlayPalette.shadow,
   });
   let drewTractors = false;
+  const mist = createMist(seed);
+  const mistLayer = createMistLayer(mistTone.color, mistTone.alpha);
+  /** The mist over a view drawn at `origin`, its squares sized for `zoom`. */
+  const drawMist = (view: View, origin: Pt, zoom: number, turn: number) => {
+    const { pixelRatio, canvas } = props;
+    const level = mist.levelFor(coverageAt(mistParams.amount, turn));
+    const cell = mistCellPixels(zoom, pixelRatio);
+    const cells = mistCells(mist, level, turn, {
+      width: canvas.width,
+      height: canvas.height,
+      cell,
+      origin: { x: origin.x * pixelRatio, y: origin.y * pixelRatio },
+      scale: view.zoom * pixelRatio,
+    });
+    mistLayer(context, cells, cell);
+  };
 
   const load = (bounds: Bounds): Content => {
     const { x, y, w, h } = bounds;
@@ -393,10 +429,17 @@ function createScene(
     };
   };
 
-  const paint = ({ tiles, plots, roads }: Content, growth: number, zoom: number, time: number) => {
+  const paint = (
+    { tiles, plots, roads }: Content,
+    growth: number,
+    zoom: number,
+    time: number,
+    /** Lays the mist, if there is any. */
+    mistOver?: () => void,
+  ) => {
     const fit = lineFit(zoom);
     const plants = plantSize(zoom);
-    const steps = paintSteps(layers);
+    const steps = paintSteps(layers, { mist: mistOver !== undefined });
     const rigs = steps.some(({ draw }) => draw === 'tractors')
       ? rigsIn(plots, growth, time, plants)
       : [];
@@ -426,6 +469,9 @@ function createScene(
           return;
         case 'tractors':
           rigLayer.body(context, rigs, plants);
+          return;
+        case 'mist':
+          mistOver?.();
       }
     };
     steps.forEach(paintStep);
@@ -468,7 +514,15 @@ function createScene(
     draw: (
       growth,
       view,
-      { fitZoom = view.zoom, buildZoom = fitZoom, ahead, prepare, time = 0, tractorsOnly } = {},
+      {
+        fitZoom = view.zoom,
+        buildZoom = fitZoom,
+        ahead,
+        prepare,
+        time = 0,
+        tractorsOnly,
+        mistTurn,
+      } = {},
     ) => {
       const all = inView(view);
       const origin = originOf(view);
@@ -524,7 +578,13 @@ function createScene(
       context.fillRect(0, 0, frame.x, frame.y);
       context.translate(origin.x, origin.y);
       context.scale(view.zoom, view.zoom);
-      paint(shown, growth, fitZoom, time);
+      // The squares follow the zoom the lines are built for, so they change size
+      // when the lines do, not at every step of a glide's zoom.
+      const mistOver =
+        mistParams.mist && mistTurn !== undefined && !clips.length
+          ? () => drawMist(view, origin, buildZoom, mistTurn)
+          : undefined;
+      paint(shown, growth, fitZoom, time, mistOver);
       context.restore();
       return missing.length === 0;
     },
@@ -557,6 +617,8 @@ export const sketch = (props: SketchProps) => {
   };
   /** A video take's frame rate and size, from the panel's export folder (`take.ts`). */
   const exportOptions = { ...EXPORT_DEFAULTS };
+  /** The panel's mist: off at the start, so the picture is as it was. */
+  const mistParams: MistParams = { ...MIST_DEFAULTS };
   /** The glide on each zoom path: the same for every seed. */
   const glides = Object.fromEntries(
     Object.values(DRIFT_RANGES.zoomPath).map((path) => [path, createGlide(path)]),
@@ -607,6 +669,18 @@ export const sketch = (props: SketchProps) => {
     if (!scratchContext) throw new Error('no 2d context for the title');
     return (titleScratch = { canvas: scratchCanvas, context: scratchContext });
   };
+  /**
+   * Where the mist's burn-off is at `playhead`, 0 to 1: on the glide's loop
+   * while it glides, as the title is, so each loop (and a one-loop take) burns
+   * it off whole and the cut back to thick comes with the glide's own cut;
+   * otherwise on the run.
+   */
+  const mistTurnAt = (playhead: number) => {
+    if (!drift.drift || shownShot.move !== 'glide') return playhead;
+    const turn = driftLoops * playhead + driftPhase;
+    return turn - Math.floor(turn);
+  };
+
   /** The title over the frame at `playhead`, as faded in as it is; nothing outside the glide. */
   const drawTitleAt = (playhead: number) => {
     // Laid out at the pixel ratio drawn, which a take may change.
@@ -643,7 +717,7 @@ export const sketch = (props: SketchProps) => {
   };
 
   const workers = createFillWorkers(redraw);
-  let scene = createScene(props, params.seed, workers, layers, frame);
+  let scene = createScene(props, params.seed, workers, layers, frame, mistParams);
   scene.finish(view);
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
@@ -743,7 +817,7 @@ export const sketch = (props: SketchProps) => {
     params,
     onSeed: () => {
       panTo({ x: 0, y: 0 });
-      scene = createScene(props, params.seed, workers, layers, frame);
+      scene = createScene(props, params.seed, workers, layers, frame, mistParams);
       wander = createDrift(params.seed);
       restart();
     },
@@ -753,6 +827,7 @@ export const sketch = (props: SketchProps) => {
       labels: Object.fromEntries(layerNames().map((name) => [name, LAYERS[name].label])),
       onChange: redraw,
     },
+    mist: { params: mistParams, onChange: redraw },
     zoom: { view, ...ZOOM, onZoom: redraw },
     pan: {
       value: pan,
@@ -803,7 +878,7 @@ export const sketch = (props: SketchProps) => {
     const shown = shownView(playheadNow);
     const options = drift.drift ? driftDraw(playheadNow, shown) : {};
     scene.finish(shown, options.buildZoom ?? options.fitZoom ?? view.zoom);
-    scene.draw(1, shown, { ...options, time: playheadNow });
+    scene.draw(1, shown, { ...options, time: playheadNow, mistTurn: mistTurnAt(playheadNow) });
     drawBars();
     drawTitleAt(playheadNow);
     props.exportFrame();
@@ -881,7 +956,8 @@ export const sketch = (props: SketchProps) => {
     const playhead = runPlayheadAt(time);
     playheadNow = playhead;
     if (blend && blendShare(blend, playhead) >= 1) blend = null;
-    if (params.animate || drift.drift) {
+    // The mist moves and burns off, so with it on every frame is drawn.
+    if (params.animate || drift.drift || mistParams.mist) {
       // The grow-in takes `GROWN_SECONDS` of the 120 s run, then holds.
       const growth = params.animate ? growthAt(playhead) : 1;
       const shown = shownView(playhead);
@@ -890,7 +966,7 @@ export const sketch = (props: SketchProps) => {
       // workers': build what the frame shows here, at the zoom it calls for,
       // so no recorded frame has a plot missing or lines of another density.
       if (recording) scene.finish(shown, options.buildZoom ?? options.fitZoom ?? view.zoom);
-      scene.draw(growth, shown, { ...options, time: playhead });
+      scene.draw(growth, shown, { ...options, time: playhead, mistTurn: mistTurnAt(playhead) });
       drawBars();
       drawTitleAt(playhead);
     } else if (!settled) {

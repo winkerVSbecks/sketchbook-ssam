@@ -2,7 +2,8 @@
  * Control panel for the fields: the seed, a button for a new one, and whether
  * the picture grows in. A sketch that zooms and pans also gets a slider and a pad
  * to move the view with, and a button to reset it; one with layers gets a folder
- * of checkboxes to show and hide them, shut at the start; one with a camera gets a folder to set
+ * of checkboxes to show and hide them, shut at the start; one with mist gets a `mist` checkbox
+ * and a `mist amount` slider under it; one with a camera gets a folder to set
  * the view drifting (glide or wander), a `title` checkbox while it glides
  * if the camera has a title (and beside it a `title style` choice if it has
  * styles), and a `widescreen` checkbox if it has bars. One with video export
@@ -31,6 +32,8 @@ interface PanelConfig {
   pan?: PanControl;
   /** Left out, the panel has no layers folder. */
   layers?: LayerControl;
+  /** Left out, the panel has no mist controls. */
+  mist?: MistControl;
   /** Left out, the panel has no camera folder. */
   camera?: CameraControl;
   /** Left out, the panel has no export folder. */
@@ -93,6 +96,13 @@ interface CameraControl {
   onChange: () => void;
 }
 
+/** Morning mist: on or off, and how much of the land it covers. */
+interface MistControl {
+  /** The checkbox and the slider write to this object. */
+  params: { mist: boolean; amount: number };
+  onChange: () => void;
+}
+
 interface LayerControl {
   /** One checkbox each, in this order. The checkboxes write to this object. */
   shown: Record<string, boolean>;
@@ -136,6 +146,7 @@ export function createPanel({
   zoom,
   pan,
   layers,
+  mist,
   camera,
   export: exportControl,
   format,
@@ -232,6 +243,13 @@ export function createPanel({
         .addBinding(layers.shown, name, { label: layers.labels?.[name] ?? name })
         .on('change', layers.onChange),
     );
+  }
+
+  if (mist) {
+    pane.addBinding(mist.params, 'mist', { label: 'mist' }).on('change', mist.onChange);
+    pane
+      .addBinding(mist.params, 'amount', { label: 'mist amount', min: 0, max: 1, step: 0.01 })
+      .on('change', mist.onChange);
   }
 
   let refreshCamera = () => {};
