@@ -2,7 +2,7 @@
  * Control panel for the fields: the seed, a button for a new one, and whether
  * the picture grows in. A sketch that zooms and pans also gets a slider and a pad
  * to move the view with, and a button to reset it; one with layers gets a folder
- * of checkboxes to show and hide them; one with a camera gets a folder to set
+ * of checkboxes to show and hide them, shut at the start; one with a camera gets a folder to set
  * the view drifting (glide or wander), and a `title` checkbox while it glides
  * if the camera has a title. It is a page element over the
  * canvas, so no export shows it.
@@ -171,7 +171,8 @@ export function createPanel({
   }
 
   if (layers) {
-    const folder = pane.addFolder({ title: 'layers' });
+    // Shut at the start, so the camera folder below is in reach; open it to switch layers.
+    const folder = pane.addFolder({ title: 'layers', expanded: false });
     Object.keys(layers.shown).forEach((name) =>
       folder
         .addBinding(layers.shown, name, { label: layers.labels?.[name] ?? name })
