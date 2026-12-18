@@ -93,6 +93,7 @@ import {
   plotPatches,
   roadPatches,
   SPECKLED_SHARE,
+  straighten,
   textureOf,
   yardPatch,
 } from '../src/sketches/punjab-fields/patches';
@@ -3752,6 +3753,73 @@ test('the same seed places the same tractors; other seeds place others', () => {
     [...scenes.values()].map(({ tractors }) => tractors.map(({ key }) => key).join('|')),
   );
   assert.ok(keys.size > TRACTOR_SEEDS.length / 2);
+});
+
+/** A tractor's plot filled with straight rows at a zoom, as the scene builds it. */
+const rowsAt = (patch: Patch, zoom = 1) =>
+  buildFill({ ...patch.fitAt(lineFit(zoom).spacing).spec, straight: true } as FillSpec);
+/** Every tractor of every scene, with its plot. */
+const everyTractor = () =>
+  [...scenes].flatMap(([seed, { tractors, patchOf }]) =>
+    tractors.map((tractor) => ({ seed, tractor, patch: patchOf(tractor) })),
+  );
+const ZOOM_STAGES = [ZOOM.min, 0.5, 1, 2];
+
+test("a tractor's plot is straight rows along its long side, at the spacing, width and colours it would have", () => {
+  everyTractor().forEach(({ seed, patch }) => {
+    for (const zoom of ZOOM_STAGES) {
+      const { spec } = patch.fitAt(lineFit(zoom).spacing);
+      if (spec.kind === 'road') throw new Error('a plot');
+      const [nalee, rows] = [buildFill(spec), rowsAt(patch, zoom)];
+      assert.equal(rows.weight, nalee.weight, seed);
+      assert.equal(rows.step, nalee.step, seed);
+      const alongX = patch.w >= patch.h;
+      const [alongCount, acrossCount] = alongX
+        ? [spec.columns, spec.rows]
+        : [spec.rows, spec.columns];
+      const [alongStep, acrossStep] = alongX
+        ? [spec.w / spec.columns, spec.h / spec.rows]
+        : [spec.h / spec.rows, spec.w / spec.columns];
+      assert.equal(rows.lines.length, acrossCount - 1, `${seed} zoom ${zoom}`);
+      const acrosses = rows.lines.map(({ points }) => {
+        assert.equal(points.length, 4);
+        const [a0, c0, a1, c1] = alongX ? points : [points[1], points[0], points[3], points[2]];
+        // Straight, along the long side, from the first inside node to the last.
+        assert.equal(c0, c1);
+        assert.ok(Math.abs(Math.min(a0, a1) - alongStep) < 1e-9);
+        assert.ok(Math.abs(Math.max(a0, a1) - (alongCount - 1) * alongStep) < 1e-9);
+        return c0;
+      });
+      const sorted = [...acrosses].sort((a, b) => a - b);
+      sorted.forEach((c, i) => assert.ok(Math.abs(c - (i + 1) * acrossStep) < 1e-9));
+      // The colours of the plot's own lines, and its blossoms if it has them.
+      const colors = new Set(spec.colors);
+      rows.lines.forEach(({ color }) => assert.ok(colors.has(color)));
+      assert.equal(!!rows.blossoms?.length, !!spec.blossoms);
+    }
+  });
+});
+
+test('straightening a plot leaves every other plot as it was', () => {
+  const tile = createLand({
+    seed: 'punjab',
+    cols: COLS,
+    rows: ROWS,
+    plantingDensity: 0.06,
+  }).tilesIn(WIDE)[0];
+  const [plain, changed] = [0, 1].map(() => plotPatches(tile, lattice.toWorld, fieldsPalette()));
+  const crop = changed.findIndex(({ kind }) => kind === 'crop');
+  straighten(changed[crop]);
+  changed.forEach((patch, i) => {
+    for (const spacing of [lineFit(ZOOM.min).spacing, 1, lineFit(2).spacing]) {
+      const [before, after] = [plain[i].fitAt(spacing).spec, patch.fitAt(spacing).spec];
+      if (i === crop) assert.deepEqual(after, { ...before, straight: true });
+      else assert.deepEqual(after, before);
+    }
+  });
+  // A plot without `straight` is filled by Nalee exactly as it was.
+  const spec = plain[crop].fitAt(1).spec;
+  assert.deepEqual(buildFill({ ...spec, straight: false } as FillSpec), buildFill(spec));
 });
 
 test('a route drives only along the lines, hopping at most a few lines between them, harvesting each stretch once', () => {

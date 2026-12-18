@@ -46,6 +46,11 @@ interface PlotFillSpec {
   tints?: Tint[];
   /** A light band along one long edge, with flecks along it and in a few rows inside. */
   edge?: Edge;
+  /**
+   * Straight rows along the long side, one on every step across, in place of
+   * Nalee's lines: the plot a tractor works (`tractor.ts`).
+   */
+  straight?: boolean;
 }
 
 /** A side of a plot: top and bottom run along x, left and right along y. */
@@ -265,6 +270,7 @@ function buildPlot({
   speckle,
   tints,
   edge,
+  straight,
 }: PlotFillSpec): Fill {
   const area: LatticeRect = { x: 0, y: 0, w: columns, h: rows };
   const inside = clipDomain(makeDomain([area.w, area.h], onLattice), plotPolygon(area));
@@ -276,19 +282,11 @@ function buildPlot({
   const flat = Random.chance(WALKERS[kind].flat);
   const nodesPerWalker = Random.range(...WALKERS[kind].nodesPerWalker);
 
-  const paths = walk(nodes, colors, {
-    resolution: [area.w, area.h],
-    walkerCount: Math.max(1, Math.round(nodes.length / nodesPerWalker)),
-    flat,
-  });
-  const along: Coord = area.w >= area.h ? { x: 1, y: 0 } : { x: 0, y: 1 };
-  const closed = paths.map(({ color, path }) => ({
-    color,
-    path: kind === 'earth' ? closeBreaks(path, along) : path,
-  }));
   const [stepX, stepY] = [w / columns, h / rows];
   const step = Math.min(stepX, stepY);
-  const plain = toLines(closed, stepX, stepY);
+  const plain = straight
+    ? toLines(straightRows(area, colors), stepX, stepY)
+    : walkPlot(kind, nodes, colors, area, nodesPerWalker, flat, stepX, stepY);
   const tinted = tints ? tintLines(plain, tints) : plain;
   if (edge) {
     const band = edgeBand(edge, w, h, stepX, stepY);
@@ -308,6 +306,44 @@ function buildPlot({
     lines,
     blossoms: blossomsAlong(lines, step, blossoms, `${seed}/blossoms`, speckle),
   };
+}
+
+/** A plot's lines as Nalee's walkers leave them on its nodes. */
+function walkPlot(
+  kind: PlotKind,
+  nodes: Node[],
+  colors: string[],
+  area: LatticeRect,
+  nodesPerWalker: number,
+  flat: boolean,
+  stepX: number,
+  stepY: number,
+): FillLine[] {
+  const paths = walk(nodes, colors, {
+    resolution: [area.w, area.h],
+    walkerCount: Math.max(1, Math.round(nodes.length / nodesPerWalker)),
+    flat,
+  });
+  const along: Coord = area.w >= area.h ? { x: 1, y: 0 } : { x: 0, y: 1 };
+  const closed = paths.map(({ color, path }) => ({
+    color,
+    path: kind === 'earth' ? closeBreaks(path, along) : path,
+  }));
+  return toLines(closed, stepX, stepY);
+}
+
+/**
+ * One straight row on every inside step across a plot's lattice, along its
+ * long side from the first inside node to the last, as Nalee's lines run, each
+ * of a colour picked from `colors`.
+ */
+function straightRows({ w, h }: LatticeRect, colors: string[]): WalkedPath[] {
+  const alongX = w >= h;
+  const [along, across] = alongX ? [w, h] : [h, w];
+  return Array.from({ length: across - 1 }, (_, i) => {
+    const ends = [1, along - 1].map((a) => (alongX ? { x: a, y: i + 1 } : { x: i + 1, y: a }));
+    return { color: Random.pick(colors), path: ends };
+  });
 }
 
 /**

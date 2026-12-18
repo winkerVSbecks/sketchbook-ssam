@@ -342,8 +342,31 @@ function bordersOpen(plot: Plot, side: Side, { plots, ways }: FieldLayout) {
  * Filling patches
  */
 
+/** Whether a plot's spec fills it with straight rows. */
+const isStraight = (spec: FillSpec) => spec.kind !== 'road' && !!spec.straight;
+
 /** Whether two specs of one patch give the same lines. */
-const sameLines = (a: FillSpec, b: FillSpec) => a.columns === b.columns && a.rows === b.rows;
+const sameLines = (a: FillSpec, b: FillSpec) =>
+  a.columns === b.columns && a.rows === b.rows && isStraight(a) === isStraight(b);
+
+/**
+ * Fills a plot with straight rows along its long side from now on, at every
+ * spacing, in place of Nalee's lines (`straight` in `fills.ts`): a tractor
+ * works it. Any lines it had are dropped, so it is best done before it is
+ * first drawn.
+ */
+export function straighten(patch: Patch) {
+  const fitAt = patch.fitAt;
+  patch.fitAt = (spacing) => {
+    const fit = fitAt(spacing);
+    return fit.spec.kind === 'road' ? fit : { ...fit, spec: { ...fit.spec, straight: true } };
+  };
+  patch.wanted = patch.fitAt(patch.wantedSpacing);
+  patch.fill = undefined;
+  patch.spare = undefined;
+  patch.ahead = undefined;
+  patch.aheadSpacing = undefined;
+}
 
 const isBuilt = ({ fill, wanted }: Patch) => !!fill && sameLines(fill.spec, wanted.spec);
 
