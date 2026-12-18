@@ -4602,9 +4602,8 @@ const litShare = (seed: string, amount: number, turn: number, frame: MistFrame) 
   return count / (cols * rows);
 };
 
-test('mist is off at the start, so the picture is as it was', () => {
-  assert.equal(MIST_DEFAULTS.mist, false);
-  assert.ok(MIST_DEFAULTS.amount > 0 && MIST_DEFAULTS.amount <= 1);
+test('mist is on at the start, at amount 0.15', () => {
+  assert.deepEqual(MIST_DEFAULTS, { mist: true, amount: 0.15 });
 });
 
 test('mist: with it off the paint steps are exactly as before; on, it lies after the shadows, under all that stands', () => {

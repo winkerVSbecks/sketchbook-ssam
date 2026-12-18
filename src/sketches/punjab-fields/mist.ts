@@ -51,8 +51,8 @@ export interface MistParams {
   amount: number;
 }
 
-/** Off at the start, so the picture is as it was until it is turned on. */
-export const MIST_DEFAULTS: MistParams = { mist: false, amount: 0.5 };
+/** On at the start, a light mist over 0.15 of the land. */
+export const MIST_DEFAULTS: MistParams = { mist: true, amount: 0.15 };
 
 export interface Mist {
   /** The density, 0 to 1, at a land point at a turn of the clock. */

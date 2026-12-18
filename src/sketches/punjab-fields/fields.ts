@@ -617,7 +617,7 @@ export const sketch = (props: SketchProps) => {
   };
   /** A video take's frame rate and size, from the panel's export folder (`take.ts`). */
   const exportOptions = { ...EXPORT_DEFAULTS };
-  /** The panel's mist: off at the start, so the picture is as it was. */
+  /** The panel's mist: on at the start, at amount 0.15. */
   const mistParams: MistParams = { ...MIST_DEFAULTS };
   /** The glide on each zoom path: the same for every seed. */
   const glides = Object.fromEntries(
