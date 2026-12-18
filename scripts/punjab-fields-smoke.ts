@@ -76,6 +76,7 @@ import {
   patchyPlot,
   speckledPlot,
   stubble,
+  tractorTones,
   yardPlot,
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
@@ -3888,6 +3889,24 @@ test('every blossom knows the line it is on', () => {
       assert.ok(distanceToLine(at, fill.lines[line].points) <= 0.2 * Math.SQRT2 * fill.step + 1e-6);
     });
   });
+});
+
+test("the tractor is in Varun's colours: red body, white canopy, dark wheels", () => {
+  const { body, canopy, tyres } = tractorTones;
+  assert.equal(body.top, '#E13444');
+  // The two other reds are his too, darker for the shaded side, lighter for the lit.
+  assert.equal(body.shade, '#6A1C24');
+  assert.equal(body.lit, '#E06267');
+  assert.equal(canopy.top, '#F7F1ED');
+  assert.equal(tyres.top, '#222422');
+  // The mixed tones keep their part's look: the canopy pale, the wheels dark, lit over shade.
+  const l = (hex: string) => oklch(hex)!.l;
+  [canopy, tyres].forEach(({ top, lit, shade }) => {
+    assert.ok(l(lit) > l(shade), `${lit} is lighter than ${shade}`);
+    assert.notEqual(lit, top);
+  });
+  assert.ok(l(canopy.shade) > 0.7);
+  assert.ok(l(tyres.lit) < 0.4);
 });
 
 test('the tractor tows nothing, and faces the way it drives', () => {

@@ -78,7 +78,24 @@ const PIND = {
 } as const;
 // --- end of Varun's farmstead colours ---
 
-/** Derived: not one of Varun's 18, but mixed from them. */
+// --- Varun's tractor colours (2026-12-18) ---
+/**
+ * The tractor's own colours (`tractor-draw.ts`): a red body, a white canopy
+ * and dark wheels. The two other reds are Varun's too, for where the body
+ * needs a second or third: a darker one for its shaded side, a lighter one
+ * for its lit side. The canopy's and the wheels' other tones are mixed
+ * (`DERIVED`).
+ */
+const TRACTOR = {
+  body: '#E13444',
+  bodyShade: '#6A1C24',
+  bodyLit: '#E06267',
+  canopy: '#F7F1ED',
+  wheels: '#222422',
+} as const;
+// --- end of Varun's tractor colours ---
+
+/** Derived: not one of Varun's colours, but mixed from them. */
 const DERIVED = {
   /** Road earth, 35% of the way from Asphalt to Woodgrain in OKLab: #3f2710. */
   roadEarth: formatHex(interpolate([OK.asphalt, OK.woodgrain], 'oklab')(0.35)),
@@ -91,6 +108,14 @@ const DERIVED = {
   hay: formatHex(interpolate([OK.vinaigrette, OK.caramelEssence], 'oklab')(0.5)),
   /** Shaded brick, halfway from Mars to Graphite in OKLab: brick walls' shade, the compound wall's side. */
   brickShade: formatHex(interpolate([PIND.mars, PIND.graphite], 'oklab')(0.5)),
+  /** The canopy's lit side, a tenth of the way from its white to Graphite in OKLab. */
+  canopyLit: formatHex(interpolate([TRACTOR.canopy, PIND.graphite], 'oklab')(0.1)),
+  /** The canopy's shaded side, 30% of the way from its white to Graphite in OKLab. */
+  canopyShade: formatHex(interpolate([TRACTOR.canopy, PIND.graphite], 'oklab')(0.3)),
+  /** The wheels' lit side, 15% of the way from their black to the canopy white in OKLab. */
+  wheelsLit: formatHex(interpolate([TRACTOR.wheels, TRACTOR.canopy], 'oklab')(0.15)),
+  /** The wheels' shaded side, halfway from their black to Asphalt in OKLab. */
+  wheelsShade: formatHex(interpolate([TRACTOR.wheels, OK.asphalt], 'oklab')(0.5)),
 };
 
 export interface PlotColors {
@@ -239,7 +264,8 @@ export const fieldsPalette = (): FieldPalette => ({
 
 /**
  * A tractor (`tractor-draw.ts`), each part in three tones as the blocks have
- * them: a red body, a white canopy and dark tyres.
+ * them, Varun's tractor colours on top: a red body, a white canopy and dark
+ * tyres.
  */
 export interface TractorTones {
   body: Tones;
@@ -251,10 +277,9 @@ export interface TractorTones {
 export const stubble: string[] = [OK.caramelEssence, DERIVED.straw];
 
 export const tractorTones: TractorTones = {
-  // Mars as the brick buildings have it: the reddest of Varun's colours.
-  body: { top: PIND.mars, lit: PIND.mars, shade: DERIVED.brickShade },
-  canopy: { top: OK.magnoliaPetal, lit: OK.vinaigrette, shade: OK.creamedCaramel },
-  tyres: { top: PIND.graphite, lit: PIND.noirMystique, shade: OK.asphalt },
+  body: { top: TRACTOR.body, lit: TRACTOR.bodyLit, shade: TRACTOR.bodyShade },
+  canopy: { top: TRACTOR.canopy, lit: DERIVED.canopyLit, shade: DERIVED.canopyShade },
+  tyres: { top: TRACTOR.wheels, lit: DERIVED.wheelsLit, shade: DERIVED.wheelsShade },
 };
 
 export interface OverlayPalette {
