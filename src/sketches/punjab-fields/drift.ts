@@ -38,7 +38,7 @@ export const DRIFT_DEFAULTS: DriftParams = {
   drift: false,
   panAmount: 1 / 3,
   zoomAmount: 0.2,
-  loopSeconds: 40,
+  loopSeconds: 120,
 };
 
 /** The panel's ranges. Every loop length divides `RUN_SECONDS` exactly. */
