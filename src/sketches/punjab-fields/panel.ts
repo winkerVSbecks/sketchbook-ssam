@@ -6,8 +6,10 @@
  * the view drifting (glide or wander), a `title` checkbox while it glides
  * if the camera has a title (and beside it a `title style` choice if it has
  * styles), and a `widescreen` checkbox if it has bars. One with video export
- * options gets an `export` folder: frames a second and size. It is a page element over the
- * canvas, so no export shows it.
+ * options gets an `export` folder: frames a second and size. One with formats gets a
+ * `format` choice under `animate`: the widescreen checkbox shows only in the formats
+ * that have bars, and the export folder's size is labelled in the format's pixels. It is a
+ * page element over the canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
@@ -33,6 +35,21 @@ interface PanelConfig {
   camera?: CameraControl;
   /** Left out, the panel has no export folder. */
   export?: ExportControl;
+  /** Left out, the panel has no format choice. */
+  format?: FormatControl;
+}
+
+/** The frame the picture is shown in, and what changes with it. */
+interface FormatControl {
+  /** The choice writes to this object. */
+  params: { format: string };
+  /** The choices of format. */
+  options: string[];
+  /** The formats in which the camera folder's widescreen checkbox shows; all if left out. */
+  widescreen?: string[];
+  /** The export folder's label for a size in a format; the bare number if left out. */
+  sizeLabel?: (format: string, size: number) => string;
+  onChange: () => void;
 }
 
 /** A video take's frame rate and size, read when it starts. */
@@ -121,6 +138,7 @@ export function createPanel({
   layers,
   camera,
   export: exportControl,
+  format,
 }: PanelConfig): Panel {
   const container = document.createElement('div');
   Object.assign(container.style, {
@@ -145,6 +163,19 @@ export function createPanel({
     seedField.refresh();
   });
   pane.addBinding(params, 'animate', { label: 'animate' }).on('change', onAnimate);
+  /** Shows and hides what depends on the format; set once the folders are made. */
+  let showFormat = () => {};
+  if (format) {
+    pane
+      .addBinding(format.params, 'format', {
+        label: 'format',
+        options: Object.fromEntries(format.options.map((f) => [f, f])),
+      })
+      .on('change', () => {
+        showFormat();
+        format.onChange();
+      });
+  }
 
   // The zoom and pan controls round to their steps, and write back what they round.
   // They work on copies, so a gesture's finer values stay as they are.
@@ -204,6 +235,7 @@ export function createPanel({
   }
 
   let refreshCamera = () => {};
+  let widescreenField: any = null;
   if (camera) {
     const folder = pane.addFolder({ title: 'camera' });
     const { params: drift } = camera;
@@ -265,7 +297,8 @@ export function createPanel({
       })
       .on('change', onChange);
     if (drift.widescreen !== undefined) {
-      folder.addBinding(drift, 'widescreen', { label: 'widescreen' }).on('change', onChange);
+      widescreenField = folder.addBinding(drift, 'widescreen', { label: 'widescreen' });
+      widescreenField.on('change', onChange);
     }
   }
 
@@ -273,10 +306,44 @@ export function createPanel({
     // Nothing to redraw: a take reads these when it starts.
     const folder = pane.addFolder({ title: 'export' });
     const { params: options } = exportControl;
-    const choices = (values: number[]) => Object.fromEntries(values.map((v) => [`${v}`, v]));
+    const choices = (values: number[], label = (v: number) => `${v}`) =>
+      Object.fromEntries(values.map((v) => [label(v), v]));
     folder.addBinding(options, 'fps', { label: 'fps', options: choices(exportControl.fps) });
-    folder.addBinding(options, 'size', { label: 'size', options: choices(exportControl.size) });
+    const { sizeLabel } = format ?? {};
+    if (format && sizeLabel) {
+      // One size choice a format, each labelled in its pixels; only the format's shows.
+      const sizeFields = format.options.map((f) => {
+        const field = folder.addBinding(options, 'size', {
+          label: 'size',
+          options: choices(exportControl.size, (size) => sizeLabel(f, size)),
+        });
+        return { format: f, field };
+      });
+      sizeFields.forEach(({ field }) =>
+        field.on('change', () => sizeFields.forEach(({ field: other }) => refresh(other))),
+      );
+      const showSize = () =>
+        sizeFields.forEach(({ format: f, field }) => (field.hidden = f !== format.params.format));
+      const before = showFormat;
+      showFormat = () => {
+        before();
+        showSize();
+      };
+    } else {
+      folder.addBinding(options, 'size', { label: 'size', options: choices(exportControl.size) });
+    }
   }
+
+  if (format && widescreenField) {
+    const before = showFormat;
+    showFormat = () => {
+      before();
+      widescreenField.hidden = !(format.widescreen ?? format.options).includes(
+        format.params.format,
+      );
+    };
+  }
+  showFormat();
 
   const remove = () => {
     pane.dispose();

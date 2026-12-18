@@ -9,7 +9,7 @@
  * the grow-in's one clock (`patches.ts` drawn on a recording stand-in context),
  * the layers the panel shows and hides (`layers.ts`, and the textures on the same stand-in),
  * the camera drift's noise loop (`drift.ts`), the glide's pixel title (`title.ts`),
- * and the widescreen bars (`widescreen.ts`).
+ * the widescreen bars (`widescreen.ts`), and the square and reel frames (`format.ts`).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -28,7 +28,7 @@ import {
   roadStretches,
 } from '../src/sketches/punjab-fields/fills';
 import type { Fill, FillSpec } from '../src/sketches/punjab-fields/fills';
-import { attachGestures } from '../src/sketches/punjab-fields/gestures';
+import { attachGestures, landAt } from '../src/sketches/punjab-fields/gestures';
 import type { View } from '../src/sketches/punjab-fields/gestures';
 import {
   layerNames,
@@ -37,7 +37,19 @@ import {
   startingLayers,
 } from '../src/sketches/punjab-fields/layers';
 import type { LayerName, PaintStep } from '../src/sketches/punjab-fields/layers';
-import { createLand } from '../src/sketches/punjab-fields/land';
+import {
+  DEFAULT_FORMAT,
+  exportPixels,
+  FORMATS,
+  FRAME_SIZES,
+  hasWidescreen,
+  LAND,
+  sizeLabel,
+  viewOrigin,
+  visibleBounds,
+} from '../src/sketches/punjab-fields/format';
+import type { FrameBounds } from '../src/sketches/punjab-fields/format';
+import { createLand, MAX_TILES } from '../src/sketches/punjab-fields/land';
 import type { Land, LandTile } from '../src/sketches/punjab-fields/land';
 import {
   createFieldLayout,
@@ -696,7 +708,7 @@ test('a tile and its fills are the same whichever way it was reached, even once 
   assert.deepEqual(wandered, direct);
 
   // Far enough to push it out.
-  for (let i = 1; i <= 100; i++) land.tilesIn(around(farX, farY + i * ROWS));
+  for (let i = 1; i <= MAX_TILES; i++) land.tilesIn(around(farX, farY + i * ROWS));
   const back = tileAt(land);
   assert.notEqual(back, wandered, 'it was dropped');
   assert.deepEqual(back, direct);
@@ -3472,8 +3484,8 @@ test('every cell is drawn at any opacity above 0, all at that one opacity, no pi
 });
 
 /** One frame of the `font` style on stand-in contexts: what it set and drew. */
-const fontTitleFrame = (pixelRatio: number, opacity: number) => {
-  const layout = titleLayout(1080, 1080, pixelRatio);
+const fontTitleFrame = (pixelRatio: number, opacity: number, frame = { x: 1080, y: 1080 }) => {
+  const layout = titleLayout(frame.x, frame.y, pixelRatio);
   const texts: { text: string; x: number; y: number; font: string; fill: unknown }[] = [];
   const images: { alpha: number; r: number[] }[] = [];
   // Ink as wide as the font size times 5, as far above the baseline as below,
@@ -4293,6 +4305,254 @@ test('the tractor tows nothing, and faces the way it drives', () => {
       }
     }
   });
+});
+
+console.log('format');
+
+/** The sketch's view maths before the formats (7034c32), for the square to be held to. */
+const oldOrigin = ({ pan, zoom }: View) => ({
+  x: (CANVAS / 2) * (1 - zoom) - pan.x * zoom,
+  y: (CANVAS / 2) * (1 - zoom) - pan.y * zoom,
+});
+const FORMAT_VIEWS: View[] = [0.25, 0.37, 0.5, 1, 1.43, 2].flatMap((zoom) =>
+  [
+    { x: 0, y: 0 },
+    { x: 123.25, y: -987.5 },
+    { x: -2160, y: 2160 },
+    { x: 0.1, y: 1.3 },
+  ].map((pan) => ({ pan, zoom })),
+);
+const inside = (a: FrameBounds, b: FrameBounds) =>
+  a.x >= b.x - 1e-9 &&
+  a.y >= b.y - 1e-9 &&
+  a.x + a.w <= b.x + b.w + 1e-9 &&
+  a.y + a.h <= b.y + b.h + 1e-9;
+
+test('formats: square by default at 1080 × 1080, reel 1080 × 1920; the land is the square', () => {
+  assert.equal(DEFAULT_FORMAT, 'square');
+  assert.deepEqual(FORMATS, ['square', 'reel']);
+  assert.deepEqual(FRAME_SIZES.square, { x: 1080, y: 1080 });
+  assert.deepEqual(FRAME_SIZES.reel, { x: 1080, y: 1920 });
+  assert.equal(FRAME_SIZES.reel.y / FRAME_SIZES.reel.x, 16 / 9);
+  assert.deepEqual(LAND, { x: CANVAS, y: CANVAS });
+});
+
+test('in the square the origin and the bounds drawn are exactly as before the formats', () => {
+  for (const view of FORMAT_VIEWS) {
+    const before = oldOrigin(view);
+    assert.deepEqual(viewOrigin(view, FRAME_SIZES.square), before);
+    for (const margin of [0, 400]) {
+      assert.deepEqual(visibleBounds(view, FRAME_SIZES.square, margin), {
+        x: -before.x / view.zoom - margin,
+        y: -before.y / view.zoom - margin,
+        w: CANVAS / view.zoom + 2 * margin,
+        h: CANVAS / view.zoom + 2 * margin,
+      });
+    }
+  }
+});
+
+test("the reel shows the square's land and more above and below, same centre, same scale", () => {
+  for (const view of FORMAT_VIEWS) {
+    for (const margin of [0, 400]) {
+      const square = visibleBounds(view, FRAME_SIZES.square, margin);
+      const reel = visibleBounds(view, FRAME_SIZES.reel, margin);
+      assert.ok(inside(square, reel));
+      // As wide: no letterbox, nothing stretched; taller by the extra 840 units at this zoom.
+      assert.ok(Math.abs(reel.x - square.x) < 1e-9 && Math.abs(reel.w - square.w) < 1e-9);
+      assert.ok(Math.abs(reel.h - square.h - 840 / view.zoom) < 1e-9);
+      // Centred on the same land.
+      const middle = (b: FrameBounds) => [b.x + b.w / 2, b.y + b.h / 2];
+      const [a, b] = [middle(square), middle(reel)];
+      assert.ok(Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9);
+      assert.ok(Math.abs(b[0] - (CANVAS / 2 + view.pan.x)) < 1e-9);
+      assert.ok(Math.abs(b[1] - (CANVAS / 2 + view.pan.y)) < 1e-9);
+    }
+    // A point of land lands on the reel's canvas 420 units lower than on the square's.
+    const [o, r] = [viewOrigin(view, FRAME_SIZES.square), viewOrigin(view, FRAME_SIZES.reel)];
+    assert.ok(Math.abs(o.x - r.x) < 1e-9 && Math.abs(r.y - o.y - 420) < 1e-9);
+  }
+});
+
+test("the gestures' maths meets the frame's: the land under a point of the reel is the land drawn there", () => {
+  const frame = FRAME_SIZES.reel;
+  const middle = { x: frame.x / 2, y: frame.y / 2 };
+  for (const view of FORMAT_VIEWS) {
+    const origin = viewOrigin(view, frame);
+    for (const at of [
+      { x: 0, y: 0 },
+      { x: 1080, y: 1920 },
+      { x: 300, y: 1500 },
+    ]) {
+      const land = landAt(view, at, middle);
+      // `landAt` measures as the pan does, from the land's middle.
+      assert.ok(Math.abs(CANVAS / 2 + land.x - (at.x - origin.x) / view.zoom) < 1e-9);
+      assert.ok(Math.abs(CANVAS / 2 + land.y - (at.y - origin.y) / view.zoom) < 1e-9);
+    }
+  }
+});
+
+/** Lattice for the land's tiles, as the sketch has it. */
+const formatLattice = createTiltedLattice({ width: CANVAS, height: CANVAS, cell: 4, tilt: TILT });
+/** Every tile a canvas rectangle reaches, plants' reach and all, as the sketch loads them. */
+const tilesFor = (land: Land, { x, y, w, h }: FrameBounds) => {
+  const [ox, oy] = formatLattice.toWorld(0, 0);
+  const toLattice = (px: number, py: number) => {
+    const [u, v] = [(px - ox) / 4, (py - oy) / 4];
+    return [u * Math.cos(TILT) + v * Math.sin(TILT), v * Math.cos(TILT) - u * Math.sin(TILT)];
+  };
+  const corners = [
+    toLattice(x, y),
+    toLattice(x + w, y),
+    toLattice(x, y + h),
+    toLattice(x + w, y + h),
+  ];
+  const [us, vs] = [corners.map((c) => c[0]), corners.map((c) => c[1])];
+  const reach = 16;
+  return land.tilesIn({
+    x: Math.min(...us) - reach,
+    y: Math.min(...vs) - reach,
+    w: Math.max(...us) - Math.min(...us) + 2 * reach,
+    h: Math.max(...vs) - Math.min(...vs) + 2 * reach,
+  });
+};
+
+test('the land keeps every tile a reel zoomed all the way out takes in, with the land built ahead', () => {
+  const land = createLand({
+    seed: 'punjab',
+    cols: formatLattice.cols,
+    rows: formatLattice.rows,
+    plantingDensity: 0.06,
+  });
+  let most = 0;
+  for (const format of FORMATS) {
+    for (const y of [0, -700, -1500, -2160, 2160]) {
+      for (const x of [0, 2160]) {
+        const view = { pan: { x, y }, zoom: ZOOM.min };
+        const soon = { pan: { x, y: y - 800 }, zoom: ZOOM.min };
+        const seeds = new Set(
+          [view, soon].flatMap((v) =>
+            tilesFor(land, visibleBounds(v, FRAME_SIZES[format], 400)).map((t) => t.seed),
+          ),
+        );
+        most = Math.max(most, seeds.size);
+      }
+    }
+  }
+  assert.ok(most <= MAX_TILES * 0.6, `${most} tiles at once against ${MAX_TILES} kept`);
+});
+
+// The glide as `fields.ts` builds for it (`READY_MARGIN`, `GLIDE_AHEAD_SECONDS`):
+// each frame asks for the lines of the land in its view and 400 units round
+// it at its zoom's stage, and of the view 4 s on, at that view's stage (kept
+// spare when it is another stage). Land that comes into the frame must have
+// been asked for at its stage a second or more before.
+const READY_MARGIN = 400;
+const GLIDE_AHEAD = 4;
+
+test('in both formats the glide never shows land whose lines were not asked for a second before', () => {
+  const { createGlide: glideOn, driftedView: drifted, glideStage: stageOf } = driftModule;
+  const perSecond = 8;
+  for (const format of FORMATS) {
+    const frame = FRAME_SIZES[format];
+    for (const path of PATHS) {
+      for (const loopSeconds of [120, 40, 10]) {
+        const glide = glideOn(path);
+        const loops = driftModule.loopsPerRun(loopSeconds);
+        const at = (seconds: number) =>
+          drifted(origin, glide(seconds / RUN_SECONDS, loops, 0), DRIFT_DEFAULTS, driftLimits);
+        type Ask = { bounds: FrameBounds; stage: number; time: number };
+        const asks: Ask[] = [];
+        const steps = 2 * loopSeconds * perSecond;
+        for (let i = 0; i < steps; i++) {
+          const time = i / perSecond;
+          const shown = at(time);
+          const stage = stageOf(shown.zoom);
+          const soon = at(time + GLIDE_AHEAD);
+          asks.push({ bounds: visibleBounds(shown, frame, READY_MARGIN), stage, time });
+          asks.push({
+            bounds: visibleBounds(soon, frame, READY_MARGIN),
+            stage: stageOf(soon.zoom),
+            time,
+          });
+          // Checked over the second loop, once the first has built ahead into it.
+          if (time < loopSeconds) continue;
+          const bounds = visibleBounds(shown, frame);
+          const earlier = asks.filter(
+            (ask) => ask.stage === stage && ask.time <= time - 1 && ask.time >= time - 8,
+          );
+          for (let gx = 0; gx <= 8; gx++) {
+            for (let gy = 0; gy <= 8; gy++) {
+              const [px, py] = [bounds.x + (gx / 8) * bounds.w, bounds.y + (gy / 8) * bounds.h];
+              const asked = earlier.some(
+                ({ bounds: b }) => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h,
+              );
+              assert.ok(asked, `${format} ${path} ${loopSeconds} s at ${time} s, ${gx},${gy}`);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("in the reel the title is the square's size, centred in the tall frame, well inside its width", () => {
+  for (const pixelRatio of [1, 2, 3.84 / 1.92, 2160 / 1080]) {
+    const square = titleLayout(1080, 1080, pixelRatio);
+    const reel = titleLayout(1080, 1920, pixelRatio);
+    assert.equal(reel.cell, square.cell);
+    assert.equal(reel.x, square.x);
+    const [w, h] = [TITLE_ROWS[0].length * reel.cell, TITLE_ROWS.length * reel.cell];
+    assert.ok(
+      reel.x >= 0.2 * 1080 && reel.x + w <= 0.8 * 1080,
+      'a fifth of the width clear each side',
+    );
+    assert.ok(Math.abs(reel.y + h / 2 - 960) <= 1 / pixelRatio);
+    assert.ok(Math.abs(reel.y - square.y - 420) <= 1 / pixelRatio);
+  }
+  // The font style: as wide, centred on the same point, its ink and shadow inside the frame.
+  for (const pixelRatio of [1, 2]) {
+    const { layout, images } = fontTitleFrame(pixelRatio, 1, FRAME_SIZES.reel);
+    const [x, y, w, h] = images[0].r;
+    assert.ok(x >= 0.15 * 1080 && x + w <= 0.85 * 1080);
+    assert.ok(y >= 0 && y + h <= 1920);
+    // Its box runs a shadow's cell further down than up, round the frame's middle.
+    assert.ok(Math.abs(y + (h - layout.cell) / 2 - 960) <= 1);
+  }
+});
+
+test('export sizes follow the format, labelled in pixels, at the same take pixel ratio', () => {
+  assert.deepEqual(exportPixels('square', 1080), [1080, 1080]);
+  assert.deepEqual(exportPixels('square', 2160), [2160, 2160]);
+  assert.deepEqual(exportPixels('reel', 1080), [1080, 1920]);
+  assert.deepEqual(exportPixels('reel', 2160), [2160, 3840]);
+  assert.deepEqual(
+    EXPORT_SIZES.map((size) => sizeLabel('reel', size)),
+    ['1080 × 1920', '2160 × 3840'],
+  );
+  assert.deepEqual(
+    EXPORT_SIZES.map((size) => sizeLabel('square', size)),
+    ['1080 × 1080', '2160 × 2160'],
+  );
+  // Short enough for the panel's list without wrapping.
+  FORMATS.forEach((f) =>
+    EXPORT_SIZES.forEach((size) => assert.ok(sizeLabel(f, size).length <= 11)),
+  );
+  // The take's pixel ratio is the size over the frame's width: the canvas is then that many pixels.
+  for (const format of FORMATS) {
+    const frame = FRAME_SIZES[format];
+    for (const size of EXPORT_SIZES) {
+      const ratio = takePixelRatio(size, frame.x);
+      assert.deepEqual([frame.x * ratio, frame.y * ratio], exportPixels(format, size));
+    }
+  }
+});
+
+test("widescreen bars are the square's only; in the reel they would leave a thin strip", () => {
+  assert.equal(hasWidescreen('square'), true);
+  assert.equal(hasWidescreen('reel'), false);
+  const bar = widescreenBar(1080, 1920, 1);
+  assert.ok((1920 - 2 * bar) / 1920 < 0.25);
 });
 
 console.log(`\n${passed} tests passed`);

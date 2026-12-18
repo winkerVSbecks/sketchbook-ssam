@@ -68,6 +68,12 @@
  * recorded (`take.ts`). The panel's export folder sets the take's frame rate
  * (30 or 60) and size (1080 or 2160 pixels a side), for video only.
  * Afterwards the live view starts its run again, at its own sharpness.
+ * The panel's `format` shows it square (1080 × 1080, the default) or as an
+ * Instagram Reel (1080 × 1920), live and in every export, without a reload
+ * (`format.ts`). The land is the same in both, laid out on the square: the
+ * reel is a taller window onto it, centred on the same point at the same
+ * scale, so it shows more land above and below. The title keeps its size, in
+ * the middle of the frame; the widescreen bars are the square's only.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
@@ -154,6 +160,17 @@ import {
   takePixelRatio,
   takeSeconds,
 } from './take';
+import {
+  DEFAULT_FORMAT,
+  FORMATS,
+  FRAME_SIZES,
+  hasWidescreen,
+  LAND,
+  sizeLabel,
+  viewOrigin,
+  visibleBounds,
+} from './format';
+import type { Format } from './format';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -244,8 +261,12 @@ function createScene(
   seed: string,
   workers: FillWorkers,
   layers: LayerSwitches,
+  /** The frame shown, in canvas units: read each time, as the format can change it. */
+  frame: Pt,
 ): Scene {
-  const { context, width, height } = props;
+  const { context } = props;
+  // The plan is laid on the square in every format, so a seed is the same land.
+  const { x: width, y: height } = LAND;
   const fieldPalette = fieldsPalette();
 
   const tilt = (TILT * Math.PI) / 180;
@@ -413,20 +434,13 @@ function createScene(
   // Whole device pixels, so nothing shimmers as it moves. Read each time: a
   // video take may draw at another pixel ratio than the live view.
   const snap = (v: number) => Math.round(v * props.pixelRatio) / props.pixelRatio;
-  /** Where the land's origin falls on the canvas: the zoom holds the middle still. */
-  const originOf = ({ pan, zoom }: View): Pt => ({
-    x: snap((width / 2) * (1 - zoom) - pan.x * zoom),
-    y: snap((height / 2) * (1 - zoom) - pan.y * zoom),
-  });
-  const inView = (view: View, margin = 0) => {
-    const origin = originOf(view);
-    return load({
-      x: -origin.x / view.zoom - margin,
-      y: -origin.y / view.zoom - margin,
-      w: width / view.zoom + 2 * margin,
-      h: height / view.zoom + 2 * margin,
-    });
+  /** Where the land's origin falls on the frame: the zoom holds the middle still. */
+  const originOf = (view: View): Pt => {
+    const { x, y } = viewOrigin(view, frame);
+    return { x: snap(x), y: snap(y) };
   };
+  const inView = (view: View, margin = 0) =>
+    load(visibleBounds(view, frame, margin, originOf(view)));
   /** Nearest the middle of the view first. */
   const byDistance = <T>(items: T[], patchOf: (item: T) => Patch, { pan }: View) => {
     const [middleX, middleY] = [width / 2 + pan.x, height / 2 + pan.y];
@@ -507,7 +521,7 @@ function createScene(
         context.clip();
       }
       context.fillStyle = fieldPalette.ground;
-      context.fillRect(0, 0, width, height);
+      context.fillRect(0, 0, frame.x, frame.y);
       context.translate(origin.x, origin.y);
       context.scale(view.zoom, view.zoom);
       paint(shown, growth, fitZoom, time);
@@ -520,8 +534,13 @@ function createScene(
 }
 
 export const sketch = (props: SketchProps) => {
-  const { wrap, canvas, width, height } = props;
+  const { wrap, canvas } = props;
+  // The land's size: the pan, its reach and the drift are measured on it in every format.
+  const { x: width, y: height } = LAND;
   const params: PanelParams = { seed: SEED, animate: ANIMATE };
+  /** The panel's format, and the frame it gives in canvas units (`format.ts`). */
+  const shape: { format: Format } = { format: DEFAULT_FORMAT };
+  const frame: Pt = { ...FRAME_SIZES[shape.format] };
   const layers = startingLayers();
   const pan: Pt = { x: 0, y: 0 };
   /** The view the user has set: the pad, slider and gestures move it; the drift wanders round it. */
@@ -591,7 +610,7 @@ export const sketch = (props: SketchProps) => {
   /** The title over the frame at `playhead`, as faded in as it is; nothing outside the glide. */
   const drawTitleAt = (playhead: number) => {
     // Laid out at the pixel ratio drawn, which a take may change.
-    const title = titleLayout(width, height, props.pixelRatio);
+    const title = titleLayout(frame.x, frame.y, props.pixelRatio);
     const opacity = titleOpacityAt(
       { ...drift, ...shownShot },
       driftLoops * playhead + driftPhase,
@@ -605,9 +624,16 @@ export const sketch = (props: SketchProps) => {
   /**
    * The widescreen bars, if on, over the frame just drawn: after the land, before
    * the title, which sits inside the opening. A mask only: the view is not changed.
+   * The square's only: in the reel they do nothing.
    */
   const drawBars = () =>
-    drawWidescreen(props.context, width, height, props.pixelRatio, drift.widescreen);
+    drawWidescreen(
+      props.context,
+      frame.x,
+      frame.y,
+      props.pixelRatio,
+      drift.widescreen && hasWidescreen(shape.format),
+    );
 
   /** Has the loop draw again, or draws at once if it is paused. */
   const redraw = () => {
@@ -617,7 +643,7 @@ export const sketch = (props: SketchProps) => {
   };
 
   const workers = createFillWorkers(redraw);
-  let scene = createScene(props, params.seed, workers, layers);
+  let scene = createScene(props, params.seed, workers, layers, frame);
   scene.finish(view);
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
@@ -677,6 +703,21 @@ export const sketch = (props: SketchProps) => {
     redraw();
   };
 
+  /**
+   * Resizes the canvas to the format's frame and draws it again: ssam's
+   * `update` sizes the canvas (clearing it) and renders at once, so the
+   * picture is marked unfinished first, and a resize event has ssam fit the
+   * new shape into the page. Nothing is rebuilt but what the taller frame shows.
+   */
+  const onFormat = () => {
+    Object.assign(frame, FRAME_SIZES[shape.format]);
+    settled = false;
+    whole = false;
+    props.update({ dimensions: [frame.x, frame.y] });
+    window.dispatchEvent(new Event('resize'));
+    redraw();
+  };
+
   const viewTo = (next: View) => {
     view.zoom = next.zoom;
     panel.refreshZoom();
@@ -702,7 +743,7 @@ export const sketch = (props: SketchProps) => {
     params,
     onSeed: () => {
       panTo({ x: 0, y: 0 });
-      scene = createScene(props, params.seed, workers, layers);
+      scene = createScene(props, params.seed, workers, layers, frame);
       wander = createDrift(params.seed);
       restart();
     },
@@ -727,10 +768,17 @@ export const sketch = (props: SketchProps) => {
       onChange: onCamera,
     },
     export: { params: exportOptions, fps: EXPORT_FPS, size: EXPORT_SIZES },
+    format: {
+      params: shape,
+      options: FORMATS,
+      widescreen: FORMATS.filter(hasWidescreen),
+      sizeLabel: (format, size) => sizeLabel(format as Format, size),
+      onChange: onFormat,
+    },
   });
 
   const detachGestures = attachGestures(canvas, {
-    getSize: () => [width, height],
+    getSize: () => [frame.x, frame.y],
     getView: () => view,
     zoomRange: ZOOM,
     onView: viewTo,
@@ -801,9 +849,10 @@ export const sketch = (props: SketchProps) => {
       props.update({ duration: seconds * 1000 });
     }
     // Last: a new pixel ratio resizes the canvas and draws it again at once.
+    // The size is the frame's width, so the take is `exportPixels` in either format.
     props.update({
       exportFps: exportOptions.fps,
-      pixelRatio: takePixelRatio(exportOptions.size, width),
+      pixelRatio: takePixelRatio(exportOptions.size, frame.x),
     });
   };
   // ssam starts its clock again from 0 when a take ends; the run goes back to

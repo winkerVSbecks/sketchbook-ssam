@@ -29,8 +29,13 @@ export interface Land {
 }
 
 const ROAD_WIDTH = 3;
-/** Tiles kept at hand: more than a view zoomed all the way out takes in. One dropped comes back the same when it is next asked for. */
-const MAX_TILES = 64;
+/**
+ * Tiles kept at hand: more than a view zoomed all the way out takes in, with
+ * the land built ahead of it, in the tall reel frame too (about 60 there, 36 in
+ * the square). One dropped comes back the same when it is next asked for, but
+ * its lines are built again.
+ */
+export const MAX_TILES = 128;
 
 export function createLand({ seed, cols, rows, ...options }: LandConfig): Land {
   const stepX = cols + ROAD_WIDTH;
