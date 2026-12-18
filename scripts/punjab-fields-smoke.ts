@@ -3,7 +3,7 @@
  * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
  * `land.ts`, which sets many side by side, `voxels.ts`, the block trees and bushes,
  * and `fills.ts`, the Nalee lines of
- * each plot and road (with the marigold field's blossoms, the speckled field's flecks, and which plots
+ * each plot and road (with the marigold field's blossoms, the speckled field's flecks, the patchy field's tints, and which plots
  * `patches.ts` gives them), and `gestures.ts`, which moves the view (on a stand-in canvas).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
@@ -39,10 +39,11 @@ import {
   marigoldFieldPalette,
   marigoldPlot,
   marigoldPlots,
+  patchyPlot,
   speckledPlot,
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
-import { plotPatches, SPECKLED_SHARE } from '../src/sketches/punjab-fields/patches';
+import { PATCHY_SHARE, plotPatches, SPECKLED_SHARE } from '../src/sketches/punjab-fields/patches';
 import {
   EDGE,
   grownTo,
@@ -1006,7 +1007,8 @@ test("the speckled field is Fields only, in Varun's ten greens and nothing else"
 });
 
 const marigoldOnly = fieldsPlots(marigoldFieldPalette());
-const withSpeckles = fieldsPlots(fieldsPalette());
+/** Fields with its speckled plots but not its patchy ones. */
+const withSpeckles = fieldsPlots({ ...fieldsPalette(), patchy: undefined });
 
 test('about one green plot in six is speckled, and every other plot is as it was', () => {
   assert.equal(withSpeckles.length, marigoldOnly.length);
@@ -1023,7 +1025,7 @@ test('about one green plot in six is speckled, and every other plot is as it was
     assert.equal(patch.underlay, marigoldOnly[i].underlay);
     assert.deepEqual(patch.wanted.spec, marigoldOnly[i].wanted.spec);
   });
-  // The same plots, whichever tile was made first.
+  // The same plots, whichever tile was made first, and with patchy plots too.
   assert.deepEqual(fieldsPlots(fieldsPalette()).map(isSpeckled), withSpeckles.map(isSpeckled));
 });
 
@@ -1110,6 +1112,99 @@ test('zoomed out, flecks are packed closer on the canvas, as the lines are', () 
     );
   const [near, far] = [density(1), density(ZOOM.min)];
   near.forEach((atOne, i) => assert.ok(far[i] > 2 * atOne, `${far[i]} against ${atOne}`));
+});
+
+// --- Patchy field (palette.ts, fills.ts, patches.ts) ---
+
+console.log('patchy field');
+
+const isPatchy = (patch: { wanted: { spec: FillSpec } }) =>
+  patch.wanted.spec.kind !== 'road' && !!patch.wanted.spec.tints;
+const speckledOnly = withSpeckles;
+const withPatches = fieldsPlots(fieldsPalette());
+
+test("the patchy field is Fields only, in Varun's ten greens and nothing else", () => {
+  assert.equal(fieldPalette.patchy, undefined);
+  assert.equal(marigoldFieldPalette().patchy, undefined);
+  assert.equal(fieldsPalette('B').patchy, patchyPlot);
+  [patchyPlot.underlay, ...patchyPlot.lines, ...(patchyPlot.tints ?? [])].forEach((color) =>
+    assert.ok(TEN_GREENS.includes(color), color),
+  );
+});
+
+test('about one plain green plot in eight is patchy, and every other plot is as it was', () => {
+  assert.equal(withPatches.length, speckledOnly.length);
+  const patchy = withPatches.filter(isPatchy);
+  assert.ok(patchy.every(({ kind }) => kind === 'green'));
+  // The speckled plots are the same ones, with or without patchy plots.
+  assert.deepEqual(withPatches.map(isSpeckled), speckledOnly.map(isSpeckled));
+  const plain = withPatches.filter(
+    ({ kind }, i) => kind === 'green' && !isSpeckled(withPatches[i]),
+  );
+  const share = patchy.length / plain.length;
+  assert.ok(Math.abs(share - PATCHY_SHARE) < 0.05, `${patchy.length} of ${plain.length}`);
+  withPatches.forEach((patch, i) => {
+    if (isPatchy(patch)) {
+      assert.equal(patch.underlay, patchyPlot.underlay);
+      return;
+    }
+    assert.equal(patch.underlay, speckledOnly[i].underlay);
+    assert.deepEqual(patch.wanted.spec, speckledOnly[i].wanted.spec);
+  });
+});
+
+const patchySpecs = (spacing: number) =>
+  withPatches
+    .filter(isPatchy)
+    .slice(0, 8)
+    .map((patch) => patch.fitAt(spacing).spec);
+
+test('one or two tints per patchy plot, on whole plan cells inside it, whatever the zoom', () => {
+  const atOne = patchySpecs(1);
+  assert.ok(atOne.length > 0);
+  for (const spacing of FITS) {
+    patchySpecs(spacing).forEach((spec, i) => {
+      if (spec.kind === 'road' || atOne[i].kind === 'road') return;
+      const tints = spec.tints ?? [];
+      assert.ok(tints.length === 1 || tints.length === 2);
+      assert.deepEqual(tints, atOne[i].tints);
+      tints.forEach(({ x, y, w, h, color }) => {
+        [x, y, w, h].forEach((n) => assert.ok(Number.isInteger(n)));
+        assert.ok(x >= 0 && y >= 0 && w >= 1 && h >= 1);
+        assert.ok(x + w <= spec.w && y + h <= spec.h);
+        assert.ok(patchyPlot.tints?.includes(color));
+      });
+    });
+  }
+});
+
+test('tints recolour the lines inside them and leave the rest, the same for the same seed', () => {
+  for (const spacing of FITS) {
+    for (const spec of patchySpecs(spacing)) {
+      if (spec.kind === 'road') continue;
+      const fill = buildFill(spec);
+      Random.value();
+      assert.deepEqual(buildFill(spec), fill);
+      const plain = buildFill({ ...spec, tints: undefined });
+      // As much line, just cut and recoloured.
+      const total = ({ lines }: Fill) => sum(lines.map(({ length }) => length));
+      assert.ok(Math.abs(total(fill) - total(plain)) < 1e-6 * total(plain));
+      const tints = spec.tints ?? [];
+      const within = (x: number, y: number, t: LatticeRect, slack = 1e-9) =>
+        x >= t.x - slack && x <= t.x + t.w + slack && y >= t.y - slack && y <= t.y + t.h + slack;
+      fill.lines.forEach(({ color, points }) => {
+        const tint = tints.find((t) => t.color === color);
+        if (!tint) return;
+        // A tinted line stays inside one of the tints of its colour.
+        const ofColour = tints.filter((t) => t.color === color);
+        for (let i = 0; i < points.length; i += 2) {
+          assert.ok(ofColour.some((t) => within(points[i], points[i + 1], t)));
+        }
+      });
+      tints.forEach(({ color }) => assert.ok(fill.lines.some((line) => line.color === color)));
+      assert.ok(fill.lines.some(({ color }) => patchyPlot.lines.includes(color)));
+    }
+  }
 });
 
 // --- Block plants (voxels.ts) ---

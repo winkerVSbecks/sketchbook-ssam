@@ -12,7 +12,8 @@
  * A plot whose colours bring blossoms (the marigold field) also has square
  * blossoms dotted along its lines, about a line's spacing apart. A speckled plot
  * has the same marks as flecks, thinned out by noise across the plot, so they
- * are thick in some places and almost gone in others.
+ * are thick in some places and almost gone in others. A patchy plot has one
+ * or two rectangles, on the lattice, where its lines change colour.
  *
  * Everything is measured in plan cells, from the fill's own corner.
  */
@@ -37,10 +38,25 @@ interface PlotFillSpec {
   blossoms?: string[];
   /** Thins the blossoms into uneven flecks, with some of `shade` where they are thin. */
   speckle?: Speckle;
+  /** Where the lines take another colour, in plan cells from the plot's corner. */
+  tints?: Tint[];
 }
 
 export interface Speckle {
   shade: string;
+}
+
+/** A rectangle of a plot, on whole plan cells, where its lines are `color`. */
+export interface Tint extends LatticeRect {
+  color: string;
+}
+
+/** What a plot may carry besides its lines: picked colours, which `plotFillSpec` places. */
+export interface PlotMarks {
+  blossoms?: string[];
+  speckle?: Speckle;
+  /** Colours for one or two tinted rectangles. */
+  tints?: string[];
 }
 
 interface RoadFillSpec {
@@ -132,6 +148,10 @@ const SPECKLE_FREQUENCY = 0.07;
 const SPECKLE_PEAK = 0.6;
 /** Where flecks are thinnest, this share of the dropped ones come back in the shade colour. */
 const SPECKLE_SHADE = 0.12;
+/** A tinted rectangle's sides, as a share of the plot's, picked from this range. */
+const TINT_SIZE: [number, number] = [0.3, 0.6];
+/** Chance that a patchy plot has a second tinted rectangle. */
+const SECOND_TINT = 0.5;
 /** A plot with fewer rows than this has its furrows centred; with more, half a row does not show. */
 const CENTRED_FURROWS = 10;
 
@@ -157,6 +177,7 @@ function buildPlot({
   colors,
   blossoms,
   speckle,
+  tints,
 }: PlotFillSpec): Fill {
   const area: LatticeRect = { x: 0, y: 0, w: columns, h: rows };
   const inside = clipDomain(makeDomain([area.w, area.h], onLattice), plotPolygon(area));
@@ -180,7 +201,8 @@ function buildPlot({
   }));
   const [stepX, stepY] = [w / columns, h / rows];
   const step = Math.min(stepX, stepY);
-  const lines = toLines(closed, stepX, stepY);
+  const plain = toLines(closed, stepX, stepY);
+  const lines = tints ? tintLines(plain, tints) : plain;
   if (!blossoms?.length) return { weight, step, lines };
   return {
     weight,
@@ -340,8 +362,7 @@ export function plotFillSpec(
   seed: string,
   colors: string[],
   spacing = 1,
-  blossoms?: string[],
-  speckle?: Speckle,
+  { blossoms, speckle, tints }: PlotMarks = {},
 ): FillSpec {
   const steps = (length: number) => Math.max(2, Math.round(length / spacing));
   // Furrows run on every other row, so an even number leaves the same margin on both sides.
@@ -351,8 +372,76 @@ export function plotFillSpec(
       : steps(length);
   const [columns, rows] = w >= h ? [steps(w), across(h)] : [across(w), steps(h)];
   const spec: PlotFillSpec = { kind, seed: `${seed}/plot/${x},${y}`, w, h, columns, rows, colors };
+  if (tints?.length) return { ...spec, tints: placeTints(spec.seed, w, h, tints) };
   if (!blossoms) return spec;
   return speckle ? { ...spec, blossoms, speckle } : { ...spec, blossoms };
+}
+
+/**
+ * One or two rectangles on whole plan cells inside a plot `w` by `h`, each of a
+ * colour picked from `colors`. They are seeded by the plot alone, so they do not
+ * move with the spacing.
+ */
+function placeTints(seed: string, w: number, h: number, colors: string[]): Tint[] {
+  const rng = Random.createRandom(`${seed}/tints`);
+  const count = rng.chance(SECOND_TINT) ? 2 : 1;
+  return Array.from({ length: count }, () => {
+    const [tw, th] = [w, h].map((side) => Math.max(1, Math.round(side * rng.range(...TINT_SIZE))));
+    return {
+      x: rng.rangeFloor(0, w - tw + 1),
+      y: rng.rangeFloor(0, h - th + 1),
+      w: tw,
+      h: th,
+      color: rng.pick(colors),
+    };
+  });
+}
+
+/**
+ * Cuts each line where it crosses the edge of a tint, and gives the pieces
+ * inside a tint its colour; where tints overlap the first wins. The pieces of
+ * one colour in a row stay one line.
+ */
+function tintLines(lines: FillLine[], tints: Tint[]): FillLine[] {
+  const colorAt = (x: number, y: number, color: string) =>
+    tints.find((t) => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h)?.color ?? color;
+  const pieces: { color: string; points: number[] }[] = [];
+  lines.forEach(({ color, points }) => {
+    if (points.length === 2) {
+      pieces.push({ color: colorAt(points[0], points[1], color), points });
+      return;
+    }
+    let piece: { color: string; points: number[] } | undefined;
+    for (let i = 2; i < points.length; i += 2) {
+      const [ax, ay, bx, by] = points.slice(i - 2, i + 2);
+      const at = (t: number) => [ax + (bx - ax) * t, ay + (by - ay) * t];
+      // Where the segment crosses an edge of any tint, as a share of the way along it.
+      const cuts = tints.flatMap((t) => [
+        ...(bx !== ax ? [t.x, t.x + t.w].map((edge) => (edge - ax) / (bx - ax)) : []),
+        ...(by !== ay ? [t.y, t.y + t.h].map((edge) => (edge - ay) / (by - ay)) : []),
+      ]);
+      const stops = [0, ...cuts.filter((t) => t > 0 && t < 1).sort((a, b) => a - b), 1];
+      for (let j = 1; j < stops.length; j++) {
+        if (stops[j] === stops[j - 1]) continue;
+        const [mx, my] = at((stops[j - 1] + stops[j]) / 2);
+        const pieceColor = colorAt(mx, my, color);
+        if (piece?.color !== pieceColor) {
+          piece = { color: pieceColor, points: at(stops[j - 1]) };
+          pieces.push(piece);
+        }
+        piece.points.push(...at(stops[j]));
+      }
+    }
+  });
+  return pieces
+    .map(({ color, points }): FillLine => {
+      let length = 0;
+      for (let i = 2; i < points.length; i += 2) {
+        length += Math.hypot(points[i] - points[i - 2], points[i + 1] - points[i - 1]);
+      }
+      return { color, points, length };
+    })
+    .sort((a, b) => Number(a.color > b.color) - Number(a.color < b.color));
 }
 
 interface WalkedPath {

@@ -69,6 +69,8 @@ const BLOSSOM_SIZE = 1.5;
 const FLECK_SIZE = 1;
 /** Share of green plots that are speckled, where the palette has a speckled field. */
 export const SPECKLED_SHARE = 1 / 6;
+/** Share of the other green plots that are patchy, where the palette has a patchy field. */
+export const PATCHY_SHARE = 1 / 8;
 /** No blossom is smaller than this many device pixels across. */
 const BLOSSOM_LEAST = 2;
 const MAX_WORKERS = 4;
@@ -105,14 +107,7 @@ export function plotPatches(tile: LandTile, toWorld: DomainToWorld, palette: Fie
     const placed = place(plot, tile, toWorld);
     const fitAt = (spacing: number): PatchFit => ({
       at: placed,
-      spec: plotFillSpec(
-        plot,
-        seed,
-        colors[i].lines,
-        spacing,
-        colors[i].blossoms,
-        colors[i].speckle,
-      ),
+      spec: plotFillSpec(plot, seed, colors[i].lines, spacing, colors[i]),
     });
     const wanted = fitAt(1);
     // Plots start in a ragged wave down the tile.
@@ -191,14 +186,19 @@ function colorPlots(plots: Plot[], seed: string, palette: FieldPalette): PlotCol
 }
 
 /**
- * Swaps some green plots' colours for the palette's speckled field, by a chance
- * seeded by the plot's place alone, so neither the order nor the other plots
- * matter. Without a speckled field in the palette nothing changes.
+ * Swaps some green plots' colours for the palette's speckled field, and some of
+ * the rest for its patchy field, by chances seeded by the plot's place alone, so
+ * neither the order nor the other plots matter. Without them in the palette
+ * nothing changes.
  */
 function textured(picked: PlotColors, plot: Plot, seed: string, palette: FieldPalette) {
-  if (plot.kind !== 'green' || !palette.speckled) return picked;
+  if (plot.kind !== 'green') return picked;
   const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/texture`);
-  return rng.chance(SPECKLED_SHARE) ? palette.speckled : picked;
+  // Both are drawn every time, so either palette entry leaves the other's plots alone.
+  const [speckled, patchy] = [rng.chance(SPECKLED_SHARE), rng.chance(PATCHY_SHARE)];
+  if (speckled && palette.speckled) return palette.speckled;
+  if (patchy && palette.patchy) return palette.patchy;
+  return picked;
 }
 
 /**

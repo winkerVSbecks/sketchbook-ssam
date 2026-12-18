@@ -9,7 +9,9 @@
  * bunds and along the ways. Some crop plots are marigold fields: yellow lines on
  * dark olive, thick with square blossoms (`marigoldFieldPalette`); the panel
  * switches them to Varun's second colouring, B. About one green plot in six is
- * speckled: mottled with flecks, thick in places and thin in others. Roads are
+ * speckled: mottled with flecks, thick in places and thin in others; about one
+ * plain green plot in eight is patchy, its lines lighter (or darker) in a
+ * rectangle or two. Roads are
  * filled too, by finer lines that keep turning. Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as

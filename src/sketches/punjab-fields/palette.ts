@@ -103,6 +103,11 @@ export interface PlotColors {
    * others; where they are thin a few are in this shadow colour instead.
    */
   speckle?: { shade: string };
+  /**
+   * One or two rectangles of the plot, on the lattice, where its lines are one
+   * of these instead, picked evenly. Only the patchy field has them.
+   */
+  tints?: string[];
 }
 
 export interface FieldPalette {
@@ -112,6 +117,8 @@ export interface FieldPalette {
   plots: Record<PlotKind, PlotColors[]>;
   /** If given, some green plots take this instead: green mottled with uneven flecks. */
   speckled?: PlotColors;
+  /** If given, some of the other green plots take this: plain, with a lighter patch or two. */
+  patchy?: PlotColors;
 }
 
 export const fieldPalette: FieldPalette = {
@@ -192,12 +199,30 @@ export const speckledPlot: PlotColors = {
 };
 
 /**
+ * A patchy field: plain Botanical lines on Mysterious Mixture, but for a
+ * rectangle or two where they are lighter, Pesto di Rucola or Chorus of Frogs,
+ * or now and then darker, Godzilla.
+ */
+export const patchyPlot: PlotColors = {
+  underlay: GREENS.mysteriousMixture,
+  lines: [GREENS.botanical],
+  tints: [
+    GREENS.pestoDiRucola,
+    GREENS.pestoDiRucola,
+    GREENS.chorusOfFrogs,
+    GREENS.chorusOfFrogs,
+    GREENS.godzilla,
+  ],
+};
+
+/**
  * Fields' own palette: the marigold field (`marigoldFieldPalette`) plus the
- * speckled green plots. Weave and Irrigation read `fieldPalette` itself.
+ * speckled and patchy green plots. Weave and Irrigation read `fieldPalette` itself.
  */
 export const fieldsPalette = (colouring: MarigoldColouring = 'A'): FieldPalette => ({
   ...marigoldFieldPalette(colouring),
   speckled: speckledPlot,
+  patchy: patchyPlot,
 });
 
 export interface OverlayPalette {
