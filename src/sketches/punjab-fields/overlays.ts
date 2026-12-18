@@ -129,6 +129,11 @@ interface OverlayConfig {
   hay?: Plot[];
   /** When ways and plants grow: `'staggered'` (the default) or `'together'`. */
   timing?: GrowthTiming;
+  /**
+   * Plots taken by farmsteads (`pind.ts`), and whether farmsteads are shown,
+   * read as each frame is drawn: while they are, no mound stands on one.
+   */
+  pind?: { plots: Plot[]; shown: () => boolean };
 }
 
 export type PlantStyle = 'dots' | 'blocks';
@@ -236,12 +241,14 @@ export function createOverlays(config: OverlayConfig): Overlays {
     if (!config.hay?.length) return undefined;
     const shapes = moundShapes(seed);
     const mounds = placeMounds({ seed, layout, plots: config.hay, shapes });
+    const pind = config.pind;
     const placed = mounds.map(
-      ({ x, y, shape }): BlockPlant => ({
-        at: toWorld(x, y),
+      (mound): BlockPlant => ({
+        at: toWorld(mound.x, mound.y),
         tones: 'hay',
-        grows: plantGrowth(timing, y, rows),
-        shape,
+        grows: plantGrowth(timing, mound.y, rows),
+        shape: mound.shape,
+        hidden: pind && standsOn(pind.plots, mound) ? pind.shown : undefined,
       }),
     );
     return drawBlocks(shapes, placed, cell, palette);
@@ -278,6 +285,8 @@ interface BlockPlant {
   /** When it comes up, its shadow with it. */
   grows: GrowthSpan;
   shape: number;
+  /** Asked as each frame is drawn: if it says so, this one is left out, shadow and all. */
+  hidden?: () => boolean;
 }
 
 /**
@@ -335,6 +344,7 @@ function drawBlocks(
     // Room for the longest shadow, in device pixels.
     const margin = 48 * EDGE * unit;
     const standing = placed
+      .filter((plant) => !plant.hidden?.())
       .map((plant) => {
         const {
           at: [x, y],
@@ -422,6 +432,10 @@ export function blockShapes(kind: Planting['kind'], rng: typeof Random): VoxelPl
 export interface Mound extends Coord {
   shape: number;
 }
+
+/** Whether a mound stands on one of these plots. */
+export const standsOn = (plots: Plot[], { x, y }: Coord) =>
+  plots.some((plot) => x > plot.x && x < plot.x + plot.w && y > plot.y && y < plot.y + plot.h);
 
 /** The shapes a tile's hay mounds choose from. */
 export const moundShapes = (seed: string): VoxelPlant[] => {

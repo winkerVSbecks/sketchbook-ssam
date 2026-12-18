@@ -55,6 +55,7 @@ import {
   moundShapes,
   placeMounds,
   plantGrowth,
+  standsOn,
   wayGrowth,
   wayGrownAt,
 } from '../src/sketches/punjab-fields/overlays';
@@ -68,6 +69,7 @@ import {
   edgeStrip,
   patchyPlot,
   speckledPlot,
+  yardPlot,
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
 import {
@@ -75,14 +77,25 @@ import {
   CANOLA_SHARE,
   drawPatch,
   EDGE_SHARE,
+  isCanola,
   isPlainGround,
   PATCHY_SHARE,
+  patchesToBuild,
   plotPatches,
   roadPatches,
   SPECKLED_SHARE,
   textureOf,
+  yardPatch,
 } from '../src/sketches/punjab-fields/patches';
 import type { Patch, Texture } from '../src/sketches/punjab-fields/patches';
+import {
+  candidates,
+  chooseFarmsteads,
+  PIND_SHARE,
+  wayAlong,
+  withYards,
+} from '../src/sketches/punjab-fields/pind';
+import type { Farmstead } from '../src/sketches/punjab-fields/pind';
 import {
   EDGE,
   grownTo,
@@ -1892,6 +1905,7 @@ test('the table lists every layer the panel shows, all shown to start', () => {
     'trees',
     'bushes',
     'hayMounds',
+    'pind',
     'shadows',
     'canola',
     'speckles',
@@ -1939,6 +1953,8 @@ test('each checkbox hides its own layer and nothing else', () => {
     trees: block('trees'),
     bushes: block('bushes'),
     hayMounds: block('hayMounds'),
+    // The yards swap in for their plots when the scene loads them: the paint order stays.
+    pind: all,
     shadows: all.filter((step) => step.draw !== 'shadows'),
     canola: withTextures('canola'),
     speckles: withTextures('speckles'),
@@ -2053,6 +2069,186 @@ test('a texture off keeps its plots’ lines and solid, and drops only its marks
       .flatMap(([, patches]) => patches)
       .forEach((patch) => assert.deepEqual(drawnWith(patch, off), drawnWith(patch)));
   });
+});
+
+// --- Farmsteads (pind.ts) ---
+
+console.log('farmsteads (pind)');
+
+/** The default seed's land, about as far as the view pans, with each tile's farmsteads. */
+const pindTiles = createLand({ seed: 'punjab', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+  .tilesIn({ x: -2 * COLS, y: -2 * ROWS, w: 5 * COLS, h: 5 * ROWS })
+  .map((tile) => ({
+    tile,
+    farmsteads: chooseFarmsteads(tile.seed, tile.layout, fieldsPalette()),
+  }));
+const allFarmsteads = pindTiles.flatMap(({ farmsteads }) => farmsteads);
+
+test('farmsteads: the same seed gives the same ones, each plot by itself', () => {
+  pindTiles.slice(0, 8).forEach(({ tile, farmsteads }) => {
+    assert.deepEqual(chooseFarmsteads(tile.seed, tile.layout, fieldsPalette()), farmsteads);
+    // A plot's choice does not hang on the others: alone in its layout it is chosen the same.
+    tile.layout.plots.forEach((plot) => {
+      const alone = chooseFarmsteads(tile.seed, { ...tile.layout, plots: [plot] }, fieldsPalette());
+      assert.deepEqual(
+        alone,
+        farmsteads.filter((farmstead) => farmstead.plot === plot),
+      );
+    });
+  });
+  // Another seed, other farmsteads.
+  const other = createLand({ seed: 'malwa', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+    .tilesIn({ x: 0, y: 0, w: COLS, h: ROWS })
+    .flatMap((tile) => chooseFarmsteads(tile.seed, tile.layout, fieldsPalette()));
+  assert.notDeepEqual(
+    other.map(({ plot }) => [plot.x, plot.y]),
+    pindTiles[0].farmsteads.map(({ plot }) => [plot.x, plot.y]),
+  );
+});
+
+test('farmsteads: small to medium plots with a road or laneway along their front, never canola', () => {
+  assert.ok(allFarmsteads.length > 20, `${allFarmsteads.length} farmsteads`);
+  pindTiles.forEach(({ tile, farmsteads }) =>
+    farmsteads.forEach(({ plot, front }) => {
+      assert.ok(wayAlong(plot, front, tile.layout), `${tile.seed} ${plot.x},${plot.y} faces a way`);
+      assert.ok(!isCanola(plot, tile.seed, fieldsPalette()));
+      assert.ok(Math.min(plot.w, plot.h) >= 18 && Math.max(plot.w, plot.h) <= 40);
+      assert.ok(Math.max(plot.w, plot.h) / Math.min(plot.w, plot.h) <= 2.2);
+    }),
+  );
+  // Both roads and laneways have farmsteads by them, and plots of every kind but canola.
+  const kinds = new Set(
+    pindTiles.flatMap(({ tile, farmsteads }) =>
+      farmsteads.map(({ plot, front }) => wayAlong(plot, front, tile.layout)),
+    ),
+  );
+  assert.deepEqual([...kinds].sort(), ['laneway', 'road']);
+});
+
+test('farmsteads: a road beats a laneway for the front, and a plot by no way is never one', () => {
+  pindTiles.forEach(({ tile }) =>
+    candidates(tile.seed, tile.layout, fieldsPalette()).forEach(({ plot, front }) => {
+      const sides = (['top', 'right', 'bottom', 'left'] as const).map((side) =>
+        wayAlong(plot, side, tile.layout),
+      );
+      if (sides.includes('road')) assert.equal(wayAlong(plot, front, tile.layout), 'road');
+    }),
+  );
+  const unbordered = pindTiles.flatMap(({ tile }) =>
+    tile.layout.plots.filter((plot) =>
+      (['top', 'right', 'bottom', 'left'] as const).every(
+        (side) => !wayAlong(plot, side, tile.layout),
+      ),
+    ),
+  );
+  assert.ok(unbordered.length > 0, 'some plots have only bunds round them');
+  assert.ok(unbordered.every((plot) => !allFarmsteads.some((f) => f.plot === plot)));
+});
+
+test('farmsteads: about PIND_SHARE of the plots that may be one are, so a view has one or two', () => {
+  const may = sum(
+    pindTiles.map(({ tile }) => candidates(tile.seed, tile.layout, fieldsPalette()).length),
+  );
+  const share = allFarmsteads.length / may;
+  assert.ok(
+    share > PIND_SHARE * 0.7 && share < PIND_SHARE * 1.3,
+    `${allFarmsteads.length} of ${may}`,
+  );
+  // The default view (the canvas at zoom 1) shows one or two.
+  const inView = pindTiles.flatMap(({ tile, farmsteads }) =>
+    farmsteads.filter(({ plot }) => {
+      const [x, y] = lattice.toWorld(tile.x + plot.x + plot.w / 2, tile.y + plot.y + plot.h / 2);
+      return x > 0 && x < CANVAS && y > 0 && y < CANVAS;
+    }),
+  );
+  assert.ok(inView.length >= 1 && inView.length <= 2, `${inView.length} in the default view`);
+});
+
+/** A tile with a farmstead, its plot patches, and those with the yards in. */
+const yardTile = (() => {
+  const { tile, farmsteads } = pindTiles.find(({ farmsteads }) => farmsteads.length > 0)!;
+  const plots = plotPatches(tile, lattice.toWorld, fieldsPalette());
+  const yarded = withYards(plots, tile, farmsteads, (plot) =>
+    yardPatch(plot, tile, lattice.toWorld, yardPlot),
+  );
+  return { tile, farmsteads, plots, yarded };
+})();
+const pick = ({ x, y, w, h }: LatticeRect) => ({ x, y, w, h });
+const isFarmsteadIn = (farmsteads: Farmstead[], plot: Plot) =>
+  farmsteads.some((farmstead) => farmstead.plot === plot);
+
+test('a yard takes its farmstead plot’s place, and every other plot is the same patch', () => {
+  const { tile, farmsteads, plots, yarded } = yardTile;
+  assert.equal(yarded.length, plots.length);
+  tile.layout.plots.forEach((plot, i) => {
+    if (!isFarmsteadIn(farmsteads, plot)) {
+      assert.equal(yarded[i], plots[i]);
+      return;
+    }
+    assert.notEqual(yarded[i], plots[i]);
+    // On the same plot, growing on the same clock.
+    const { x, y, w, h, bounds, delay, span } = yarded[i];
+    assert.deepEqual({ x, y, w, h, bounds }, { ...pick(plots[i]), bounds: plots[i].bounds });
+    assert.deepEqual([delay, span], [0, 1]);
+  });
+  // With farmsteads off the scene draws `plots`: they are exactly the ordinary patches.
+  const again = plotPatches(tile, lattice.toWorld, fieldsPalette());
+  assert.deepEqual(
+    plots.map(({ underlay, wanted }) => [underlay, wanted.spec]),
+    again.map(({ underlay, wanted }) => [underlay, wanted.spec]),
+  );
+});
+
+test('a yard is bare packed earth: a flat Woodgrain solid with sparse lines in a close tone', () => {
+  const { tile, farmsteads, plots, yarded } = yardTile;
+  const i = tile.layout.plots.findIndex((plot) => isFarmsteadIn(farmsteads, plot));
+  const [yard, field] = [yarded[i], plots[i]];
+  assert.equal(yard.underlay, '#946231');
+  const spec = yard.wanted.spec;
+  assert.ok(spec.kind !== 'road');
+  if (spec.kind === 'road') return;
+  // No blossoms, flecks, tints or strip.
+  assert.deepEqual(
+    [spec.blossoms, spec.speckle, spec.tints, spec.edge],
+    [undefined, undefined, undefined, undefined],
+  );
+  assert.deepEqual(spec.colors, yardPlot.lines);
+  // Close to the solid: a small step in OKLCH lightness, not a crop colour.
+  const [ground, line] = [oklch(yardPlot.underlay)!, oklch(yardPlot.lines[0])!];
+  assert.ok(Math.abs(ground.l - line.l) < 0.1, `${ground.l} vs ${line.l}`);
+  // Sparse: about a third as many lines each way as a field of its size, at any zoom.
+  [1, 0.5, 2].forEach((spacing) => {
+    patchesToBuild([yard, field], spacing);
+    const [y, f] = [yard.wanted.spec, field.wanted.spec];
+    assert.ok(y.columns * y.rows * 4 < f.columns * f.rows, `spacing ${spacing}`);
+  });
+});
+
+test('a farmstead plot that would have hay has none while farmsteads are shown', () => {
+  // The scene hides these mounds while the pind layer is on (`standsOn`); off, they are back.
+  const held = pindTiles.flatMap(({ tile, farmsteads }) => {
+    const ground = tile.layout.plots.filter((plot) =>
+      isPlainGround(plot, tile.seed, fieldsPalette()),
+    );
+    const shapes = moundShapes(tile.seed);
+    const mounds = placeMounds({ seed: tile.seed, layout: tile.layout, plots: ground, shapes });
+    const plots = farmsteads.map(({ plot }) => plot);
+    return mounds.filter((mound) => standsOn(plots, mound));
+  });
+  assert.ok(held.length > 0, 'some farmstead plots would have hay');
+  pindTiles.forEach(({ tile, farmsteads }) =>
+    tile.layout.plots
+      .filter((plot) => !isFarmsteadIn(farmsteads, plot))
+      .forEach((plot) => {
+        const middle = { x: plot.x + plot.w / 2, y: plot.y + plot.h / 2 };
+        assert.ok(
+          !standsOn(
+            farmsteads.map((f) => f.plot),
+            middle,
+          ),
+        );
+      }),
+  );
 });
 
 console.log(`\n${passed} tests passed`);

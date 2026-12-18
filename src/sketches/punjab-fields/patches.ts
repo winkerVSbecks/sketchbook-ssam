@@ -93,6 +93,8 @@ export const PATCHY_SHARE = 1 / 8;
 export const CANOLA_SHARE = 1 / 8;
 /** Share of plain green plots with a light strip along one long edge, where the palette has one. */
 export const EDGE_SHARE = 1 / 5;
+/** A yard's lines are this many times as far apart as a field's, so they are only a scuff. */
+const YARD_SPARSE = 3;
 /** No blossom is smaller than this many device pixels across. */
 const BLOSSOM_LEAST = 2;
 const MAX_WORKERS = 4;
@@ -145,6 +147,32 @@ export function plotPatches(tile: LandTile, toWorld: DomainToWorld, palette: Fie
       span: 1,
     };
   });
+}
+
+/**
+ * A farmstead's yard in place of a plot: bare packed earth, a flat solid with
+ * only a sparse scuff of lines, `YARD_SPARSE` times as far apart as a field's,
+ * in a close tone. It grows on the same clock as the plots.
+ */
+export function yardPatch(plot: Plot, tile: LandTile, toWorld: DomainToWorld, colors: PlotColors) {
+  const placed = place(plot, tile, toWorld);
+  // Short walkers, some squiggly: scuffs, not furrows or rows.
+  const scuffed: Plot = { ...plot, kind: 'green' };
+  const fitAt = (spacing: number): PatchFit => ({
+    at: placed,
+    spec: plotFillSpec(scuffed, `${tile.seed}/yard`, colors.lines, spacing * YARD_SPARSE),
+  });
+  const patch: Patch = {
+    ...placed,
+    kind: scuffed.kind,
+    fitAt,
+    wanted: fitAt(1),
+    wantedSpacing: 1,
+    underlay: colors.underlay,
+    delay: 0,
+    span: 1,
+  };
+  return patch;
 }
 
 /** A tile's roads. Their lines grow as the road runs out, over the same time as the plots. */
@@ -212,8 +240,13 @@ function colorPlots(plots: Plot[], seed: string, palette: FieldPalette): PlotCol
  */
 function optionsFor(plot: Plot, seed: string, palette: FieldPalette): PlotColors[] {
   if (plot.kind !== 'crop' || !palette.canola) return palette.plots[plot.kind];
-  const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/canola`);
-  return rng.chance(CANOLA_SHARE) ? [palette.canola] : palette.plots.green;
+  return isCanola(plot, seed, palette) ? [palette.canola] : palette.plots.green;
+}
+
+/** Whether a plot is a canola field: a crop plot, by a chance seeded by its place alone. */
+export function isCanola(plot: Plot, seed: string, palette: FieldPalette) {
+  if (plot.kind !== 'crop' || !palette.canola) return false;
+  return Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/canola`).chance(CANOLA_SHARE);
 }
 
 /**

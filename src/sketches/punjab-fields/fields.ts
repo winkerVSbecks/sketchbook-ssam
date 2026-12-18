@@ -20,7 +20,9 @@
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
  * stacks of cubes (`voxels.ts`), and on about one plain green or earth plot in
- * twelve a low dome of hay, or a pair, near a corner or an edge. Each of these,
+ * twelve a low dome of hay, or a pair, near a corner or an edge. About one in
+ * thirty of the small plots by a road or laneway is a farmstead (`pind.ts`): a
+ * yard of bare packed earth instead of a field, and never hay. Each of these,
  * the shadows and the three field textures can be hidden from the panel's
  * layers folder, which starts from the table in `layers.ts`.
  * With the grow-in on, everything keeps one clock: every plot's solid comes up
@@ -47,6 +49,7 @@ import type { LayerSwitches, PaintStep } from './layers';
 import { createOverlays, drawShadowLayer } from './overlays';
 import type { Overlays } from './overlays';
 import { createPanel } from './panel';
+import { chooseFarmsteads, withYards } from './pind';
 import type { PanelParams } from './panel';
 import {
   boundsOf,
@@ -59,9 +62,10 @@ import {
   patchesToBuild,
   plotPatches,
   roadPatches,
+  yardPatch,
 } from './patches';
 import type { Bounds, FillWorkers, Patch } from './patches';
-import { fieldsPalette, overlayPalette } from './palette';
+import { fieldsPalette, overlayPalette, yardPlot } from './palette';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
 /** The seed the panel starts from. */
@@ -93,6 +97,8 @@ const PLANT_REACH = 16;
 /** A tile of land with all that is drawn on it. */
 interface SceneTile {
   plots: Patch[];
+  /** `plots` with each farmstead's yard in place of its plot. */
+  yarded: Patch[];
   roads: Patch[];
   overlays: Overlays;
 }
@@ -141,8 +147,13 @@ function createScene(
     const made = sceneTiles.get(tile);
     if (made) return made;
     const tileToWorld: DomainToWorld = (x, y) => toWorld(tile.x + x, tile.y + y);
+    const plots = plotPatches(tile, toWorld, fieldPalette);
+    const farmsteads = chooseFarmsteads(tile.seed, tile.layout, fieldPalette);
     const scene: SceneTile = {
-      plots: plotPatches(tile, toWorld, fieldPalette),
+      plots,
+      yarded: withYards(plots, tile, farmsteads, (plot) =>
+        yardPatch(plot, tile, toWorld, yardPlot),
+      ),
       roads: roadPatches(tile, toWorld, overlayPalette),
       overlays: createOverlays({
         seed: tile.seed,
@@ -153,6 +164,7 @@ function createScene(
         plants: 'blocks',
         timing: 'together',
         hay: tile.layout.plots.filter((plot) => isPlainGround(plot, tile.seed, fieldPalette)),
+        pind: { plots: farmsteads.map(({ plot }) => plot), shown: () => layers.pind },
       }),
     };
     sceneTiles.set(tile, scene);
@@ -181,7 +193,7 @@ function createScene(
     const within = (patch: Patch) => overlap(patch.bounds, bounds) && overlap(patch, reach);
     return {
       tiles,
-      plots: tiles.flatMap(({ plots }) => plots.filter(within)),
+      plots: tiles.flatMap(({ plots, yarded }) => (layers.pind ? yarded : plots).filter(within)),
       roads: tiles.flatMap(({ roads }) => roads.filter(within)),
     };
   };

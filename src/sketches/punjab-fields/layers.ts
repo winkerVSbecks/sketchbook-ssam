@@ -6,6 +6,7 @@
  *   roads, laneways  the dark ways; a road's turning lines go with it
  *   trees, bushes    the block plants
  *   hay mounds       the straw domes on plain plots
+ *   pind             the farmsteads: off, their plots are the fields they would be
  *   shadows          every block's shadow, as one layer
  *   canola blossoms  the square blossoms on canola fields
  *   speckles ...     the speckled fields' flecks and the patchy fields' rectangles
@@ -27,6 +28,7 @@ export const LAYERS = {
   trees: { label: 'trees', shown: true },
   bushes: { label: 'bushes', shown: true },
   hayMounds: { label: 'hay mounds', shown: true },
+  pind: { label: 'farmsteads (pind)', shown: true },
   shadows: { label: 'shadows', shown: true },
   canola: { label: 'canola blossoms', shown: true },
   speckles: { label: 'speckles and patches', shown: true },

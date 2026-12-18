@@ -72,6 +72,8 @@ const DERIVED = {
    * Vinaigrette itself read as white in the export.
    */
   hay: formatHex(interpolate([OK.vinaigrette, OK.caramelEssence], 'oklab')(0.5)),
+  /** A farmstead yard's scuffs, 20% of the way from Woodgrain to Asphalt in OKLab. */
+  yardScuff: formatHex(interpolate([OK.woodgrain, OK.asphalt], 'oklab')(0.2)),
 };
 
 export interface PlotColors {
@@ -271,3 +273,9 @@ export const overlayPalette: OverlayPalette = {
     hay: { top: DERIVED.hay, lit: OK.caramelEssence, shade: OK.creamedCaramel },
   },
 };
+
+/**
+ * A farmstead's yard (`pind.ts`): bare packed earth, flat Woodgrain with a
+ * sparse scuff of lines a little darker, towards Asphalt.
+ */
+export const yardPlot: PlotColors = { underlay: OK.woodgrain, lines: [DERIVED.yardScuff] };
