@@ -2,7 +2,8 @@
  * Control panel for the fields: the seed, a button for a new one, and whether
  * the picture grows in. A sketch that zooms and pans also gets a slider and a pad
  * to move the view with, and a button to reset it; one with layers gets a folder
- * of checkboxes to show and hide them. It is a page element over the
+ * of checkboxes to show and hide them; one with a camera gets a folder to set
+ * the view drifting. It is a page element over the
  * canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
@@ -25,6 +26,18 @@ interface PanelConfig {
   pan?: PanControl;
   /** Left out, the panel has no layers folder. */
   layers?: LayerControl;
+  /** Left out, the panel has no camera folder. */
+  camera?: CameraControl;
+}
+
+interface CameraControl {
+  /** The folder's controls write to this object. */
+  params: { drift: boolean; panAmount: number; zoomAmount: number; speed: number };
+  panAmount: { min: number; max: number };
+  zoomAmount: { min: number; max: number };
+  /** The choices for loops per run. */
+  speeds: number[];
+  onChange: () => void;
 }
 
 interface LayerControl {
@@ -68,6 +81,7 @@ export function createPanel({
   zoom,
   pan,
   layers,
+  camera,
 }: PanelConfig): Panel {
   const container = document.createElement('div');
   Object.assign(container.style, {
@@ -147,6 +161,24 @@ export function createPanel({
         .addBinding(layers.shown, name, { label: layers.labels?.[name] ?? name })
         .on('change', layers.onChange),
     );
+  }
+
+  if (camera) {
+    const folder = pane.addFolder({ title: 'camera' });
+    const { params: drift, onChange } = camera;
+    folder.addBinding(drift, 'drift', { label: 'drift' }).on('change', onChange);
+    folder
+      .addBinding(drift, 'panAmount', { label: 'pan amount', ...camera.panAmount, step: 0.01 })
+      .on('change', onChange);
+    folder
+      .addBinding(drift, 'zoomAmount', { label: 'zoom amount', ...camera.zoomAmount, step: 0.01 })
+      .on('change', onChange);
+    folder
+      .addBinding(drift, 'speed', {
+        label: 'speed',
+        options: Object.fromEntries(camera.speeds.map((speed) => [`${speed}×`, speed])),
+      })
+      .on('change', onChange);
   }
 
   const remove = () => {

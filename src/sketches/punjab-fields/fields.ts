@@ -32,7 +32,13 @@
  * all at once, with their shadows, in the last third. A tile that comes into
  * view part way is as grown as the rest.
  * `panel.ts` changes the seed, turns the grow-in on and off, shows and hides
- * layers, and zooms and moves the view; `gestures.ts` does so from the canvas. `zoom.ts` says how the lines change with the zoom: they are redrawn for
+ * layers, and zooms and moves the view; `gestures.ts` does so from the canvas.
+ * The panel's camera folder sets the view drifting (`drift.ts`): a seeded noise
+ * loop wanders it round the view the user has set and breathes its zoom in and
+ * out, and is back where it began at the end of each loop. The lines and plants
+ * stay as the user's own zoom has them, so the breathing scales them like a
+ * camera and rebuilds none; only new land drifting into view is built.
+ * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
 import { ssam } from 'ssam';
@@ -40,6 +46,8 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import { clamp } from '../../ui';
 import type { Pt } from '../../ui';
 import type { DomainToWorld } from '../nalee';
+import { createDrift, DRIFT_DEFAULTS, DRIFT_RANGES, driftedView } from './drift';
+import type { DriftParams } from './drift';
 import { attachGestures } from './gestures';
 import type { View } from './gestures';
 import { createLand } from './land';
@@ -114,12 +122,14 @@ interface Content {
 
 interface Scene {
   /**
-   * Draws what the view holds, at a growth of 0 to 1. Returns whether all of it,
-   * and the land around it, has the lines it should.
+   * Draws what the view holds, at a growth of 0 to 1, with the lines and plants
+   * `fitZoom` calls for (the view's own zoom if left out), scaled to the view's
+   * zoom as they are. Returns whether all of it, and the land around it, has the
+   * lines it should.
    */
-  draw(growth: number, view: View): boolean;
+  draw(growth: number, view: View, fitZoom?: number): boolean;
   /** Builds all that shows before returning. */
-  finish(view: View): void;
+  finish(view: View, fitZoom?: number): void;
 }
 
 /**
@@ -254,7 +264,7 @@ function createScene(
     });
   };
   /** What needs new lines for this zoom, from the middle of the view out. Hidden roads wait. */
-  const toBuild = ({ plots, roads }: Content, { pan, zoom }: View) => {
+  const toBuild = ({ plots, roads }: Content, { pan }: View, zoom: number) => {
     const [middleX, middleY] = [width / 2 + pan.x, height / 2 + pan.y];
     const shown = layers.roads ? [...plots, ...roads] : plots;
     return patchesToBuild(shown, lineFit(zoom).spacing)
@@ -267,9 +277,12 @@ function createScene(
   };
 
   return {
-    draw: (growth, view) => {
+    draw: (growth, view, fitZoom = view.zoom) => {
       const shown = inView(view);
-      const missing = [...toBuild(shown, view), ...toBuild(inView(view, READY_MARGIN), view)];
+      const missing = [
+        ...toBuild(shown, view, fitZoom),
+        ...toBuild(inView(view, READY_MARGIN), view, fitZoom),
+      ];
       workers.want(missing);
 
       context.fillStyle = fieldPalette.ground;
@@ -278,11 +291,11 @@ function createScene(
       const origin = originOf(view);
       context.translate(origin.x, origin.y);
       context.scale(view.zoom, view.zoom);
-      paint(shown, growth, view.zoom);
+      paint(shown, growth, fitZoom);
       context.restore();
       return missing.length === 0;
     },
-    finish: (view) => buildNow(toBuild(inView(view), view)),
+    finish: (view, fitZoom = view.zoom) => buildNow(toBuild(inView(view), view, fitZoom)),
   };
 }
 
@@ -291,7 +304,12 @@ export const sketch = (props: SketchProps) => {
   const params: PanelParams = { seed: SEED, animate: ANIMATE };
   const layers = startingLayers();
   const pan: Pt = { x: 0, y: 0 };
+  /** The view the user has set: the pad, slider and gestures move it; the drift wanders round it. */
   const view: View = { pan, zoom: 1 };
+  const drift: DriftParams = { ...DRIFT_DEFAULTS };
+  let driftAt = createDrift(params.seed);
+  /** The playhead last drawn, so an export catches the drift where it is. */
+  let playheadNow = 0;
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
   let settled = false;
 
@@ -306,6 +324,10 @@ export const sketch = (props: SketchProps) => {
   scene.finish(view);
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
+  const driftLimits = { size: { x: width, y: height }, reach, zoomRange: ZOOM };
+  /** The view drawn at a playhead: the user's own, or with the drift on, wandering round it. */
+  const shownView = (playhead: number): View =>
+    drift.drift ? driftedView(view, driftAt(playhead, drift.speed), drift, driftLimits) : view;
   /** Moves the view, as far as it goes. */
   const panTo = ({ x, y }: Pt) => {
     pan.x = clamp(x, -reach.x, reach.x);
@@ -336,6 +358,7 @@ export const sketch = (props: SketchProps) => {
     onSeed: () => {
       panTo({ x: 0, y: 0 });
       scene = createScene(props, params.seed, workers, layers);
+      driftAt = createDrift(params.seed);
       restart();
     },
     onAnimate: restart,
@@ -351,6 +374,7 @@ export const sketch = (props: SketchProps) => {
       onPan: redraw,
       onReset: () => viewTo({ pan: { x: 0, y: 0 }, zoom: 1 }),
     },
+    camera: { params: drift, ...DRIFT_RANGES, onChange: redraw },
   });
 
   const detachGestures = attachGestures(canvas, {
@@ -371,18 +395,24 @@ export const sketch = (props: SketchProps) => {
   }
 
   // An export asked for from outside (/export, the archive) gets the finished
-  // picture, however early it comes. `exportFrame` saves the canvas as it stands.
+  // picture, however early it comes, framed where the drift is if it is on.
+  // `exportFrame` saves the canvas as it stands.
   // With animate on, the shared runner (`src/index.ts`) also writes a second,
   // part-grown export about two seconds later.
   import.meta.hot?.on('mcp:export', () => {
-    scene.finish(view);
-    scene.draw(1, view);
+    const shown = shownView(playheadNow);
+    scene.finish(shown, view.zoom);
+    scene.draw(1, shown, view.zoom);
     props.exportFrame();
   });
 
   wrap.render = ({ playhead }: SketchProps) => {
-    if (params.animate) {
-      scene.draw(Math.min(1, playhead / GROWN_AT), view);
+    playheadNow = playhead;
+    if (params.animate || drift.drift) {
+      const growth = params.animate ? Math.min(1, playhead / GROWN_AT) : 1;
+      // Lines and plants for the user's zoom: the drift's breathing scales them like
+      // a camera, and rebuilds none.
+      scene.draw(growth, shownView(playhead), view.zoom);
     } else if (!settled) {
       settled = scene.draw(1, view);
     }
