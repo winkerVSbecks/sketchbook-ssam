@@ -615,12 +615,17 @@ function drawSprite(
 }
 
 let scratch: HTMLCanvasElement | undefined;
-/** One scratch canvas for the shadows of every tile, grown as needed. */
+/**
+ * One scratch canvas for the shadows of every tile, kept the canvas's size
+ * exactly, as on a fresh load: left larger (after a reel, or a 2160 take), it
+ * rasterised a shadow at the canvas's edge a pixel or two differently.
+ */
 function scratchFor(w: number, h: number): HTMLCanvasElement | undefined {
   if (w <= 0 || h <= 0) return undefined;
   scratch ??= document.createElement('canvas');
-  if (scratch.width < w) scratch.width = w;
-  if (scratch.height < h) scratch.height = h;
+  // Setting a size clears the canvas, so only when it changes.
+  if (scratch.width !== w) scratch.width = w;
+  if (scratch.height !== h) scratch.height = h;
   return scratch;
 }
 
