@@ -7,7 +7,8 @@
  * each plot and road (with the canola field's blossoms, the speckled field's flecks, the patchy field's tints, the edge strips, and which plots
  * `patches.ts` gives them), `gestures.ts`, which moves the view (on a stand-in canvas),
  * the grow-in's one clock (`patches.ts` drawn on a recording stand-in context),
- * and the layers the panel shows and hides (`layers.ts`, and the textures on the same stand-in).
+ * the layers the panel shows and hides (`layers.ts`, and the textures on the same stand-in),
+ * and the camera drift's noise loop (`drift.ts`).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -105,6 +106,12 @@ import {
   wayAlong,
   withYards,
 } from '../src/sketches/punjab-fields/pind';
+import {
+  createDrift,
+  DRIFT_DEFAULTS,
+  driftedView,
+  softLimit,
+} from '../src/sketches/punjab-fields/drift';
 import { convexHull } from '../src/sketches/punjab-fields/pind-draw';
 import type { Farmstead } from '../src/sketches/punjab-fields/pind';
 import {
@@ -2507,6 +2514,134 @@ test('a shadow is the hull of a footprint swept along the light', () => {
   ]);
   assert.equal(hull.length, 6);
   assert.ok(hull.some(([x, y]) => x === 0 && y === 0) && hull.some(([x, y]) => x === 3 && y === 4));
+});
+
+/**
+ * Camera drift
+ */
+
+const driftLimits = {
+  size: { x: CANVAS, y: CANVAS },
+  reach: { x: 2 * CANVAS, y: 2 * CANVAS },
+  zoomRange: ZOOM,
+};
+const driftSteps = 2000;
+const offsetGap = (a: { x: number; y: number; zoom: number }, b: typeof a) =>
+  Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.zoom - b.zoom));
+
+test('the drift loop closes: the same at 0 and 1, no bigger a step across the seam', () => {
+  for (const seed of SEEDS.slice(0, 10)) {
+    const drift = createDrift(seed);
+    for (const speed of [1, 2, 3]) {
+      const at = (i: number) => drift(i / driftSteps, speed);
+      assert.ok(offsetGap(at(0), at(driftSteps)) < 1e-9, `${seed} ×${speed} closes`);
+      let most = 0;
+      for (let i = 1; i < driftSteps; i++) most = Math.max(most, offsetGap(at(i), at(i - 1)));
+      const seam = offsetGap(at(driftSteps - 1), at(0));
+      assert.ok(seam <= most * 1.0001, `${seed} ×${speed}: seam ${seam} against ${most}`);
+      assert.ok(most < 0.03 * speed, `${seed} ×${speed}: smooth, most step ${most}`);
+    }
+  }
+});
+
+test('the drift is the same for a seed, differs between seeds, and its channels differ', () => {
+  const a = createDrift('punjab');
+  const b = createDrift('punjab');
+  const c = createDrift('punjab-2');
+  for (let i = 0; i < 50; i++) assert.deepEqual(a(i / 50), b(i / 50));
+  const ts = Array.from({ length: 50 }, (_, i) => i / 50);
+  assert.ok(ts.some((t) => offsetGap(a(t), c(t)) > 0.1));
+  assert.ok(ts.some((t) => Math.abs(a(t).x - a(t).y) > 0.1));
+  assert.ok(ts.some((t) => Math.abs(a(t).x - a(t).zoom) > 0.1));
+});
+
+test('the drift swings well out each way and never past ±1', () => {
+  for (const seed of SEEDS.slice(0, 10)) {
+    const drift = createDrift(seed);
+    const xs = Array.from({ length: driftSteps }, (_, i) => drift(i / driftSteps));
+    for (const channel of ['x', 'y', 'zoom'] as const) {
+      const values = xs.map((o) => o[channel]);
+      assert.ok(Math.max(...values.map(Math.abs)) <= 1, `${seed} ${channel} within ±1`);
+      assert.ok(Math.max(...values) - Math.min(...values) > 0.8, `${seed} ${channel} swings`);
+    }
+  }
+});
+
+test('softLimit leaves the middle alone, bends smoothly into the limits and never passes them', () => {
+  assert.equal(softLimit(0.3, -1, 1, 0.2), 0.3);
+  assert.equal(softLimit(0.8, -1, 1, 0.2), 0.8);
+  for (const v of [0.9, 1, 2, 50, -0.9, -1, -2, -50]) {
+    const out = softLimit(v, -1, 1, 0.2);
+    assert.ok(Math.abs(out) <= 1 && Math.abs(out) <= Math.abs(v), `${v} → ${out}`);
+  }
+  // Same slope either side of where the bend starts.
+  const slope = (v: number) =>
+    (softLimit(v + 1e-6, -1, 1, 0.2) - softLimit(v - 1e-6, -1, 1, 0.2)) / 2e-6;
+  assert.ok(Math.abs(slope(0.8) - 1) < 1e-3);
+  // Rises all the way.
+  for (let v = -3; v < 3; v += 0.01) {
+    assert.ok(softLimit(v + 0.01, -1, 1, 0.2) >= softLimit(v, -1, 1, 0.2));
+  }
+});
+
+test('the drifted view stays within the pan reach and zoom limits, wherever the user is', () => {
+  const drift = createDrift('punjab');
+  const centres = [
+    { pan: { x: 0, y: 0 }, zoom: 1 },
+    { pan: { x: 2 * CANVAS, y: -2 * CANVAS }, zoom: ZOOM.min },
+    { pan: { x: -2 * CANVAS, y: 2 * CANVAS }, zoom: ZOOM.max },
+  ];
+  for (const centre of centres) {
+    for (let i = 0; i < 400; i++) {
+      const view = driftedView(
+        centre,
+        drift(i / 400),
+        { panAmount: 1, zoomAmount: 0.5 },
+        driftLimits,
+      );
+      assert.ok(view.zoom >= ZOOM.min && view.zoom <= ZOOM.max, `zoom ${view.zoom}`);
+      assert.ok(Math.abs(view.pan.x) <= 2 * CANVAS && Math.abs(view.pan.y) <= 2 * CANVAS);
+    }
+  }
+});
+
+test('at the defaults the middle wanders about a third of the canvas and the zoom about ±20%', () => {
+  const drift = createDrift('punjab');
+  const centre = { pan: { x: 0, y: 0 }, zoom: 1 };
+  const views = Array.from({ length: 1000 }, (_, i) =>
+    driftedView(centre, drift(i / 1000), DRIFT_DEFAULTS, driftLimits),
+  );
+  const far = Math.max(...views.map(({ pan }) => Math.max(Math.abs(pan.x), Math.abs(pan.y))));
+  assert.ok(far > CANVAS / 5 && far <= CANVAS / 3 + 1e-9, `wanders ${far}`);
+  const zooms = views.map(({ zoom }) => zoom);
+  assert.ok(Math.max(...zooms) <= 1.2 + 1e-9 && Math.min(...zooms) >= 1 / 1.2 - 1e-9);
+  assert.ok(Math.max(...zooms) - Math.min(...zooms) > 0.2, 'breathes');
+  // Zoomed in, the wander is as big on screen, so smaller on the land.
+  const zoomedIn = driftedView(
+    { pan: { x: 0, y: 0 }, zoom: 1 },
+    drift(0.3),
+    DRIFT_DEFAULTS,
+    driftLimits,
+  );
+  const zoomedInMore = driftedView(
+    { pan: { x: 0, y: 0 }, zoom: 1.5 },
+    drift(0.3),
+    DRIFT_DEFAULTS,
+    driftLimits,
+  );
+  assert.ok(Math.abs(zoomedInMore.pan.x - (zoomedIn.pan.x * 1) / 1.5) < 1e-6);
+});
+
+test('no drift leaves the view as the user set it', () => {
+  const centre = { pan: { x: 120, y: -40 }, zoom: 0.8 };
+  const still = { x: 0, y: 0, zoom: 0 };
+  assert.deepEqual(driftedView(centre, still, DRIFT_DEFAULTS, driftLimits), centre);
+  const drift = createDrift('punjab');
+  assert.deepEqual(
+    driftedView(centre, drift(0.4), { panAmount: 0, zoomAmount: 0 }, driftLimits),
+    centre,
+  );
+  assert.equal(DRIFT_DEFAULTS.drift, false);
 });
 
 console.log(`\n${passed} tests passed`);
