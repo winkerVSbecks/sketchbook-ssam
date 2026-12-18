@@ -28,9 +28,10 @@
  * (`tractor.ts`): a red tractor with a white canopy (`tractor-draw.ts`), towing
  * nothing, drives straight up and down the plot, row after row, and the
  * rows it has driven are stubble. Its plot is filled with straight rows
- * instead of Nalee's lines, and is harvested in the same place at every zoom. It goes by ssam's playhead over the 120 s run, part way
- * through the field at its start, so even the finished picture is redrawn
- * each frame while a tractor is in view.
+ * instead of Nalee's lines, and is harvested in the same place at every zoom.
+ * It goes by ssam's playhead over the 120 s run, part way through the field
+ * at its start, so even the finished picture is redrawn each frame while a
+ * tractor is in view.
  * Each of these, the shadows and the three field textures can be hidden from
  * the panel's layers folder, which starts from the table in `layers.ts`.
  * With the grow-in on, everything keeps one clock: every plot's solid comes up
