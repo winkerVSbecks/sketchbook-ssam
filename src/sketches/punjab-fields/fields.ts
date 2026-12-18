@@ -128,6 +128,7 @@ import {
   harvestAt,
   placeTractors,
   plotKey,
+  RIG,
   rigPose,
   siteArea,
   stepsOf,
@@ -200,6 +201,11 @@ interface DrawOptions {
   prepare?: { view: View; zoom: number };
   /** Where the run is, 0 to 1 (ssam's playhead): it sets how far the tractors have got. */
   time?: number;
+  /**
+   * Redraw only round the plots a tractor is on, clipped to them, over the
+   * picture already there: what moves when nothing else does.
+   */
+  tractorsOnly?: boolean;
 }
 
 interface Scene {
@@ -443,9 +449,41 @@ function createScene(
     draw: (
       growth,
       view,
-      { fitZoom = view.zoom, buildZoom = fitZoom, ahead, prepare, time = 0 } = {},
+      { fitZoom = view.zoom, buildZoom = fitZoom, ahead, prepare, time = 0, tractorsOnly } = {},
     ) => {
-      const shown = inView(view);
+      const all = inView(view);
+      const origin = originOf(view);
+      // Round each plot a tractor is on, wide enough for the tractor overhanging
+      // its edge, its height and its shadow, in whole device pixels so the
+      // clipped redraw meets the picture round it without a seam.
+      const margin = 3 * RIG.body * PLAN_CELL * plantSize(fitZoom);
+      const clips = tractorsOnly
+        ? all.plots
+            .filter((patch) => tractorOn.has(plotKey(patch)))
+            .map(({ bounds: { x, y, w, h } }) => {
+              const device = (v: number, o: number) => (v * view.zoom + o) * pixelRatio;
+              const x0 = Math.floor(device(x - margin, origin.x));
+              const y0 = Math.floor(device(y - margin, origin.y));
+              const x1 = Math.ceil(device(x + w + margin, origin.x));
+              const y1 = Math.ceil(device(y + h + margin, origin.y));
+              return {
+                x: x0 / pixelRatio,
+                y: y0 / pixelRatio,
+                w: (x1 - x0) / pixelRatio,
+                h: (y1 - y0) / pixelRatio,
+              };
+            })
+        : [];
+      const near = (patch: Patch) =>
+        clips.some((clip) => {
+          const { x, y, w, h } = patch.bounds;
+          const [cx, cy] = [(clip.x - origin.x) / view.zoom, (clip.y - origin.y) / view.zoom];
+          const [cw, ch] = [clip.w / view.zoom, clip.h / view.zoom];
+          return x < cx + cw && x + w > cx && y < cy + ch && y + h > cy;
+        });
+      const shown = clips.length
+        ? { ...all, plots: all.plots.filter(near), roads: all.roads.filter(near) }
+        : all;
       const missing = [
         ...toBuild(shown, view, buildZoom),
         ...toBuild(inView(view, READY_MARGIN), view, buildZoom),
@@ -456,10 +494,14 @@ function createScene(
         : [];
       workers.want(missing, prepared);
 
+      context.save();
+      if (clips.length) {
+        context.beginPath();
+        clips.forEach(({ x, y, w, h }) => context.rect(x, y, w, h));
+        context.clip();
+      }
       context.fillStyle = fieldPalette.ground;
       context.fillRect(0, 0, width, height);
-      context.save();
-      const origin = originOf(view);
       context.translate(origin.x, origin.y);
       context.scale(view.zoom, view.zoom);
       paint(shown, growth, fitZoom, time);
@@ -508,6 +550,11 @@ export const sketch = (props: SketchProps) => {
   let playheadNow = 0;
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
   let settled = false;
+  /**
+   * Whether the finished picture is on the canvas, all but the tractors, which
+   * move: then only round them is drawn again.
+   */
+  let whole = false;
   /** A change of move under way: the view it eases from, and the playhead it started at. */
   interface MoveBlend {
     from: (playhead: number) => View;
@@ -556,6 +603,7 @@ export const sketch = (props: SketchProps) => {
   /** Has the loop draw again, or draws at once if it is paused. */
   const redraw = () => {
     settled = false;
+    whole = false;
     if (wrap.states.paused) props.render();
   };
 
@@ -629,6 +677,7 @@ export const sketch = (props: SketchProps) => {
   /** Draws again: from bare ground if the picture grows in, otherwise finished. */
   const restart = () => {
     settled = false;
+    whole = false;
     if (!params.animate) {
       props.render();
       return;
@@ -716,8 +765,10 @@ export const sketch = (props: SketchProps) => {
       drawBars();
       drawTitleAt(playhead);
     } else if (!settled) {
-      // Finished, it is drawn once, unless a tractor is in view: that moves with the playhead.
-      settled = scene.draw(1, view, { time: playhead }) && !scene.moving();
+      // Finished, it is drawn once, unless a tractor is in view: that moves with
+      // the playhead, and only round it is drawn again.
+      whole = scene.draw(1, view, { time: playhead, tractorsOnly: whole });
+      settled = whole && !scene.moving();
       drawBars();
     }
   };
