@@ -8,9 +8,8 @@
  *   user's own centre half-way, `pan amount` of the pan's whole span long. When
  *   the loop ends it starts again from the bottom: a plain cut, no fade. Its
  *   zoom is absolute, along one of the paths in `GLIDE_ZOOM` (push in 0.25 → 2 →
- *   1 → 0.25, pull out 2 → 0.25 → 1 → 2, out and in 1 → 0.25 → 2 → 1), each the
- *   same at both ends, so only the position changes across the cut. It takes
- *   nothing from the seed.
+ *   1, pull out 2 → 0.25 → 1, out and in 1 → 0.25 → 2), and cuts back to its
+ *   start with the position. It takes nothing from the seed.
  * - `wander` (`createDrift`): the seeded noise drift below.
  *
  * Both read the loop's turn `loops × playhead + phase`, so the timing, the loop
@@ -162,29 +161,29 @@ export function createDrift(seed: string): DriftPath {
   };
 }
 
+/** Share of the loop a zoom path's first move takes; the second takes the rest. */
+const FIRST_MOVE = 0.65;
+
 /**
- * The glide's zoom paths: at each share of the loop, the zoom it is at. Each
- * ends where it starts, so the loop's cut changes only the position. Varun's
- * push in is 0.25 → 2 → 1; its last leg back out to 0.25 is there to close it.
+ * The glide's zoom paths, Varun's two moves each: at each share of the loop,
+ * the zoom it is at. The second move arrives at the loop's end, and the zoom
+ * cuts back to the first waypoint as the loop starts again.
  */
 export const GLIDE_ZOOM: Record<ZoomPath, { at: number; zoom: number }[]> = {
   pushIn: [
     { at: 0, zoom: 0.25 },
-    { at: 0.6, zoom: 2 },
-    { at: 0.88, zoom: 1 },
-    { at: 1, zoom: 0.25 },
+    { at: FIRST_MOVE, zoom: 2 },
+    { at: 1, zoom: 1 },
   ],
   pullOut: [
     { at: 0, zoom: 2 },
-    { at: 0.6, zoom: 0.25 },
-    { at: 0.88, zoom: 1 },
-    { at: 1, zoom: 2 },
+    { at: FIRST_MOVE, zoom: 0.25 },
+    { at: 1, zoom: 1 },
   ],
   outAndIn: [
     { at: 0, zoom: 1 },
-    { at: 1 / 3, zoom: 0.25 },
-    { at: 0.75, zoom: 2 },
-    { at: 1, zoom: 1 },
+    { at: FIRST_MOVE, zoom: 0.25 },
+    { at: 1, zoom: 2 },
   ],
 };
 
@@ -194,15 +193,15 @@ export const GLIDE_ZOOM: Record<ZoomPath, { at: number; zoom: number }[]> = {
  * whose slope at each waypoint is set the Fritsch–Butland way: 0 where the zoom
  * turns back (so the widest and closest are where the table says, never passed)
  * and the harmonic mean of the two legs' slopes where it carries on the same
- * way. So it never overshoots a waypoint, and its rate of change has no jump,
- * at the waypoints or across the seam.
+ * way; 0 at the first and last, so it starts from rest and comes to rest. So it
+ * never overshoots a waypoint, and its rate of change has no jump inside the
+ * loop. At the turn of the loop it cuts back to the first waypoint.
  */
 function zoomAlong(waypoints: { at: number; zoom: number }[]) {
   const points = waypoints.map(({ at, zoom }) => ({ at, log: Math.log(zoom) }));
   const legs = points.slice(1).map((b, i) => (b.log - points[i].log) / (b.at - points[i].at));
-  // The loop wraps: the leg before the first waypoint is the last one.
   const slopes = points.map((_, i) => {
-    const [before, after] = [legs[(i - 1 + legs.length) % legs.length], legs[i % legs.length]];
+    const [before, after] = [legs[i - 1] ?? 0, legs[i] ?? 0];
     return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
   });
   return (turn: number) => {

@@ -34,13 +34,14 @@
  * `panel.ts` changes the seed, turns the grow-in on and off, shows and hides
  * layers, and zooms and moves the view; `gestures.ts` does so from the canvas.
  * The panel's camera folder sets the view drifting (`drift.ts`) round the view
- * the user has set, back where it began at the end of each loop. Its `glide`, the
- * default, is one steady aerial shot: a drone flying forward, straight up the
- * screen at a constant speed, while the zoom follows one of three paths (push
- * in 0.25 → 2 → 1 → 0.25 by default); at the end of each loop it starts again
- * from the bottom, a plain cut. Across that range the lines are built for the nearest of a few zooms
- * (`GLIDE_STAGES`), the next one ahead of need and kept spare until it is
- * reached, and drawn as wide as the zoom shown calls for. `wander` is a seeded
+ * the user has set, on a loop. Its `glide`, the default, is one steady aerial
+ * shot: a drone flying forward, straight up the screen at a constant speed,
+ * while the zoom follows one of three paths (push in 0.25 → 2 → 1 by default);
+ * at the end of each loop it starts again from the bottom at its first zoom, a
+ * plain cut. Across that range the lines are built for the nearest of a few
+ * zooms (`GLIDE_STAGES`), the next one ahead of need (the start's, before the
+ * cut) and kept spare until it is reached, and drawn as wide as the zoom shown
+ * calls for. The wander comes back where it began at the end of each loop. `wander` is a seeded
  * noise loop round the user's own zoom; its lines and plants stay as that zoom
  * has them, so its breathing scales them like a camera and rebuilds none.
  * Changing the move eases from one to the other.

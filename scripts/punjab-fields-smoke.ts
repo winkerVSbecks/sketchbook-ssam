@@ -2931,9 +2931,10 @@ test('the glide stays inside the pan reach at pan amount 1, sliding the flight b
   }
 });
 
-test('at the end of the loop the glide starts again from the bottom at the same zoom: a plain cut', () => {
+test('at the end of the loop the glide cuts back to the bottom and its first zoom', () => {
   for (const path of PATHS) {
     const glide = createGlide(path);
+    const [first, last] = [GLIDE_ZOOM[path][0].zoom, GLIDE_ZOOM[path].at(-1)!.zoom];
     for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
       const loops = loopsPerRun(loopSeconds);
       const [start, end] = [glide(0, loops), glide(1 / loops - 1e-9, loops)];
@@ -2941,9 +2942,10 @@ test('at the end of the loop the glide starts again from the bottom at the same 
         Math.abs(start.y - 1) < 1e-9 && Math.abs(end.y + 1) < 1e-6,
         `${path} bottom to top`,
       );
-      assert.ok(Math.abs(start.fixedZoom! - end.fixedZoom!) < 1e-6, `${path} same zoom`);
-      assert.ok(Math.abs(glide(1 / loops, loops).y - 1) < 1e-9, `${path} starts again`);
-      assert.equal(glideStage(start.fixedZoom!), glideStage(glide(1, loops).fixedZoom!));
+      assert.ok(Math.abs(start.fixedZoom! - first) < 1e-9, `${path} starts at ${first}`);
+      assert.ok(Math.abs(end.fixedZoom! - last) < 1e-6, `${path} ends at ${last}`);
+      const again = glide(1 / loops, loops);
+      assert.ok(Math.abs(again.y - 1) < 1e-9 && Math.abs(again.fixedZoom! - first) < 1e-9);
     }
   }
   assert.ok(
@@ -2952,7 +2954,7 @@ test('at the end of the loop the glide starts again from the bottom at the same 
   );
 });
 
-test('the zoom paths: push in 0.25 → 2 → 1 → 0.25, pull out 2 → 0.25 → 1 → 2, out and in 1 → 0.25 → 2 → 1', () => {
+test('the zoom paths, two moves each: push in 0.25 → 2 → 1, pull out 2 → 0.25 → 1, out and in 1 → 0.25 → 2', () => {
   assert.deepEqual(DRIFT_RANGES.zoomPath, {
     'push in': 'pushIn',
     'pull out': 'pullOut',
@@ -2960,50 +2962,53 @@ test('the zoom paths: push in 0.25 → 2 → 1 → 0.25, pull out 2 → 0.25 →
   });
   assert.equal(DRIFT_DEFAULTS.zoomPath, 'pushIn');
   const table = (path: (typeof PATHS)[number]) =>
-    GLIDE_ZOOM[path].map(({ at, zoom }) => [Math.round(at * 1000) / 1000, zoom]);
+    GLIDE_ZOOM[path].map(({ at, zoom }) => [at, zoom]);
   assert.deepEqual(table('pushIn'), [
     [0, 0.25],
-    [0.6, 2],
-    [0.88, 1],
-    [1, 0.25],
+    [0.65, 2],
+    [1, 1],
   ]);
   assert.deepEqual(table('pullOut'), [
     [0, 2],
-    [0.6, 0.25],
-    [0.88, 1],
-    [1, 2],
+    [0.65, 0.25],
+    [1, 1],
   ]);
   assert.deepEqual(table('outAndIn'), [
     [0, 1],
-    [0.333, 0.25],
-    [0.75, 2],
-    [1, 1],
+    [0.65, 0.25],
+    [1, 2],
   ]);
   for (const path of PATHS) {
-    for (const { at, zoom } of GLIDE_ZOOM[path]) {
-      assert.ok(Math.abs(glideZoom(path, at) - zoom) < 1e-12, `${path} at ${at}`);
-    }
-    const n = 12000;
-    const zooms = Array.from({ length: n + 1 }, (_, i) => glideZoom(path, i / n));
-    zooms.forEach((z) => assert.ok(z >= 0.25 - 1e-12 && z <= 2 + 1e-12, `${path} zoom ${z}`));
-    assert.ok(Math.abs(zooms[0] - zooms[n]) < 1e-12, `${path} ends where it starts`);
-    // Never past a waypoint: between two it stays between their zooms.
     const points = GLIDE_ZOOM[path];
+    // Its first two waypoints exactly, and the last as the loop ends (at 1 it has cut back).
+    assert.ok(Math.abs(glideZoom(path, 0) - points[0].zoom) < 1e-12);
+    assert.ok(Math.abs(glideZoom(path, points[1].at) - points[1].zoom) < 1e-12);
+    assert.ok(Math.abs(glideZoom(path, 1 - 1e-12) - points[2].zoom) < 1e-9, `${path} ends`);
+    const n = 12000;
+    const zooms = Array.from({ length: n }, (_, i) => glideZoom(path, i / n));
+    zooms.forEach((z) => assert.ok(z >= 0.25 - 1e-12 && z <= 2 + 1e-12, `${path} zoom ${z}`));
+    // Never past a waypoint: between two it stays between their zooms, and only goes one way.
     points.slice(1).forEach((b, k) => {
       const a = points[k];
       const [lo, hi] = [Math.min(a.zoom, b.zoom), Math.max(a.zoom, b.zoom)];
-      for (let t = a.at; t <= b.at; t += 0.001) {
+      let before = a.zoom;
+      for (let t = a.at + 0.001; t < b.at; t += 0.001) {
         const z = glideZoom(path, t);
         assert.ok(z >= lo - 1e-12 && z <= hi + 1e-12, `${path} overshoots at ${t}`);
+        assert.ok(Math.sign(z - before) !== -Math.sign(b.zoom - a.zoom), `${path} turns at ${t}`);
+        before = z;
       }
     });
-    // The rate of change (in log zoom) has no jump anywhere, the seam included.
+    // The rate of change (in log zoom) has no jump inside the loop: at the middle
+    // waypoint and everywhere between, and it comes to rest at the end.
     const rate = (t: number) =>
       (Math.log(glideZoom(path, t + 1e-7)) - Math.log(glideZoom(path, t - 1e-7))) / 2e-7;
-    for (const { at } of points) {
-      const [before, after] = [rate(at - 1e-5), rate(at + 1e-5)];
-      assert.ok(Math.abs(before - after) < 2e-2, `${path} rate at ${at}: ${before}, ${after}`);
-    }
+    const [before, after] = [rate(points[1].at - 1e-5), rate(points[1].at + 1e-5)];
+    assert.ok(Math.abs(before - after) < 2e-2, `${path} rate at the middle: ${before}, ${after}`);
+    const rates = Array.from({ length: 999 }, (_, i) => rate((i + 1) / 1000));
+    const steps = rates.slice(1).map((r, i) => Math.abs(r - rates[i]));
+    assert.ok(Math.max(...steps) < 0.5, `${path} rate steps at most ${Math.max(...steps)}`);
+    assert.ok(Math.abs(rate(1 - 1e-6)) < 1e-2, `${path} comes to rest`);
   }
 });
 
