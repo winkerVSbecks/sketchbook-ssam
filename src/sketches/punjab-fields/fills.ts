@@ -132,6 +132,12 @@ export interface BlossomGroup {
   points: number[];
   /** For each, how far along its line it sits, 0 to 1: it opens once the line has grown that far. */
   opens: number[];
+  /**
+   * For each blossom dotted along the lines, the index in `Fill.lines` of the
+   * line it is on, so a harvest can take it with its line (`tractor.ts`). The
+   * flecks of an edge strip sit on the lattice, not on a line, and have none.
+   */
+  lines?: number[];
 }
 
 export interface Fill {
@@ -339,10 +345,10 @@ function blossomsAlong(
   const groups = new Map<string, BlossomGroup>(
     [...colors, ...(speckle ? [speckle.shade] : [])].map((color) => [
       color,
-      { color, points: [], opens: [] },
+      { color, points: [], opens: [], lines: [] as number[] },
     ]),
   );
-  const add = (x: number, y: number, opens: number) => {
+  const add = (x: number, y: number, opens: number, line: number) => {
     let color: string | undefined;
     if (speckle && density) {
       const thick = density(x, y);
@@ -354,16 +360,17 @@ function blossomsAlong(
     const drift = () => rng.range(-BLOSSOM_DRIFT, BLOSSOM_DRIFT) * step;
     group.points.push(x + drift(), y + drift());
     group.opens.push(opens);
+    group.lines?.push(line);
   };
 
-  lines.forEach(({ points }) => {
+  lines.forEach(({ points }, line) => {
     const corners = points.length / 2;
     const segments = Array.from({ length: corners - 1 }, (_, i) =>
       Math.hypot(points[2 * i + 2] - points[2 * i], points[2 * i + 3] - points[2 * i + 1]),
     );
     const length = segments.reduce((a, b) => a + b, 0);
     if (length === 0) {
-      add(points[0], points[1], 0);
+      add(points[0], points[1], 0, line);
       return;
     }
     // Where along the line the next blossom goes, and the segment that holds it.
@@ -376,7 +383,7 @@ function blossomsAlong(
       }
       const t = segments[segment] === 0 ? 0 : Math.min(1, (at - start) / segments[segment]);
       const [ax, ay, bx, by] = points.slice(2 * segment, 2 * segment + 4);
-      add(ax + (bx - ax) * t, ay + (by - ay) * t, at / length);
+      add(ax + (bx - ax) * t, ay + (by - ay) * t, at / length, line);
       at += rng.range(...BLOSSOM_GAP) * step;
     }
   });

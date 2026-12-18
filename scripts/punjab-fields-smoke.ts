@@ -163,6 +163,28 @@ import {
 } from '../src/sketches/punjab-fields/voxels';
 import type { VoxelPlant } from '../src/sketches/punjab-fields/voxels';
 import {
+  cornerOf,
+  harvestAt,
+  isHarvested,
+  LAST_SHARE,
+  LONGEST_HOP,
+  MOST_TRACTORS,
+  placeTractors,
+  plotKey,
+  pointAlong,
+  RIG,
+  rigPose,
+  siteArea,
+  SPEED,
+  STARTS,
+  stepsOf,
+  TRACTOR_REACH,
+  tractorRoute,
+  tractorShare,
+  tractorSites,
+} from '../src/sketches/punjab-fields/tractor';
+import type { Tractor } from '../src/sketches/punjab-fields/tractor';
+import {
   drawWidescreen,
   WIDESCREEN_RATIO,
   widescreenBar,
@@ -3529,6 +3551,307 @@ test('the title, with its shadow, sits wholly inside the opening', () => {
     assert.ok(y >= bar, `top ${y} under bar ${bar}`);
     assert.ok(y + (TITLE_ROWS.length + 1) * cell <= 1080 - bar);
   }
+});
+
+console.log('tractors');
+
+const TRACTOR_SEEDS = ['punjab', ...Array.from({ length: 24 }, (_, i) => `tractor-${i}`)];
+/** The canvas middle on the land's lattice, as `fields.ts` finds it. */
+const latticeMiddle = (): [number, number] => {
+  const [originX, originY] = lattice.toWorld(0, 0);
+  const [u, v] = [(CANVAS / 2 - originX) / 4, (CANVAS / 2 - originY) / 4];
+  return [u * Math.cos(TILT) + v * Math.sin(TILT), v * Math.cos(TILT) - u * Math.sin(TILT)];
+};
+/** A scene's tractors and the patches they work, gathered as `fields.ts` does. */
+function sceneTractors(seed: string) {
+  const land = createLand({ seed, cols: COLS, rows: ROWS, plantingDensity: 0.06 });
+  const palette = fieldsPalette();
+  const sources = land.tilesIn(siteArea(latticeMiddle(), 4)).map((tile) => ({
+    tile,
+    plots: plotPatches(tile, lattice.toWorld, palette),
+    farmsteads: chooseFarmsteads(tile.seed, tile.layout, palette).map(({ plot }) => plot),
+  }));
+  const sites = tractorSites(sources, lattice.toWorld, [CANVAS / 2, CANVAS / 2]);
+  const tractors = placeTractors(seed, sites);
+  const patchOf = (tractor: Tractor) =>
+    sites.find(({ patch }) => plotKey(patch) === tractor.key)!.patch;
+  return { sources, sites, tractors, patchOf };
+}
+const scenes = new Map(TRACTOR_SEEDS.map((seed) => [seed, sceneTractors(seed)]));
+/** A tractor's route through its plot's lines at a zoom, as the scene builds them. */
+const routeAt = (patch: Patch, tractor: Tractor, zoom = 1) => {
+  const { spec } = patch.fitAt(lineFit(zoom).spacing);
+  const fill = buildFill(spec);
+  return { fill, route: tractorRoute(fill, cornerOf(patch, tractor.corner), stepsOf(spec)) };
+};
+/** How far a point is from a polyline. */
+const distanceToLine = ([px, py]: [number, number], points: number[]) => {
+  let best = Math.hypot(px - points[0], py - points[1]);
+  for (let i = 2; i < points.length; i += 2) {
+    const [ax, ay, bx, by] = [points[i - 2], points[i - 1], points[i], points[i + 1]];
+    const [dx, dy] = [bx - ax, by - ay];
+    const t =
+      dx || dy
+        ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+        : 0;
+    best = Math.min(best, Math.hypot(px - (ax + t * dx), py - (ay + t * dy)));
+  }
+  return best;
+};
+
+test('a scene has one or two tractors, on the default seed two, every seed at most two', () => {
+  scenes.forEach(({ tractors }, seed) => {
+    assert.ok(tractors.length <= MOST_TRACTORS, seed);
+  });
+  assert.equal(scenes.get('punjab')!.tractors.length, 2);
+  const counts = [...scenes.values()].map(({ tractors }) => tractors.length);
+  assert.ok(counts.filter((count) => count >= 1).length >= 0.8 * counts.length, `${counts}`);
+});
+
+test('at most two tractors are in view at any zoom and pan; the first view has its tractors', () => {
+  const zooms = [ZOOM.min, 0.5, 1, 1.5, ZOOM.max];
+  const pans = [-2, -1, -0.5, 0, 0.5, 1, 2].map((share) => share * CANVAS);
+  scenes.forEach(({ tractors, patchOf }, seed) => {
+    const middles = tractors.map((tractor) => {
+      const patch = patchOf(tractor);
+      return lattice.toWorld(patch.x + patch.w / 2, patch.y + patch.h / 2);
+    });
+    for (const zoom of zooms) {
+      for (const px of pans) {
+        for (const py of pans) {
+          const [halfW, halfH] = [CANVAS / 2 / zoom, CANVAS / 2 / zoom];
+          const [cx, cy] = [CANVAS / 2 + px, CANVAS / 2 + py];
+          const seen = middles.filter(
+            ([x, y]) => Math.abs(x - cx) <= halfW + 50 && Math.abs(y - cy) <= halfH + 50,
+          );
+          assert.ok(seen.length <= 2, `${seed} zoom ${zoom} pan ${px},${py}`);
+        }
+      }
+    }
+    // Every tractor's plot middle is inside the first view at zoom 1.
+    middles.forEach(([x, y]) =>
+      assert.ok(Math.hypot(x - CANVAS / 2, y - CANVAS / 2) <= TRACTOR_REACH, seed),
+    );
+  });
+});
+
+test('tractors work crop plots only, never a farmstead or a plot with a plant on its edge, and never two close', () => {
+  scenes.forEach(({ sources, tractors, patchOf }, seed) => {
+    tractors.forEach((tractor) => {
+      const patch = patchOf(tractor);
+      assert.equal(patch.kind, 'crop', seed);
+      assert.ok(
+        !sources.some(({ tile, farmsteads }) =>
+          farmsteads.some((plot) => tile.x + plot.x === patch.x && tile.y + plot.y === patch.y),
+        ),
+      );
+      sources.forEach(({ tile }) =>
+        tile.layout.plantings.forEach(({ x, y }) => {
+          const [px, py] = [tile.x + x, tile.y + y];
+          const on =
+            px >= patch.x && px <= patch.x + patch.w && py >= patch.y && py <= patch.y + patch.h;
+          assert.ok(!on, `${seed}: plant at ${px},${py} on ${tractor.key}`);
+        }),
+      );
+    });
+    if (tractors.length === 2) {
+      const [a, b] = tractors;
+      const gap = Math.max(
+        a.x - (b.x + b.w),
+        b.x - (a.x + a.w),
+        a.y - (b.y + b.h),
+        b.y - (a.y + a.h),
+      );
+      assert.ok(gap >= 12, seed);
+    }
+  });
+});
+
+test('the same seed places the same tractors; other seeds place others', () => {
+  const again = sceneTractors('punjab');
+  assert.deepEqual(again.tractors, scenes.get('punjab')!.tractors);
+  const keys = new Set(
+    [...scenes.values()].map(({ tractors }) => tractors.map(({ key }) => key).join('|')),
+  );
+  assert.ok(keys.size > TRACTOR_SEEDS.length / 2);
+});
+
+test('a route drives only along the lines, hopping at most a few lines between them, harvesting each stretch once', () => {
+  scenes.forEach(({ tractors, patchOf }, seed) =>
+    tractors.forEach((tractor) => {
+      for (const zoom of [ZOOM.min, 0.5, 1, 2]) {
+        const { fill, route } = routeAt(patchOf(tractor), tractor, zoom);
+        assert.ok(route.legs.length > 0, `${seed} zoom ${zoom}`);
+        let start = 0;
+        const driven = new Map<number, [number, number][]>();
+        route.legs.forEach((leg, i) => {
+          assert.ok(Math.abs(leg.start - start) < 1e-6);
+          start += leg.length;
+          if (leg.line < 0) {
+            assert.ok(leg.length <= LONGEST_HOP * fill.step + 1e-6, `${seed}: hop ${leg.length}`);
+            // A hop only ever joins two lines: it starts and ends on one.
+            [0, 2].forEach((end) => {
+              const point: [number, number] = [leg.points[end], leg.points[end + 1]];
+              const nearest = Math.min(
+                ...fill.lines.map(({ points }) => distanceToLine(point, points)),
+              );
+              assert.ok(nearest < 1e-6, `${seed}: hop ${i} ends off the lines`);
+            });
+            return;
+          }
+          for (let k = 0; k < leg.points.length; k += 2) {
+            const point: [number, number] = [leg.points[k], leg.points[k + 1]];
+            assert.ok(
+              distanceToLine(point, fill.lines[leg.line].points) < 1e-6,
+              `${seed} zoom ${zoom}`,
+            );
+          }
+          // A retrace drives back over what is harvested, and harvests nothing.
+          if (leg.retrace) {
+            assert.ok(driven.get(leg.line)?.some(([a, b]) => a < leg.span[1] && leg.span[0] < b));
+            return;
+          }
+          const spans = driven.get(leg.line) ?? [];
+          spans.forEach(([a, b]) =>
+            assert.ok(
+              leg.span[1] <= a + 1e-9 || leg.span[0] >= b - 1e-9,
+              `${seed}: line driven twice`,
+            ),
+          );
+          driven.set(leg.line, [...spans, leg.span]);
+        });
+        assert.ok(Math.abs(start - route.length) < 1e-6);
+        assert.ok(
+          route.cover > (zoom === 1 ? 0.45 : 0.2) && route.cover <= 1 + 1e-9,
+          `${seed} zoom ${zoom}: ${route.cover}`,
+        );
+      }
+    }),
+  );
+});
+
+test('the tractor is on its lines at every moment, or on a short hop between two', () => {
+  scenes.forEach(({ tractors, patchOf }, seed) =>
+    tractors.forEach((tractor) => {
+      const { fill, route } = routeAt(patchOf(tractor), tractor);
+      for (let t = 0; t < 1; t += 1 / 97) {
+        const s = tractorShare(tractor, t) * route.length;
+        const { at, leg } = pointAlong(route, s);
+        const { line, points } = route.legs[leg];
+        if (line >= 0) {
+          assert.ok(distanceToLine(at, fill.lines[line].points) < 1e-6, `${seed} at ${t}`);
+        } else {
+          assert.ok(distanceToLine(at, points) < 1e-6);
+        }
+        const nearest = Math.min(...fill.lines.map((l) => distanceToLine(at, l.points)));
+        assert.ok(nearest <= (LONGEST_HOP / 2) * fill.step + 1e-6, `${seed} at ${t}: ${nearest}`);
+      }
+    }),
+  );
+});
+
+test('the harvest grows through the run, starts part done, and starts again at the restart', () => {
+  scenes.forEach(({ tractors, patchOf }, seed) =>
+    tractors.forEach((tractor) => {
+      const { route } = routeAt(patchOf(tractor), tractor);
+      assert.ok(tractor.from >= STARTS[0] && tractor.from <= STARTS[1]);
+      assert.ok(tractor.to > tractor.from && tractor.to <= LAST_SHARE);
+      let before = -1;
+      for (let t = 0; t < 1; t += 1 / 240) {
+        const { length } = harvestAt(route, tractorShare(tractor, t) * route.length);
+        assert.ok(length >= before - 1e-9, `${seed} at ${t}`);
+        before = length;
+      }
+      const first = harvestAt(route, tractorShare(tractor, 0) * route.length).length;
+      assert.ok(first > 0, `${seed}: nothing harvested at playhead 0`);
+      assert.ok(before > first);
+      // The run's restart: playhead 1 is playhead 0 again.
+      assert.equal(tractorShare(tractor, 1), tractorShare(tractor, 0));
+      assert.equal(tractorShare(tractor, 2.25), tractorShare(tractor, 0.25));
+    }),
+  );
+});
+
+test('the harvest drives at about SPEED, slower only on a small plot', () => {
+  scenes.forEach(({ tractors, patchOf }, seed) =>
+    tractors.forEach((tractor) => {
+      const { route } = routeAt(patchOf(tractor), tractor);
+      const perSecond = ((tractor.to - tractor.from) * route.length) / RUN_SECONDS;
+      assert.ok(perSecond <= SPEED + 1e-6, seed);
+      if (tractor.to < LAST_SHARE) assert.ok(Math.abs(perSecond - SPEED) < 1e-6, seed);
+    }),
+  );
+});
+
+test('a harvest names the stretches driven, and the blossoms on them', () => {
+  const { tractors, patchOf } = sceneTractors('punjab');
+  const [tractor] = tractors;
+  const { route } = routeAt(patchOf(tractor), tractor);
+  const s = route.length / 2;
+  const harvest = harvestAt(route, s);
+  const lineLegs = route.legs.filter(({ line, retrace }) => line >= 0 && !retrace);
+  harvest.full.forEach((leg) => assert.ok(leg.start + leg.length <= s));
+  const total = sum(
+    [...harvest.spans].flatMap(([line, spans]) =>
+      spans.map(([a, b]) => (b - a) * buildFill(patchOf(tractor).fitAt(1).spec).lines[line].length),
+    ),
+  );
+  assert.ok(Math.abs(total - harvest.length) < 1e-6);
+  const done = lineLegs.find((leg) => leg.start + leg.length < s)!;
+  const midway = (done.span[0] + done.span[1]) / 2;
+  assert.ok(isHarvested(harvest, done.line, midway));
+  const ahead = lineLegs.find((leg) => leg.start > s)!;
+  const notYet = (ahead.span[0] + ahead.span[1]) / 2;
+  assert.ok(!isHarvested(harvest, ahead.line, notYet));
+  // The stretch of a run part driven runs from the end it was entered by.
+  const { partial } = harvestAt(route, lineLegs[3].start + lineLegs[3].length / 2);
+  assert.ok(partial);
+  const spans = harvestAt(route, partial.leg.start + partial.done).spans.get(partial.leg.line)!;
+  const last = spans[spans.length - 1];
+  if (partial.leg.reversed) assert.ok(Math.abs(last[1] - partial.leg.span[1]) < 1e-9);
+  else assert.ok(Math.abs(last[0] - partial.leg.span[0]) < 1e-9);
+});
+
+test('every blossom knows the line it is on', () => {
+  const plot: Plot = { kind: 'crop', x: 3, y: 5, w: 30, h: 18 };
+  const fill = buildFill(
+    plotFillSpec(plot, 'punjab', canolaPlot.lines, 1, { blossoms: canolaPlot.blossoms }),
+  );
+  assert.ok(fill.blossoms!.length > 0);
+  fill.blossoms!.forEach(({ points, opens, lines }) => {
+    assert.equal(lines!.length, opens.length);
+    lines!.forEach((line, i) => {
+      // Nudged off its line by at most BLOSSOM_DRIFT each way.
+      const at: [number, number] = [points[2 * i], points[2 * i + 1]];
+      assert.ok(distanceToLine(at, fill.lines[line].points) <= 0.2 * Math.SQRT2 * fill.step + 1e-6);
+    });
+  });
+});
+
+test('the trailer follows behind the tractor, both along the route', () => {
+  const { tractors, patchOf } = sceneTractors('punjab');
+  tractors.forEach((tractor) => {
+    const { route } = routeAt(patchOf(tractor), tractor);
+    for (let t = 0; t < 1; t += 1 / 31) {
+      const s = tractorShare(tractor, t) * route.length;
+      const pose = rigPose(route, s);
+      const between = Math.hypot(
+        pose.tractor.middle[0] - pose.trailer.middle[0],
+        pose.tractor.middle[1] - pose.trailer.middle[1],
+      );
+      // As far apart as their lengths set them, or nearer where the route turns.
+      assert.ok(between <= RIG.body / 2 + RIG.hitch + RIG.trailer / 2 + 1e-6);
+      [pose.tractor.heading, pose.trailer.heading].forEach(([x, y]) =>
+        assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-6),
+      );
+      // Where the route runs straight the tractor faces the way it drives.
+      const back = pointAlong(route, s - RIG.body);
+      if (back.leg === pose.nose.leg && route.legs[back.leg].points.length === 4) {
+        const [hx, hy] = pose.tractor.heading;
+        assert.ok(hx * pose.nose.heading[0] + hy * pose.nose.heading[1] > 0.999);
+      }
+    }
+  });
 });
 
 console.log(`\n${passed} tests passed`);
