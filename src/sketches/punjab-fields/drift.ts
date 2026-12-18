@@ -1,8 +1,19 @@
 /**
- * Camera drift: the view wanders over the land and breathes in and out, on a
- * loop that comes back to where it began.
+ * Camera drift: the view moves over the land and its zoom pushes in and pulls
+ * out, on a loop that comes back to where it began. Two moves:
  *
- * Each of three channels (pan x, pan y, zoom) reads its own seeded simplex
+ * - `glide` (`createGlide`), the default: one steady aerial shot. The middle of
+ *   the view travels once a loop round an ellipse twice as long as it is wide,
+ *   its long axis along the lattice's roads, at a constant pace and always the
+ *   same way round; the zoom is widest as the loop starts and closest half-way,
+ *   one slow push in and one pull out. The seed picks which way round it goes
+ *   and where on the ellipse it starts.
+ * - `wander` (`createDrift`): the seeded noise drift below.
+ *
+ * Both read the loop's turn `loops × playhead + phase`, so the timing, the loop
+ * lengths and the phase carried over a change are the same for each.
+ *
+ * Each of the wander's three channels (pan x, pan y, zoom) reads its own seeded simplex
  * noise round a circle in noise space, at angle `2π × (loops × playhead + phase)`.
  * A circle ends where it starts, heading the same way, so the loop has no seam.
  * The run is `RUN_SECONDS` long and each loop length divides it exactly, so a
@@ -18,15 +29,19 @@ import Random from 'canvas-sketch-util/random';
 import type { Pt } from '../../ui';
 import type { View } from './gestures';
 
+/** How the camera moves: one steady glide round an ellipse, or the noise wander. */
+export type DriftMove = 'glide' | 'wander';
+
 /** What the panel's camera folder sets. */
 export interface DriftParams {
   drift: boolean;
+  move: DriftMove;
   /** How far the middle wanders, as a share of the canvas on screen. */
   panAmount: number;
   /**
    * How far the zoom breathes either way: out to the user's zoom over
-   * `1 + zoomAmount`, in to it times `1 + zoomAmount`. So 0.2 swings between
-   * about 0.83 and 1.2 times it, and 1 between half and double.
+   * `1 + zoomAmount`, in to it times `1 + zoomAmount`. So 0.35 swings between
+   * about 0.74 and 1.35 times it, and 1 between half and double.
    */
   zoomAmount: number;
   /** Seconds one loop takes; one of `DRIFT_RANGES.loopSeconds`. */
@@ -40,13 +55,15 @@ export const GROWN_SECONDS = 5.6;
 
 export const DRIFT_DEFAULTS: DriftParams = {
   drift: false,
+  move: 'glide',
   panAmount: 1 / 3,
-  zoomAmount: 0.2,
+  zoomAmount: 0.35,
   loopSeconds: 120,
 };
 
 /** The panel's ranges. Every loop length divides `RUN_SECONDS` exactly. */
 export const DRIFT_RANGES = {
+  move: ['glide', 'wander'] as DriftMove[],
   panAmount: { min: 0, max: 1 },
   zoomAmount: { min: 0, max: 1 },
   loopSeconds: [120, 60, 40, 20, 10],
@@ -100,10 +117,11 @@ export interface DriftOffset {
   zoom: number;
 }
 
-/** The drift for a seed: the same seed gives the same loop. */
-export function createDrift(
-  seed: string,
-): (playhead: number, loops?: number, phase?: number) => DriftOffset {
+/** Where the drift is at a playhead, for `loops` loops a run, carried on by `phase`. */
+export type DriftPath = (playhead: number, loops?: number, phase?: number) => DriftOffset;
+
+/** The wander for a seed: the same seed gives the same loop. */
+export function createDrift(seed: string): DriftPath {
   const channel = (name: string) => {
     const noise = Random.createRandom(`${seed}/drift/${name}`);
     return (angle: number) =>
@@ -119,6 +137,92 @@ export function createDrift(
     const angle = 2 * Math.PI * (loops * playhead + phase);
     return { x: x(angle), y: y(angle), zoom: zoom(angle) };
   };
+}
+
+/** The glide's ellipse: its short axis over its long one. */
+export const GLIDE_ASPECT = 0.5;
+/** Cosine terms kept of the ellipse's speed; they shrink by about a third each. */
+const GLIDE_TERMS = 32;
+/** Samples of the speed the terms are read from (spectrally exact for a smooth loop). */
+const GLIDE_SAMPLES = 512;
+
+/**
+ * Arc length round the ellipse `(cos φ, b sin φ)` as a smooth function of φ, so
+ * a constant pace can be had by solving for φ.
+ * The speed `√(sin²φ + b² cos²φ)` is even and repeats every π, so it is a sum of
+ * `cos 2kφ`; its integral, the arc length, is the mean speed times φ plus a sum
+ * of `sin 2kφ`. `angleAt` inverts that by Newton's method from φ = the even
+ * share of the turn, which is already close; three or four steps reach machine
+ * precision, so the pace is constant and every derivative stays smooth.
+ */
+function ellipseArc(aspect: number) {
+  const speed = (phi: number) => Math.hypot(Math.sin(phi), aspect * Math.cos(phi));
+  const terms = Array.from({ length: GLIDE_TERMS + 1 }, (_, k) => {
+    let sum = 0;
+    for (let i = 0; i < GLIDE_SAMPLES; i++) {
+      const phi = (2 * Math.PI * i) / GLIDE_SAMPLES;
+      sum += speed(phi) * Math.cos(2 * k * phi);
+    }
+    return ((k === 0 ? 1 : 2) * sum) / GLIDE_SAMPLES;
+  });
+  const mean = terms[0];
+  const arc = (phi: number) =>
+    terms.reduce(
+      (s, c, k) => (k === 0 ? s + c * phi : s + (c * Math.sin(2 * k * phi)) / (2 * k)),
+      0,
+    );
+  return {
+    /** The ellipse's angle that has gone `share` of the way round (any real number). */
+    angleAt: (share: number) => {
+      const target = mean * 2 * Math.PI * share;
+      let phi = 2 * Math.PI * share;
+      for (let i = 0; i < 6; i++) phi -= (arc(phi) - target) / speed(phi);
+      return phi;
+    },
+  };
+}
+
+const glideArc = ellipseArc(GLIDE_ASPECT);
+
+/**
+ * The glide for a seed: the middle goes once a loop round an ellipse, long axis
+ * at `axis` radians (along the roads), at a constant pace, the same way round
+ * throughout; the zoom is `-cos` of the turn, widest (-1) as the loop starts and
+ * closest (+1) half-way. Each channel is in -1 to 1, as the wander's are, so
+ * `driftedView` scales and limits both alike. The seed picks the way round and
+ * the starting place on the ellipse.
+ */
+export function createGlide(seed: string, axis: number): DriftPath {
+  const random = Random.createRandom(`${seed}/drift/glide`);
+  const way = random.boolean() ? 1 : -1;
+  const start = random.value();
+  const [cos, sin] = [Math.cos(axis), Math.sin(axis)];
+  return (playhead, loops = 1, phase = 0) => {
+    const turn = loops * playhead + phase;
+    const phi = glideArc.angleAt(start + way * turn);
+    const [along, across] = [Math.cos(phi), GLIDE_ASPECT * Math.sin(phi)];
+    return {
+      x: along * cos - across * sin,
+      y: along * sin + across * cos,
+      zoom: -Math.cos(2 * Math.PI * turn),
+    };
+  };
+}
+
+/** Seconds a change of move takes to ease from the old path to the new. */
+export const MOVE_BLEND_SECONDS = 3;
+
+/**
+ * The drift `share` (0 to 1) of the way from one path's offset to another's,
+ * along a smoothstep, so a change of move part way does not make the view jump:
+ * both paths keep running while the sketch slides `share` up over
+ * `MOVE_BLEND_SECONDS`.
+ */
+export function blendOffsets(from: DriftOffset, to: DriftOffset, share: number): DriftOffset {
+  const t = Math.min(1, Math.max(0, share));
+  const w = t * t * (3 - 2 * t);
+  const mix = (a: number, b: number) => a + (b - a) * w;
+  return { x: mix(from.x, to.x), y: mix(from.y, to.y), zoom: mix(from.zoom, to.zoom) };
 }
 
 /**
@@ -170,8 +274,10 @@ export function driftedView(
 }
 
 /**
- * The widest the drift can show from where its pan is now: the drifted view at
- * its farthest out. Fills for it are built ahead, so a zoom out finds them ready.
+ * The widest the drift can show from where its pan is at `offset`: the drifted
+ * view at its farthest out. Fills for it are built ahead, so a zoom out finds
+ * them ready; the sketch passes the offset a little ahead on the path, so land
+ * the camera is heading for is ready too.
  */
 export function widestView(
   centre: View,

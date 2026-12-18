@@ -33,9 +33,11 @@
  * view part way is as grown as the rest.
  * `panel.ts` changes the seed, turns the grow-in on and off, shows and hides
  * layers, and zooms and moves the view; `gestures.ts` does so from the canvas.
- * The panel's camera folder sets the view drifting (`drift.ts`): a seeded noise
- * loop wanders it round the view the user has set and breathes its zoom in and
- * out, and is back where it began at the end of each loop. The lines and plants
+ * The panel's camera folder sets the view drifting (`drift.ts`) round the view
+ * the user has set, back where it began at the end of each loop. Its `glide`, the
+ * default, is one steady aerial shot: round an ellipse laid along the roads at a
+ * constant pace, pushing in to half-way round and pulling out again; `wander` is
+ * a seeded noise loop. Changing the move eases from one to the other. The lines and plants
  * stay as the user's own zoom has them, so the breathing scales them like a
  * camera and rebuilds none; only new land drifting into view is built.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
@@ -47,17 +49,20 @@ import { clamp } from '../../ui';
 import type { Pt } from '../../ui';
 import type { DomainToWorld } from '../nalee';
 import {
+  blendOffsets,
   createDrift,
+  createGlide,
   DRIFT_DEFAULTS,
   DRIFT_RANGES,
   driftedView,
   widestView,
   growthAt,
   loopsPerRun,
+  MOVE_BLEND_SECONDS,
   phaseAfterChange,
   RUN_SECONDS,
 } from './drift';
-import type { DriftParams } from './drift';
+import type { DriftMove, DriftOffset, DriftParams, DriftPath } from './drift';
 import { attachGestures } from './gestures';
 import type { View } from './gestures';
 import { createLand } from './land';
@@ -94,6 +99,14 @@ const SEED = 'punjab';
 const ANIMATE = false;
 /** Angle of the whole patchwork, in degrees. */
 const TILT = 35;
+/**
+ * The glide's long axis, in radians: the lattice's y axis, along which each
+ * tile's first and longest road runs, so the camera tracks along the grain on
+ * the ellipse's long sides and sweeps across it at the ends.
+ */
+const GLIDE_AXIS = ((TILT + 90) * Math.PI) / 180;
+/** The widest view built ahead is this far along the drift's path, so land it heads for is ready. */
+const AHEAD_SECONDS = 2;
 /**
  * Spacing of the plan in canvas units: plots, ways and plants are laid out on
  * this lattice, so it sets their size.
@@ -317,7 +330,11 @@ export const sketch = (props: SketchProps) => {
   /** The view the user has set: the pad, slider and gestures move it; the drift wanders round it. */
   const view: View = { pan, zoom: 1 };
   const drift: DriftParams = { ...DRIFT_DEFAULTS };
-  let driftAt = createDrift(params.seed);
+  const paths = (seed: string): Record<DriftMove, DriftPath> => ({
+    glide: createGlide(seed, GLIDE_AXIS),
+    wander: createDrift(seed),
+  });
+  let driftPaths = paths(params.seed);
   /** Loops a run at the loop length drawn, and the phase that carried the view over the last change. */
   let driftLoops = loopsPerRun(drift.loopSeconds);
   let driftPhase = 0;
@@ -325,6 +342,27 @@ export const sketch = (props: SketchProps) => {
   let playheadNow = 0;
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
   let settled = false;
+  /** A change of move under way: the offset it eases from, and the playhead it started at. */
+  interface MoveBlend {
+    from: (playhead: number) => DriftOffset;
+    startedAt: number;
+  }
+  /** The move drawn, which `drift.move` may have just left, and any easing from the last. */
+  let shownMove = drift.move;
+  let blend: MoveBlend | null = null;
+  /** How far through its easing a change of move is at `playhead`, 0 to 1 (and on, once done). */
+  const blendShare = ({ startedAt }: MoveBlend, playhead: number) => {
+    const turn = playhead - startedAt;
+    return ((turn - Math.floor(turn)) * RUN_SECONDS) / MOVE_BLEND_SECONDS;
+  };
+  /** The drift's offset for a move, eased in from `easing`'s if one is under way. */
+  const offsetOf =
+    (move: DriftMove, easing: MoveBlend | null) =>
+    (playhead: number): DriftOffset => {
+      const to = driftPaths[move](playhead, driftLoops, driftPhase);
+      return easing ? blendOffsets(easing.from(playhead), to, blendShare(easing, playhead)) : to;
+    };
+  const driftAt = (playhead: number) => offsetOf(shownMove, blend)(playhead);
 
   /** Has the loop draw again, or draws at once if it is paused. */
   const redraw = () => {
@@ -341,15 +379,22 @@ export const sketch = (props: SketchProps) => {
   /** The view drawn at a playhead: the user's own, or with the drift on, wandering round it. */
   const shownView = (playhead: number): View =>
     drift.drift
-      ? driftedView(view, driftAt(playhead, driftLoops, driftPhase), drift, driftLimits)
+      ? driftedView(view, driftAt(playhead), drift, driftLimits)
       : view;
-  /** With the drift on, the widest it can show from here, built ahead. */
+  /** With the drift on, the widest it can show a little way ahead on its path, built ahead. */
   const aheadView = (playhead: number): View | undefined =>
     drift.drift
-      ? widestView(view, driftAt(playhead, driftLoops, driftPhase), drift, driftLimits)
+      ? widestView(view, driftAt(playhead + AHEAD_SECONDS / RUN_SECONDS), drift, driftLimits)
       : undefined;
-  /** A new loop length carries on from where the drift is, with no jump, and still closes the run. */
+  /**
+   * A new loop length carries on from where the drift is, with no jump, and still
+   * closes the run; a new move eases over from the old one.
+   */
   const onCamera = () => {
+    if (drift.move !== shownMove) {
+      blend = { from: offsetOf(shownMove, blend), startedAt: playheadNow };
+      shownMove = drift.move;
+    }
     const loops = loopsPerRun(drift.loopSeconds);
     if (loops !== driftLoops) {
       driftPhase = phaseAfterChange(playheadNow, driftLoops, driftPhase, loops);
@@ -380,6 +425,7 @@ export const sketch = (props: SketchProps) => {
     }
     // The run starts again from 0, so the drift does too.
     driftPhase = 0;
+    blend = null;
     if (wrap.states.paused) props.togglePlay();
     wrap.states.timeResetted = true;
   };
@@ -389,7 +435,7 @@ export const sketch = (props: SketchProps) => {
     onSeed: () => {
       panTo({ x: 0, y: 0 });
       scene = createScene(props, params.seed, workers, layers);
-      driftAt = createDrift(params.seed);
+      driftPaths = paths(params.seed);
       restart();
     },
     onAnimate: restart,
@@ -439,6 +485,7 @@ export const sketch = (props: SketchProps) => {
 
   wrap.render = ({ playhead }: SketchProps) => {
     playheadNow = playhead;
+    if (blend && blendShare(blend, playhead) >= 1) blend = null;
     if (params.animate || drift.drift) {
       // The grow-in takes `GROWN_SECONDS` of the 120 s run, then holds.
       const growth = params.animate ? growthAt(playhead) : 1;

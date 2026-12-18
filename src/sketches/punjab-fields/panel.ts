@@ -3,7 +3,7 @@
  * the picture grows in. A sketch that zooms and pans also gets a slider and a pad
  * to move the view with, and a button to reset it; one with layers gets a folder
  * of checkboxes to show and hide them; one with a camera gets a folder to set
- * the view drifting. It is a page element over the
+ * the view drifting (glide or wander). It is a page element over the
  * canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
@@ -32,7 +32,15 @@ interface PanelConfig {
 
 interface CameraControl {
   /** The folder's controls write to this object. */
-  params: { drift: boolean; panAmount: number; zoomAmount: number; loopSeconds: number };
+  params: {
+    drift: boolean;
+    move: string;
+    panAmount: number;
+    zoomAmount: number;
+    loopSeconds: number;
+  };
+  /** The choices of move. */
+  move: string[];
   panAmount: { min: number; max: number };
   zoomAmount: { min: number; max: number };
   /** The choices of loop length, in seconds. */
@@ -167,6 +175,12 @@ export function createPanel({
     const folder = pane.addFolder({ title: 'camera' });
     const { params: drift, onChange } = camera;
     folder.addBinding(drift, 'drift', { label: 'drift' }).on('change', onChange);
+    folder
+      .addBinding(drift, 'move', {
+        label: 'move',
+        options: Object.fromEntries(camera.move.map((m) => [m, m])),
+      })
+      .on('change', onChange);
     folder
       .addBinding(drift, 'panAmount', { label: 'pan amount', ...camera.panAmount, step: 0.01 })
       .on('change', onChange);
