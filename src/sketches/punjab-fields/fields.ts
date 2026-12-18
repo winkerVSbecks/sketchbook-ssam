@@ -26,8 +26,9 @@
  * way (`pind-draw.ts`), and no hay on or beside it.
  * One or two crop plots near the middle of the first view are being harvested
  * (`tractor.ts`): a red tractor with a white canopy (`tractor-draw.ts`), towing
- * nothing, drives along the plot's own lines, and those it has driven are
- * stubble. It goes by ssam's playhead over the 120 s run, part way
+ * nothing, drives straight up and down the plot, row after row, and the
+ * rows it has driven are stubble. Its plot is filled with straight rows
+ * instead of Nalee's lines, and is harvested in the same place at every zoom. It goes by ssam's playhead over the 120 s run, part way
  * through the field at its start, so even the finished picture is redrawn
  * each frame while a tractor is in view.
  * Each of these, the shadows and the three field textures can be hidden from
@@ -67,7 +68,6 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import { clamp } from '../../ui';
 import type { Pt } from '../../ui';
 import type { DomainToWorld } from '../nalee';
-import type { Fill } from './fills';
 import {
   blendViews,
   createDrift,
@@ -110,6 +110,7 @@ import {
   patchesToPrepare,
   plotPatches,
   roadPatches,
+  straighten,
   yardPatch,
 } from './patches';
 import type { Bounds, FillJob, FillWorkers, Patch, PatchHarvest } from './patches';
@@ -124,19 +125,16 @@ import {
 } from './title';
 import type { TitleScratch, TitleStyle } from './title';
 import {
-  cornerOf,
-  harvestAt,
+  harvestOf,
   placeTractors,
   plotKey,
   RIG,
   rigPose,
   siteArea,
-  stepsOf,
-  tractorRoute,
   tractorShare,
   tractorSites,
 } from './tractor';
-import type { Route, Tractor } from './tractor';
+import type { Tractor } from './tractor';
 import { drawRigs } from './tractor-draw';
 import type { RigDrawing } from './tractor-draw';
 import { drawWidescreen } from './widescreen';
@@ -242,12 +240,16 @@ function createScene(
   };
   const land = createLand({ seed, cols, rows, plantingDensity: PLANTING_DENSITY });
 
+  /** The tractors by their plots, once placed: their plots are filled with straight rows. */
+  let tractorOn = new Map<string, Tractor>();
   const sceneTiles = new WeakMap<LandTile, SceneTile>();
   const sceneTile = (tile: LandTile): SceneTile => {
     const made = sceneTiles.get(tile);
     if (made) return made;
     const tileToWorld: DomainToWorld = (x, y) => toWorld(tile.x + x, tile.y + y);
     const plots = plotPatches(tile, toWorld, fieldPalette);
+    // A tile dropped and made again has its tractor's plot straightened again.
+    plots.filter((patch) => tractorOn.has(plotKey(patch))).forEach(straighten);
     const farmsteads = chooseFarmsteads(tile.seed, tile.layout, fieldPalette);
     const scene: SceneTile = {
       farmsteads: farmsteads.map(({ plot }) => plot),
@@ -284,38 +286,26 @@ function createScene(
   };
 
   // The tractors: one or two crop plots near the middle of the first view (`tractor.ts`).
-  const tractors = placeTractors(
-    seed,
-    tractorSites(
-      land.tilesIn(siteArea(toLattice(width / 2, height / 2), PLAN_CELL)).map((tile) => {
-        const { plots, farmsteads } = sceneTile(tile);
-        return { tile, plots, farmsteads };
-      }),
-      toWorld,
-      [width / 2, height / 2],
-    ),
+  const sources = land
+    .tilesIn(siteArea(toLattice(width / 2, height / 2), PLAN_CELL))
+    .map((tile) => {
+      const { plots, farmsteads } = sceneTile(tile);
+      return { tile, plots, farmsteads };
+    });
+  const tractors = placeTractors(seed, tractorSites(sources, toWorld, [width / 2, height / 2]));
+  tractorOn = new Map(tractors.map((tractor) => [tractor.key, tractor]));
+  // Their plots were made before they were placed; none has lines yet.
+  sources.forEach(({ plots }) =>
+    plots.filter((patch) => tractorOn.has(plotKey(patch))).forEach(straighten),
   );
-  const tractorOn = new Map(tractors.map((tractor) => [tractor.key, tractor]));
-  /** Each fill's route for its tractor, made the first time the fill is drawn. */
-  const routes = new WeakMap<Fill, Route>();
-  const routeOf = (tractor: Tractor, fill: NonNullable<Patch['fill']>) => {
-    const made = routes.get(fill);
-    if (made) return made;
-    const route = tractorRoute(fill, cornerOf(tractor, tractor.corner), stepsOf(fill.spec));
-    routes.set(fill, route);
-    return route;
-  };
   /** How far along its route a tractor is at `time`. */
-  const along = (tractor: Tractor, route: Route, time: number) =>
-    tractorShare(tractor, time) * route.length;
-  const harvestOf = (patch: Patch, time: number): PatchHarvest | undefined => {
+  const along = (tractor: Tractor, time: number) =>
+    tractorShare(tractor, time) * tractor.route.length;
+  const harvestFor = (patch: Patch, time: number): PatchHarvest | undefined => {
     const tractor = tractorOn.get(plotKey(patch));
     if (!tractor) return undefined;
     return {
-      of: (fill) => {
-        const route = routeOf(tractor, fill as NonNullable<Patch['fill']>);
-        return harvestAt(route, along(tractor, route, time));
-      },
+      of: (fill) => harvestOf(tractor.route, along(tractor, time), fill.lines),
       colors: stubble,
     };
   };
@@ -325,12 +315,9 @@ function createScene(
     const grown = Math.min(1, Math.max(0, (growth - delay) / span));
     return plots.flatMap((patch) => {
       const tractor = tractorOn.get(plotKey(patch));
-      if (!tractor || !patch.fill) return [];
-      const route = routeOf(tractor, patch.fill);
-      if (route.legs.length === 0) return [];
-      return [
-        { pose: rigPose(route, along(tractor, route, time), size), at: patch.fill.at, grown },
-      ];
+      if (!tractor || !patch.fill || tractor.route.legs.length === 0) return [];
+      const pose = rigPose(tractor.route, along(tractor, time), size);
+      return [{ pose, at: tractor, grown }];
     });
   };
   const rigLayer = drawRigs({
@@ -387,7 +374,7 @@ function createScene(
           return;
         case 'plots':
           plots.forEach((patch) => {
-            const harvest = step.harvest ? harvestOf(patch, time) : undefined;
+            const harvest = step.harvest ? harvestFor(patch, time) : undefined;
             drawPatch(context, patch, toWorld, growth, fit, step.textures, harvest);
           });
           return;

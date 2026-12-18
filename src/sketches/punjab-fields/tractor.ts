@@ -1,6 +1,7 @@
 /**
- * Tractors: one or two per scene, each harvesting one plot by driving along
- * its own Nalee lines. Pure: nothing here draws (`tractor-draw.ts` does).
+ * Tractors: one or two per scene, each harvesting one plot by driving straight
+ * up and down it, row after row. Pure: nothing here draws (`tractor-draw.ts`
+ * does).
  *
  * Which plots. `tractorSites` gathers the crop plots (canola or drawn green)
  * near the middle of the land's first view, leaving out farmsteads and any
@@ -8,34 +9,30 @@
  * the tractor. `placeTractors` picks one or two of them, seeded by the scene:
  * at most `MOST_TRACTORS` in the whole land, so never more in view, at any
  * zoom or pan, and near enough the middle that the first view usually has
- * both.
+ * both. A plot with a tractor is filled with straight rows along its long side
+ * instead of Nalee's lines (`straight` in `fills.ts`), so it is worked as a
+ * field is.
  *
- * The route. `tractorRoute` orders the lines of the fill a plot is drawn with
- * into one drive, a lattice step at a time: from a corner of the plot onto the
- * nearest line, along it round its corners, and where it ends, or runs into
- * what is already harvested, a short hop (never more than `LONGEST_HOP` lines)
- * onto the next, so the tractor only leaves its lines to turn into another.
- * Boxed in by its own harvest it backs up over the lines it has driven, which
- * harvests nothing, to the last place with more in reach (a retrace). The
- * lines are rebuilt as the zoom changes (`zoom.ts`), so the route is made for
- * whichever fill is drawn, and the tractor is placed by its share of the
- * route, not by a distance: the same moment is about the same share of the
- * field at any zoom, as near as the routes at each zoom cover it alike.
+ * The route. `rowRoute` drives the rows of the plot at the plan's own spacing
+ * (its fill at zoom 1), in order from one long edge: the whole length of a
+ * row, a short turn at its end onto the next, and back down that one. The rows
+ * nearest the edges are driven a little in, so the tractor's body stays on the
+ * plot. This one route serves every zoom: the tractor is in the same place
+ * whatever lines are drawn, and `harvestOf` reads off which of the lines drawn
+ * now lie in the rows it has driven, so the same share of the field, from the
+ * same edge, is stubble at every zoom, to within a row.
  *
  * The clock. A tractor's share runs from `from` at playhead 0 to `to` at the
  * end of ssam's run, the same 120 s loop the camera drift uses (`RUN_SECONDS`),
  * and starts again at the restart: so a still at playhead 0 is already part
- * harvested. It drives at about `SPEED` along the lines.
- * Everything behind its nose is harvested: `harvestAt` says which lines, and
- * how much of the one it is on.
+ * harvested. It drives at about `SPEED` along its route.
  *
- * Everything is in plan cells from the fill's corner, as the fill is.
+ * Everything is in plan cells from the plot's corner, as its fill is.
  */
 import Random from 'canvas-sketch-util/random';
 import type { DomainToWorld } from '../nalee';
 import { RUN_SECONDS } from './drift';
-import { buildFill } from './fills';
-import type { Fill, FillLine, FillSpec } from './fills';
+import type { FillLine, FillSpec } from './fills';
 import type { LandTile } from './land';
 import type { LatticeRect, Plot } from './layout';
 import type { Patch } from './patches';
@@ -52,29 +49,17 @@ const SECOND_TRACTOR = 0.7;
 export const TRACTOR_REACH = 500;
 /**
  * No tractor works a plot narrower than this either way, in plan cells: only
- * the larger fields, so it has the room to drive and is not forever turning.
+ * the larger fields, so its runs are long.
  */
 export const LEAST_SIDE = 24;
 /** Nor two plots this close, in plan cells, so two tractors never meet. */
 const TRACTOR_GAP = 12;
-/** A hop from one line to the next is at most this many lines' spacing. */
-export const LONGEST_HOP = 3;
-/**
- * Boxed in by its own harvest, a tractor drives back over its lines at most
- * this far, in plan cells, to find more; past that the route ends.
- */
-export const LONGEST_RETRACE = 400;
-/**
- * A plot whose route, at the plan's own spacing, drives less than this share
- * of its lines is passed over.
- */
-const LEAST_COVER = 0.45;
 /** Share of its route a tractor has driven at playhead 0, picked per tractor. */
 export const STARTS: [number, number] = [0.25, 0.4];
 /**
- * How fast a tractor drives, in plan cells a second along its route at the
- * plan's own spacing: about its own length every two
- * seconds. One on a small plot slows so as not to finish before the run does.
+ * How fast a tractor drives, in plan cells a second along its route: about its
+ * own length every two seconds. One on a small plot slows so as not to finish
+ * before the run does.
  */
 export const SPEED = 3;
 /** The most of its route a tractor drives by the end of the run. */
@@ -86,7 +71,7 @@ export interface TractorSite {
   distance: number;
 }
 
-/** A tractor: the plot it works, by its place on the land's lattice, and its clock. */
+/** A tractor: the plot it works, by its place on the land's lattice, its route and its clock. */
 export interface Tractor extends LatticeRect {
   /** `x,y` of its plot on the land's lattice: a patch made again later has the same. */
   key: string;
@@ -95,6 +80,7 @@ export interface Tractor extends LatticeRect {
   to: number;
   /** The corner of the plot it set out from, clockwise from the top left. */
   corner: number;
+  route: Route;
 }
 
 /** A tile's plots as the scene has them, and its farmsteads' plots. */
@@ -154,10 +140,9 @@ export function tractorSites(
 
 /**
  * One or two of the sites, seeded by the scene: shuffled, then taken in turn,
- * passing over any whose route at the plan's own spacing would leave much of
- * the plot undriven, or that lies too near one already taken. Each sets out
- * from the corner whose route drives the most, and its clock is fitted to
- * that route at `SPEED` over a run of `runSeconds`.
+ * passing over any that lies too near one already taken. Each sets out from a
+ * corner picked by its plot, and its clock is fitted to its route at `SPEED`
+ * over a run of `runSeconds`.
  */
 export function placeTractors(
   seed: string,
@@ -173,16 +158,10 @@ export function placeTractors(
   for (const { patch } of order) {
     if (taken.length >= count) break;
     if (taken.some((other) => gapBetween(other, patch) < TRACTOR_GAP)) continue;
-    const from = Random.createRandom(`${seed}/tractor/${plotKey(patch)}`).range(...STARTS);
-    // It sets out from the corner whose route drives the most of the plot.
-    const { spec } = patch.fitAt(1);
-    const fill = buildFill(spec);
-    const routes = [0, 1, 2, 3].map((corner) =>
-      tractorRoute(fill, cornerOf(patch, corner), stepsOf(spec)),
-    );
-    const covers = routes.map(({ cover }) => cover);
-    const corner = covers.indexOf(Math.max(...covers));
-    if (covers[corner] < LEAST_COVER) continue;
+    const own = Random.createRandom(`${seed}/tractor/${plotKey(patch)}`);
+    const from = own.range(...STARTS);
+    const corner = own.rangeFloor(0, 4);
+    const route = rowRoute(patch.fitAt(1).spec, corner);
     taken.push({
       key: plotKey(patch),
       x: patch.x,
@@ -190,16 +169,13 @@ export function placeTractors(
       w: patch.w,
       h: patch.h,
       from,
-      to: Math.min(LAST_SHARE, from + (SPEED * runSeconds) / routes[corner].length),
+      to: Math.min(LAST_SHARE, from + (SPEED * runSeconds) / route.length),
       corner,
+      route,
     });
   }
   return taken;
 }
-
-/** A fill's spacing across and down, in plan cells. */
-export const stepsOf = (spec: FillSpec): Point =>
-  spec.kind === 'road' ? [spec.spacing, spec.spacing] : [spec.w / spec.columns, spec.h / spec.rows];
 
 /** Cells between two rectangles, 0 if they touch or overlap. */
 const gapBetween = (a: LatticeRect, b: LatticeRect) =>
@@ -223,289 +199,89 @@ export const cornerOf = ({ w, h }: { w: number; h: number }, corner: number): Po
 export const tractorShare = ({ from, to }: Pick<Tractor, 'from' | 'to'>, playhead: number) =>
   from + (to - from) * (playhead - Math.floor(playhead));
 
-/** One stretch of a route: along a line of the fill, or a hop between two lines. */
+/** One stretch of a route, or of a harvest: a straight run along a row, or a turn between two. */
 export interface Leg {
-  /** Index of its line in `Fill.lines`, or -1 for a hop. */
-  line: number;
   /**
-   * The stretch of its line it covers, as shares of the line's length from its
-   * first corner, low first, whichever way it is driven.
+   * On a route, the row it drives, counted in the order driven, or -1 for a
+   * turn. In a harvest, the index of its line in `Fill.lines`.
    */
-  span: [number, number];
-  /** Whether it drives its line from the last corner towards the first. */
-  reversed: boolean;
+  line: number;
   /** Its corners in the order driven, as x, y, x, y, ... */
   points: number[];
   /** How far along the route it starts, and its length. */
   start: number;
   length: number;
-  /** A way back over lines already driven, to more to harvest: it harvests nothing. */
-  retrace?: boolean;
+}
+
+/** How a route lies across its plot, for reading the harvest off any lines drawn there. */
+export interface RowPlan {
+  /** Whether the rows run along x. */
+  alongX: boolean;
+  /** The plot's short side, and the spacing of the rows across it. */
+  short: number;
+  step: number;
+  /** Rows driven: one between each two steps of the spacing across. */
+  rows: number;
+  /** Whether the first row is the one by the far long edge, at the plot's largest across. */
+  fromFar: boolean;
 }
 
 export interface Route {
   legs: Leg[];
   length: number;
-  /** Share of the fill's line length it drives. */
-  cover: number;
+  plan: RowPlan;
 }
 
-/** A piece of a line from one node of the lattice to the next. */
-interface Piece {
-  line: number;
-  span: [number, number];
-  points: [number, number, number, number];
-  length: number;
-}
+/** The tractor's half width, in plan cells at plant size 1: its rear tyres' outer sides. */
+export const RIG_HALF_WIDTH = 1.3;
 
 /**
- * Every line cut at every node it passes, with the stretch of its line each
- * piece covers. `steps` is the fill's spacing across and down.
+ * The drive up and down a plot filled at `spec`'s spacing from `corner`: the
+ * rows along its long side from the long edge at that corner, each the whole
+ * length the lines run (a step in from either end), from the end at that
+ * corner first and then turn about, with a turn straight across from the end
+ * of one to the start of the next. The outer rows are driven at least
+ * `RIG_HALF_WIDTH` in from the edge, so the tractor's body stays on the plot.
  */
-function piecesOf(lines: FillLine[], [stepX, stepY]: Point): Piece[] {
-  return lines.flatMap(({ points, length }, line) => {
-    const pieces: Piece[] = [];
-    let along = 0;
-    for (let i = 2; i < points.length; i += 2) {
-      const [ax, ay, bx, by] = [points[i - 2], points[i - 1], points[i], points[i + 1]];
-      const run = Math.hypot(bx - ax, by - ay);
-      const count = Math.max(1, Math.round(Math.abs(bx - ax) / stepX + Math.abs(by - ay) / stepY));
-      for (let k = 0; k < count && run > 0 && length > 0; k++) {
-        const [t0, t1] = [k / count, (k + 1) / count];
-        pieces.push({
-          line,
-          span: [(along + t0 * run) / length, Math.min(1, (along + t1 * run) / length)],
-          points: [
-            ax + (bx - ax) * t0,
-            ay + (by - ay) * t0,
-            ax + (bx - ax) * t1,
-            ay + (by - ay) * t1,
-          ],
-          length: run / count,
-        });
-      }
-      along += run;
-    }
-    return pieces;
-  });
-}
-
-/**
- * The drive through a fill's lines from `start`, a lattice step at a time:
- * always on to the nearest end of a piece of line not yet driven. That is the
- * next piece of the same line while there is one, round its corners, or else
- * a piece beside it in the next row, so the tractor works across the plot row
- * by row as the lines lead it. It never hops more than `LONGEST_HOP` lines:
- * boxed in by its own harvest, it drives back over its lines (a retrace) to the
- * last place with more in reach, and ends there if that is more than
- * `LONGEST_RETRACE` plan cells back. `steps` is the fill's spacing across and down;
- * pieces one after another along a line are one leg.
- */
-export function tractorRoute(
-  { lines, step }: Pick<Fill, 'lines' | 'step'>,
-  start: Point,
-  steps: Point = [step, step],
+export function rowRoute(
+  { w, h, columns, rows }: Pick<FillSpec, 'columns' | 'rows'> & { w: number; h: number },
+  corner: number,
 ): Route {
-  const pieces = piecesOf(lines, steps);
-  const total = pieces.reduce((sum, piece) => sum + piece.length, 0);
-  // Pieces by the lattice nodes they end at, on a grid of nodes, so the
-  // nearest are found among a few nodes round the tractor.
-  const [stepX, stepY] = steps;
-  const cells = pieces.flatMap(({ points: [ax, ay, bx, by] }) => [
-    [Math.round(ax / stepX), Math.round(ay / stepY)],
-    [Math.round(bx / stepX), Math.round(by / stepY)],
-  ]);
-  const minI = Math.min(0, ...cells.map(([i]) => i));
-  const minJ = Math.min(0, ...cells.map(([, j]) => j));
-  const across = Math.max(0, ...cells.map(([i]) => i)) - minI + 1;
-  const down = Math.max(0, ...cells.map(([, j]) => j)) - minJ + 1;
-  /** For each piece, the nodes at its first and last ends. */
-  const ends = cells.map(([i, j]) => (j - minJ) * across + i - minI);
-  const byNode: number[][] = Array.from({ length: across * down }, () => []);
-  ends.forEach((node, k) => byNode[node].push(k >> 1));
-  const alive = new Uint8Array(pieces.length).fill(1);
-  let remaining = pieces.length;
-  const longest = LONGEST_HOP * step;
-  const reach = Math.ceil(longest / Math.min(stepX, stepY)) + 1;
-  /** Pieces not yet driven at a node, besides `except`. */
-  const freeAt = (node: number, except: number) => {
-    let free = 0;
-    for (const k of byNode[node]) if (k !== except && alive[k]) free++;
-    return free;
-  };
-  type Choice = { piece: number; reversed: boolean; distance: number };
-  /**
-   * The next piece from `at`. Setting out, the nearest of all. After that the
-   * nearest within `LONGEST_HOP`, by whole steps, and among those (Warnsdorff's
-   * rule) the one that leaves the tractor where the fewest pieces are left to
-   * drive, so it clears a corner as it passes rather than leaving it to box it
-   * in later. With `any`, only whether there is one.
-   */
-  const nearest = (at: Point, first: boolean, any = false): Choice | undefined => {
-    let best: Choice | undefined;
-    let bestSteps = Infinity;
-    let bestFree = Infinity;
-    const offer = (k: number, reversed: boolean) => {
-      const [ax, ay, bx, by] = pieces[k].points;
-      const [fx, fy] = reversed ? [bx, by] : [ax, ay];
-      const distance = Math.hypot(fx - at[0], fy - at[1]);
-      if (first) {
-        if (!best || distance < best.distance) best = { piece: k, reversed, distance };
-        return;
-      }
-      if (distance > longest + 1e-9) return;
-      const wholeSteps = distance < 1e-9 ? 0 : Math.ceil(distance / step - 1e-9);
-      if (wholeSteps > bestSteps) return;
-      const free = freeAt(ends[2 * k + (reversed ? 0 : 1)], k);
-      const wins =
-        !best ||
-        wholeSteps < bestSteps ||
-        free < bestFree ||
-        (free === bestFree && distance < best.distance);
-      if (wins) {
-        best = { piece: k, reversed, distance };
-        [bestSteps, bestFree] = [wholeSteps, free];
-      }
-    };
-    if (first) {
-      alive.forEach((on, k) => {
-        if (!on) return;
-        offer(k, false);
-        offer(k, true);
-      });
-      return best;
-    }
-    const [ni, nj] = [Math.round(at[0] / stepX) - minI, Math.round(at[1] / stepY) - minJ];
-    for (let dj = -reach; dj <= reach; dj++) {
-      const j = nj + dj;
-      if (j < 0 || j >= down) continue;
-      for (let di = -reach; di <= reach; di++) {
-        const i = ni + di;
-        if (i < 0 || i >= across) continue;
-        const node = j * across + i;
-        for (const k of byNode[node]) {
-          if (!alive[k]) continue;
-          // A piece is offered from the end at this node.
-          offer(k, ends[2 * k] !== node);
-          if (any && best) return best;
-        }
-      }
-    }
-    return best;
-  };
-
+  const alongX = w >= h;
+  const [long, short] = alongX ? [w, h] : [h, w];
+  const [alongCount, acrossCount] = alongX ? [columns, rows] : [rows, columns];
+  const [alongStep, step] = [long / alongCount, short / acrossCount];
+  const [cornerX, cornerY] = cornerOf({ w, h }, corner);
+  const [cornerAlong, cornerAcross] = alongX ? [cornerX, cornerY] : [cornerY, cornerX];
+  const fromFar = cornerAcross > 0;
+  const ends: [number, number] =
+    cornerAlong > 0 ? [long - alongStep, alongStep] : [alongStep, long - alongStep];
+  const xy = (along: number, across: number) => (alongX ? [along, across] : [across, along]);
+  const inset = Math.min(RIG_HALF_WIDTH, short / 2);
+  const count = acrossCount - 1;
   const legs: Leg[] = [];
-  let at = start;
   let length = 0;
-  let driven = 0;
-  /** Every node reached, in order, and how far along the route. */
-  const trail: { at: Point; s: number }[] = [];
-  while (remaining > 0) {
-    const best = nearest(at, legs.length === 0);
-    if (!best) {
-      // Boxed in by what is already harvested: back the way it came, over the
-      // lines, to the last place with more in reach, if that is near enough.
-      let back = trail.length - 2;
-      while (back >= 0 && length - trail[back].s <= LONGEST_RETRACE) {
-        if (nearest(trail[back].at, false, true)) break;
-        back--;
-      }
-      if (back < 0 || length - trail[back].s > LONGEST_RETRACE) break;
-      const way = retraced(legs, trail[back].s, length);
-      way.forEach((leg) => {
-        legs.push({ ...leg, start: length });
-        length += leg.length;
-      });
-      at = trail[back].at;
-      continue;
+  for (let k = 0; k < count; k++) {
+    const j = fromFar ? count - k : k + 1;
+    const across = Math.min(short - inset, Math.max(inset, j * step));
+    const [a, b] = k % 2 === 0 ? ends : [ends[1], ends[0]];
+    const last = legs.at(-1);
+    if (last) {
+      const points = [...last.points.slice(-2), ...xy(a, across)];
+      const turn = Math.hypot(points[2] - points[0], points[3] - points[1]);
+      legs.push({ line: -1, points, start: length, length: turn });
+      length += turn;
     }
-    const piece = pieces[best.piece];
-    const [ax, ay, bx, by] = piece.points;
-    const [fx, fy, tx, ty] = best.reversed ? [bx, by, ax, ay] : [ax, ay, bx, by];
-    const last = legs[legs.length - 1];
-    const joins =
-      last &&
-      !last.retrace &&
-      best.distance <= 1e-9 &&
-      last.line === piece.line &&
-      last.reversed === best.reversed &&
-      Math.abs(best.reversed ? last.span[0] - piece.span[1] : piece.span[0] - last.span[1]) < 1e-9;
-    if (joins) {
-      last.points.push(tx, ty);
-      last.span = best.reversed ? [piece.span[0], last.span[1]] : [last.span[0], piece.span[1]];
-      last.length += piece.length;
-    } else {
-      if (legs.length > 0 && best.distance > 1e-9) {
-        legs.push({
-          line: -1,
-          span: [0, 0],
-          reversed: false,
-          points: [at[0], at[1], fx, fy],
-          start: length,
-          length: best.distance,
-        });
-        length += best.distance;
-      }
-      legs.push({
-        line: piece.line,
-        span: [...piece.span],
-        reversed: best.reversed,
-        points: [fx, fy, tx, ty],
-        start: length,
-        length: piece.length,
-      });
-    }
-    length += piece.length;
-    driven += piece.length;
-    alive[best.piece] = 0;
-    remaining--;
-    at = [tx, ty];
-    trail.push({ at, s: length });
+    const run = Math.abs(b - a);
+    legs.push({
+      line: k,
+      points: [...xy(a, across), ...xy(b, across)],
+      start: length,
+      length: run,
+    });
+    length += run;
   }
-  return { legs, length, cover: total > 0 ? driven / total : 0 };
-}
-
-/**
- * The route from `to` back to `from` along it, as legs that drive it the other
- * way round, each marked as a retrace. Their `start` is left for the caller.
- */
-function retraced(legs: Leg[], from: number, to: number): Leg[] {
-  return legs
-    .filter((leg) => leg.start < to && leg.start + leg.length > from)
-    .map((leg): Leg => {
-      const points = clip(
-        leg.points,
-        Math.max(0, from - leg.start),
-        Math.min(leg.length, to - leg.start),
-      );
-      const back: number[] = [];
-      for (let i = points.length - 2; i >= 0; i -= 2) back.push(points[i], points[i + 1]);
-      let length = 0;
-      for (let i = 2; i < back.length; i += 2) {
-        length += Math.hypot(back[i] - back[i - 2], back[i + 1] - back[i - 1]);
-      }
-      return { ...leg, reversed: !leg.reversed, points: back, length, retrace: true };
-    })
-    .filter(({ length }) => length > 0)
-    .reverse();
-}
-
-/** The stretch of a polyline from `from` to `to` along it. */
-function clip(points: number[], from: number, to: number): number[] {
-  const out: number[] = [];
-  let along = 0;
-  for (let i = 2; i < points.length; i += 2) {
-    const [ax, ay, bx, by] = [points[i - 2], points[i - 1], points[i], points[i + 1]];
-    const segment = Math.hypot(bx - ax, by - ay);
-    const [t0, t1] = [(from - along) / segment, (to - along) / segment];
-    if (segment > 0 && t1 > 0 && t0 < 1) {
-      const [a, b] = [Math.max(0, t0), Math.min(1, t1)];
-      if (out.length === 0) out.push(ax + (bx - ax) * a, ay + (by - ay) * a);
-      out.push(ax + (bx - ax) * b, ay + (by - ay) * b);
-    }
-    along += segment;
-  }
-  return out;
+  return { legs, length, plan: { alongX, short, step, rows: count, fromFar } };
 }
 
 /** A place on a route, and the way it runs there (a unit vector). */
@@ -557,65 +333,85 @@ function segmentAt(points: number[], along: number): { at: Point; heading: Point
   return found ?? { at: [points[0], points[1]], heading: [1, 0] };
 }
 
-/** What a tractor `s` along its route has harvested. */
+/** What a tractor `s` along its route has harvested of the lines drawn on its plot. */
 export interface Harvest {
-  /** Runs harvested from end to end. */
-  full: Leg[];
-  /** The run it is on, and how far along it it has got. */
-  partial?: { leg: Leg; done: number };
+  /** The stretches of line harvested, each to be drawn whole; `line` is its index in the lines. */
+  stretches: Leg[];
   /** For each line, the stretches harvested, as shares of its length from its first corner. */
   spans: Map<number, [number, number][]>;
   /** Length of line harvested, in plan cells. */
   length: number;
 }
 
-/** Everything behind `s` along the route: whole legs, and the one it is on as far as it has got. */
-export function harvestAt({ legs }: Route, s: number): Harvest {
-  const full: Leg[] = [];
+/**
+ * Where a tractor `s` along its route is in the drive: how many rows it has
+ * driven to the end, and on the row it is driving, if any, the end it came in
+ * by and how far along the row its nose is.
+ */
+function progressOf({ legs, length, plan }: Route, s: number) {
+  if (s >= length) return { done: legs.filter(({ line }) => line >= 0).length };
+  const index = Math.max(
+    0,
+    legs.findIndex((leg) => s < leg.start + leg.length),
+  );
+  const leg = legs[index];
+  // Rows and turns take turns, a row first.
+  if (leg.line < 0) return { done: (index + 1) / 2 };
+  const along = (i: number) => leg.points[2 * i + (plan.alongX ? 0 : 1)];
+  const on = { row: leg.line, entry: along(0), exit: along(1), t: (s - leg.start) / leg.length };
+  return { done: leg.line, on };
+}
+
+/**
+ * What a tractor `s` along `route` has harvested of `lines`, the straight rows
+ * its plot is drawn with at whatever zoom: each line lies across the plot in
+ * one of the route's rows (the one nearest it), and is harvested whole if the
+ * tractor has driven that row, from the end it came in by as far as its nose
+ * if it is driving it now, and not at all otherwise. So the harvest is where
+ * the tractor has been, however many lines are drawn.
+ */
+export function harvestOf(route: Route, s: number, lines: FillLine[]): Harvest {
+  const { alongX, step, rows, fromFar } = route.plan;
+  const { done, on } = progressOf(route, s);
+  const stretches: Leg[] = [];
   const spans = new Map<number, [number, number][]>();
-  const add = (line: number, span: [number, number]) => {
-    const list = spans.get(line) ?? [];
-    spans.set(line, list);
-    list.push(span);
-  };
-  let partial: Harvest['partial'];
   let length = 0;
-  for (const leg of legs) {
-    if (leg.start >= s) break;
-    if (leg.line < 0 || leg.retrace) continue;
-    if (leg.start + leg.length <= s) {
-      full.push(leg);
-      add(leg.line, leg.span);
-      length += leg.length;
-      continue;
+  if (rows === 0) return { stretches, spans, length };
+  // Along and across a corner of a line, as the rows lie.
+  const alongOf = (points: number[], i: number) => points[2 * i + (alongX ? 0 : 1)];
+  const acrossOf = (points: number[], i: number) => points[2 * i + (alongX ? 1 : 0)];
+  lines.forEach(({ points, length: lineLength }, line) => {
+    const last = points.length / 2 - 1;
+    const band = Math.min(rows, Math.max(1, Math.round(acrossOf(points, 0) / step)));
+    const order = fromFar ? rows - band : band - 1;
+    let span: [number, number] | undefined;
+    if (order < done) span = [0, 1];
+    else if (on && order === on.row) {
+      const [a0, a1] = [alongOf(points, 0), alongOf(points, last)];
+      const nose = on.entry + (on.exit - on.entry) * on.t;
+      const share = a1 === a0 ? 0 : (nose - a0) / (a1 - a0);
+      // From the nose back past the end the row was entered by, to the line's end there.
+      const fromFirst = on.exit - on.entry > 0 === a1 - a0 > 0;
+      const [t0, t1] = fromFirst ? [0, Math.min(1, share)] : [Math.max(0, share), 1];
+      if (t1 > t0) span = [t0, t1];
     }
-    const done = s - leg.start;
-    const [a, b] = leg.span;
-    const reached = (b - a) * (leg.length > 0 ? done / leg.length : 0);
-    partial = { leg, done };
-    add(leg.line, leg.reversed ? [b - reached, b] : [a, a + reached]);
-    length += done;
-  }
-  return { full, partial, spans, length };
+    if (!span) return;
+    const at = (t: number) => [
+      points[0] + (points[2 * last] - points[0]) * t,
+      points[1] + (points[2 * last + 1] - points[1]) * t,
+    ];
+    const piece = span[0] === 0 && span[1] === 1 ? points : [...at(span[0]), ...at(span[1])];
+    const stretch = (span[1] - span[0]) * lineLength;
+    stretches.push({ line, points: piece, start: 0, length: stretch });
+    spans.set(line, [...(spans.get(line) ?? []), span]);
+    length += stretch;
+  });
+  return { stretches, spans, length };
 }
 
 /** Whether a blossom `opens` along `line` (`BlossomGroup`) is on a harvested stretch. */
 export const isHarvested = (harvest: Harvest, line: number, opens: number) =>
   !!harvest.spans.get(line)?.some(([a, b]) => opens >= a - 1e-9 && opens <= b + 1e-9);
-
-/** The corners of a leg up to `done` along it. */
-export function legUpTo({ points }: Leg, done: number): number[] {
-  const out = [points[0], points[1]];
-  let left = done;
-  for (let i = 2; i < points.length && left > 0; i += 2) {
-    const [ax, ay, bx, by] = [points[i - 2], points[i - 1], points[i], points[i + 1]];
-    const segment = Math.hypot(bx - ax, by - ay);
-    const t = segment > 0 ? Math.min(1, left / segment) : 1;
-    out.push(ax + (bx - ax) * t, ay + (by - ay) * t);
-    left -= segment;
-  }
-  return out;
-}
 
 /** The tractor, nose to tail, in plan cells at plant size 1. It tows nothing. */
 export const RIG = { body: 5 };
@@ -636,7 +432,7 @@ export const TURN_EASE = 2;
 /**
  * The way a route faces, as one unwound angle: each corner adds its turn,
  * left positive, so headings can be averaged across a corner. A turn straight
- * back (a retrace setting out along the line just driven) is taken as half a
+ * back (a turn with no length, between two rows driven in one place) is taken as half a
  * turn to the left. `starts[i]` is where segment `i` begins along the route,
  * `angles[i]` its angle, and `integrals[i]` the angle integrated from the
  * route's start to `starts[i]`.

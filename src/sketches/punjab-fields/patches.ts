@@ -21,7 +21,7 @@ import type { LandTile } from './land';
 import { plotPolygon } from './layout';
 import type { FieldLayout, LatticeRect, Plot } from './layout';
 import type { FieldPalette, OverlayPalette, PlotColors } from './palette';
-import { isHarvested, legUpTo } from './tractor';
+import { isHarvested } from './tractor';
 import type { Harvest } from './tractor';
 import type { LineFit } from './zoom';
 
@@ -626,21 +626,15 @@ export function drawPatch(
 
 /**
  * Strokes the harvested stretches over the lines, as wide as they are, each in
- * a colour picked by its line: the runs driven whole, then the one the tractor
- * is on as far as it has got. Expects the context in plan cells, as the lines.
+ * a colour picked by its line. Expects the context in plan cells, as the lines.
  */
 function drawHarvest(context: CanvasRenderingContext2D, harvest: Harvest, colors: string[]) {
   const paths = colors.map(() => new Path2D());
-  const trace = (line: number, points: number[]) => {
+  harvest.stretches.forEach(({ line, points }) => {
     const path = paths[line % colors.length];
     path.moveTo(points[0], points[1]);
     for (let i = 2; i < points.length; i += 2) path.lineTo(points[i], points[i + 1]);
-  };
-  harvest.full.forEach(({ line, points }) => trace(line, points));
-  if (harvest.partial) {
-    const { leg, done } = harvest.partial;
-    if (done > 0) trace(leg.line, legUpTo(leg, done));
-  }
+  });
   context.setLineDash([]);
   paths.forEach((path, i) => {
     context.strokeStyle = colors[i];
