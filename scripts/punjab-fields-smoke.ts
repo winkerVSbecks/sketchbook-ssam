@@ -3,7 +3,7 @@
  * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
  * `land.ts`, which sets many side by side, `voxels.ts`, the block trees and bushes,
  * and `fills.ts`, the Nalee lines of
- * each plot and road (with the marigold field's blossoms, the speckled field's flecks, the patchy field's tints, and which plots
+ * each plot and road (with the canola field's blossoms, the speckled field's flecks, the patchy field's tints, and which plots
  * `patches.ts` gives them), and `gestures.ts`, which moves the view (on a stand-in canvas).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
@@ -36,9 +36,9 @@ import { blockShapes, blockUnit } from '../src/sketches/punjab-fields/overlays';
 import {
   fieldPalette,
   fieldsPalette,
-  marigoldFieldPalette,
-  marigoldPlot,
-  marigoldPlots,
+  canolaFieldPalette,
+  canolaPlot,
+  canolaPlots,
   patchyPlot,
   speckledPlot,
 } from '../src/sketches/punjab-fields/palette';
@@ -818,18 +818,18 @@ test("Safari's pinch zooms about the pointer, but not on top of the fingers' own
   assert.deepEqual(view(), before);
 });
 
-// --- Marigold field (palette.ts, fills.ts, patches.ts) ---
+// --- Canola field (palette.ts, fills.ts, patches.ts) ---
 
-console.log('marigold field');
+console.log('canola field');
 
-/** The pale yellow on Caramel Essence crop that the marigold field replaces in Fields. */
+/** The pale yellow on Caramel Essence crop that the canola field replaces in Fields. */
 const PALE_ON_TAN = fieldPalette.plots.crop[1];
 /** Every plot of the land around the start of Fields' default seed, as Fields colours it. */
 const fieldsPlots = (palette: FieldPalette, seed = 'punjab') =>
   createLand({ seed, cols: COLS, rows: ROWS, plantingDensity: 0.06 })
     .tilesIn(WIDE)
     .flatMap((tile) => plotPatches(tile, lattice.toWorld, palette));
-const isMarigold = (patch: { underlay?: string }) => patch.underlay === marigoldPlot.underlay;
+const isCanola = (patch: { underlay?: string }) => patch.underlay === canolaPlot.underlay;
 
 test('Weave and Irrigation keep the pale yellow on Caramel Essence crop', () => {
   assert.deepEqual(PALE_ON_TAN, {
@@ -839,48 +839,44 @@ test('Weave and Irrigation keep the pale yellow on Caramel Essence crop', () => 
 });
 
 test('Fields never draws the pale yellow on Caramel Essence crop', () => {
-  const crops = marigoldFieldPalette().plots.crop;
+  const crops = canolaFieldPalette().plots.crop;
   assert.ok(crops.every(({ underlay }) => underlay !== PALE_ON_TAN.underlay));
-  const patches = fieldsPlots(marigoldFieldPalette());
+  const patches = fieldsPlots(canolaFieldPalette());
   // Its yellow lines still run on another crop's green: it is the pair that goes.
   assert.ok(patches.some(({ wanted }) => wanted.spec.colors === fieldPalette.plots.crop[2].lines));
   patches.forEach(({ underlay }) => assert.notEqual(underlay, PALE_ON_TAN.underlay));
 });
 
-test('the marigold field is only new to Fields, in no other colours', () => {
-  const { green, earth, crop } = marigoldFieldPalette().plots;
+test('the canola field is only new to Fields, in no other colours', () => {
+  const { green, earth, crop } = canolaFieldPalette().plots;
   assert.deepEqual([green, earth], [fieldPalette.plots.green, fieldPalette.plots.earth]);
-  assert.deepEqual(crop, [fieldPalette.plots.crop[0], marigoldPlot, fieldPalette.plots.crop[2]]);
-  const used = new Set([
-    marigoldPlot.underlay,
-    ...marigoldPlot.lines,
-    ...(marigoldPlot.blossoms ?? []),
-  ]);
+  assert.deepEqual(crop, [fieldPalette.plots.crop[0], canolaPlot, fieldPalette.plots.crop[2]]);
+  const used = new Set([canolaPlot.underlay, ...canolaPlot.lines, ...(canolaPlot.blossoms ?? [])]);
   assert.deepEqual([...used].sort(), ['#504813', '#AF8C2E', '#ECE65A']);
 });
 
-test('marigold plots exist for the default seed, exactly where the pale crop was', () => {
+test('canola plots exist for the default seed, exactly where the pale crop was', () => {
   const before = fieldsPlots(fieldPalette);
-  const after = fieldsPlots(marigoldFieldPalette());
+  const after = fieldsPlots(canolaFieldPalette());
   assert.equal(after.length, before.length);
   const wasPale = before.map(({ underlay, wanted }) =>
     underlay === PALE_ON_TAN.underlay && wanted.spec.kind !== 'road'
       ? wanted.spec.colors === PALE_ON_TAN.lines
       : false,
   );
-  const marigold = after.map(isMarigold);
-  assert.ok(marigold.filter(Boolean).length > 0, 'some marigold plots');
-  assert.deepEqual(marigold, wasPale);
+  const canola = after.map(isCanola);
+  assert.ok(canola.filter(Boolean).length > 0, 'some canola plots');
+  assert.deepEqual(canola, wasPale);
   // Every other plot is coloured as before, and has no blossoms.
   after.forEach((patch, i) => {
-    if (marigold[i]) return;
+    if (canola[i]) return;
     assert.equal(patch.underlay, before[i].underlay);
     assert.deepEqual(patch.wanted.spec, before[i].wanted.spec);
   });
 });
 
-test('marigold B is Quince and Walking on Sunshine with Matcha Mecha on Ficus, no sky blues', () => {
-  const { B } = marigoldPlots;
+test('canola B is Quince and Walking on Sunshine with Matcha Mecha on Ficus, no sky blues', () => {
+  const { B } = canolaPlots;
   const used = new Set([B.underlay, ...B.lines, ...(B.blossoms ?? [])]);
   assert.deepEqual([...used].sort(), ['#345536', '#99AD70', '#DAD061', '#EFF59A']);
   assert.equal(B.underlay, '#345536');
@@ -892,17 +888,17 @@ const withoutColours = (spec: FillSpec) => {
   return { ...rest, blossoms: undefined };
 };
 
-test('the marigold switch changes the marigold plots only, and leaves every other plot as it was', () => {
+test('the canola switch changes the canola plots only, and leaves every other plot as it was', () => {
   const [a, b] = (['A', 'B'] as const).map((colouring) =>
-    fieldsPlots(marigoldFieldPalette(colouring)),
+    fieldsPlots(canolaFieldPalette(colouring)),
   );
   assert.equal(a.length, b.length);
-  let marigolds = 0;
+  let canolaCount = 0;
   a.forEach((patch, i) => {
     const other = b[i];
-    if (isMarigold(patch)) {
-      marigolds++;
-      assert.equal(other.underlay, marigoldPlots.B.underlay);
+    if (isCanola(patch)) {
+      canolaCount++;
+      assert.equal(other.underlay, canolaPlots.B.underlay);
       assert.notDeepEqual(other.wanted.spec, patch.wanted.spec);
       // The same place, size and seed: only the colours differ.
       assert.deepEqual(withoutColours(other.wanted.spec), withoutColours(patch.wanted.spec));
@@ -911,18 +907,18 @@ test('the marigold switch changes the marigold plots only, and leaves every othe
     assert.equal(other.underlay, patch.underlay);
     assert.deepEqual(other.wanted.spec, patch.wanted.spec);
   });
-  assert.ok(marigolds > 0);
-  assert.equal(b.filter((patch) => patch.underlay === marigoldPlots.B.underlay).length, marigolds);
+  assert.ok(canolaCount > 0);
+  assert.equal(b.filter((patch) => patch.underlay === canolaPlots.B.underlay).length, canolaCount);
 });
 
-const marigoldSpecs = (spacing: number) =>
-  fieldsPlots(marigoldFieldPalette())
-    .filter(isMarigold)
+const canolaSpecs = (spacing: number) =>
+  fieldsPlots(canolaFieldPalette())
+    .filter(isCanola)
     .slice(0, 6)
     .map((patch) => patch.fitAt(spacing).spec);
 
-test('a marigold plot is thick with blossoms, and the same seed gives the same ones', () => {
-  for (const spec of marigoldSpecs(1)) {
+test('a canola plot is thick with blossoms, and the same seed gives the same ones', () => {
+  for (const spec of canolaSpecs(1)) {
     const fill = buildFill(spec);
     const count = sum((fill.blossoms ?? []).map(({ opens }) => opens.length));
     // About one or more per node the lines pass through.
@@ -938,7 +934,7 @@ test('a marigold plot is thick with blossoms, and the same seed gives the same o
 
 test('blossoms stay inside their plot and open along their line, at any zoom', () => {
   for (const spacing of FITS) {
-    for (const spec of marigoldSpecs(spacing)) {
+    for (const spec of canolaSpecs(spacing)) {
       if (spec.kind === 'road') continue;
       const fill = buildFill(spec);
       assert.ok(fill.blossoms && fill.blossoms.length > 0);
@@ -959,7 +955,7 @@ test('blossoms stay inside their plot and open along their line, at any zoom', (
 test('zoomed out, blossoms are packed closer on the canvas, as the lines are', () => {
   /** Blossoms of each plot per unit of canvas area, at a zoom. */
   const density = (zoom: number) =>
-    marigoldSpecs(lineFit(zoom).spacing).map((spec) => {
+    canolaSpecs(lineFit(zoom).spacing).map((spec) => {
       const count = sum((buildFill(spec).blossoms ?? []).map(({ opens }) => opens.length));
       return count / (spec.kind === 'road' ? 1 : spec.w * spec.h * zoom ** 2);
     });
@@ -990,7 +986,7 @@ const fleckCount = ({ blossoms }: Fill) => sum((blossoms ?? []).map(({ opens }) 
 
 test("the speckled field is Fields only, in Varun's ten greens and nothing else", () => {
   assert.equal(fieldPalette.speckled, undefined);
-  assert.equal(marigoldFieldPalette().speckled, undefined);
+  assert.equal(canolaFieldPalette().speckled, undefined);
   (['A', 'B'] as const).forEach((colouring) =>
     assert.equal(fieldsPalette(colouring).speckled, speckledPlot),
   );
@@ -1006,12 +1002,12 @@ test("the speckled field is Fields only, in Varun's ten greens and nothing else"
   assert.ok(share('#E4F69F') < share('#C4D479') && share('#C4D479') < share('#8B9B40'));
 });
 
-const marigoldOnly = fieldsPlots(marigoldFieldPalette());
+const canolaOnly = fieldsPlots(canolaFieldPalette());
 /** Fields with its speckled plots but not its patchy ones. */
 const withSpeckles = fieldsPlots({ ...fieldsPalette(), patchy: undefined });
 
 test('about one green plot in six is speckled, and every other plot is as it was', () => {
-  assert.equal(withSpeckles.length, marigoldOnly.length);
+  assert.equal(withSpeckles.length, canolaOnly.length);
   const greens = withSpeckles.filter(({ kind }) => kind === 'green');
   const speckled = withSpeckles.filter(isSpeckled);
   assert.ok(speckled.every(({ kind }) => kind === 'green'));
@@ -1022,8 +1018,8 @@ test('about one green plot in six is speckled, and every other plot is as it was
       assert.equal(patch.underlay, speckledPlot.underlay);
       return;
     }
-    assert.equal(patch.underlay, marigoldOnly[i].underlay);
-    assert.deepEqual(patch.wanted.spec, marigoldOnly[i].wanted.spec);
+    assert.equal(patch.underlay, canolaOnly[i].underlay);
+    assert.deepEqual(patch.wanted.spec, canolaOnly[i].wanted.spec);
   });
   // The same plots, whichever tile was made first, and with patchy plots too.
   assert.deepEqual(fieldsPlots(fieldsPalette()).map(isSpeckled), withSpeckles.map(isSpeckled));
@@ -1097,11 +1093,11 @@ test('flecks are thick in parts of a plot and nearly gone in others', () => {
   assert.ok(varied >= specs.length / 2, `${varied} of ${specs.length} plots vary`);
 });
 
-test('a speckled plot has far fewer marks than a marigold field', () => {
+test('a speckled plot has far fewer marks than a canola field', () => {
   const perNode = (specs: FillSpec[]) =>
     sum(specs.map((spec) => fleckCount(buildFill(spec)))) /
     sum(specs.map((spec) => nodesOf(spec).length));
-  const [speckles, blossoms] = [perNode(speckledSpecs(1)), perNode(marigoldSpecs(1))];
+  const [speckles, blossoms] = [perNode(speckledSpecs(1)), perNode(canolaSpecs(1))];
   assert.ok(speckles < 0.5 * blossoms, `${speckles} against ${blossoms} per node`);
 });
 
@@ -1125,7 +1121,7 @@ const withPatches = fieldsPlots(fieldsPalette());
 
 test("the patchy field is Fields only, in Varun's ten greens and nothing else", () => {
   assert.equal(fieldPalette.patchy, undefined);
-  assert.equal(marigoldFieldPalette().patchy, undefined);
+  assert.equal(canolaFieldPalette().patchy, undefined);
   assert.equal(fieldsPalette('B').patchy, patchyPlot);
   [patchyPlot.underlay, ...patchyPlot.lines, ...(patchyPlot.tints ?? [])].forEach((color) =>
     assert.ok(TEN_GREENS.includes(color), color),

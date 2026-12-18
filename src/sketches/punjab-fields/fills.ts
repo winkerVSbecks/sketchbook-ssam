@@ -9,7 +9,7 @@
  *   earth  every other row, joined at alternate ends: a ploughman's path
  *   road   five fine rows of lines that keep turning
  *
- * A plot whose colours bring blossoms (the marigold field) also has square
+ * A plot whose colours bring blossoms (the canola field) also has square
  * blossoms dotted along its lines, about a line's spacing apart. A speckled plot
  * has the same marks as flecks, thinned out by noise across the plot, so they
  * are thick in some places and almost gone in others. A patchy plot has one
@@ -144,7 +144,7 @@ const BLOSSOM_DRIFT = 0.2;
  * of thick or thin flecks is several cells across. Its second octave is finer.
  */
 const SPECKLE_FREQUENCY = 0.07;
-/** At its thickest a speckled plot keeps this share of the blossoms a marigold field has. */
+/** At its thickest a speckled plot keeps this share of the blossoms a canola field has. */
 const SPECKLE_PEAK = 0.6;
 /** Where flecks are thinnest, this share of the dropped ones come back in the shade colour. */
 const SPECKLE_SHADE = 0.12;

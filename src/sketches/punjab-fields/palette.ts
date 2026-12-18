@@ -29,20 +29,20 @@ const OK = {
 } as const;
 
 /**
- * Varun's marigold additions (2026-12-18), from OKPalette, unnamed there: only
- * the marigold field in Fields uses them.
+ * Varun's canola additions (2026-12-18), from OKPalette, unnamed there: only
+ * the canola field in Fields uses them.
  */
-const MARIGOLD = {
+const CANOLA = {
   /** Main yellow: the lines and most blossoms. */
-  marigold: '#ECE65A',
+  canola: '#ECE65A',
   /** Deeper gold: shade among the blossoms and a second line tone. */
-  marigoldGold: '#AF8C2E',
+  canolaGold: '#AF8C2E',
   /** Dark olive: the solid beneath the lines. */
-  marigoldEarth: '#504813',
+  canolaEarth: '#504813',
 } as const;
 
 /**
- * Varun's named colours (2026-12-18): the second marigold colouring, B, uses
+ * Varun's named colours (2026-12-18): the second canola colouring, B, uses
  * Quince, Walking on Sunshine, Matcha Mecha and Ficus. The pale blues are sky
  * colours; Fields is seen from above and has no sky, so they go unused.
  */
@@ -94,7 +94,7 @@ export interface PlotColors {
   lines: string[];
   /**
    * Square blossoms dotted along the lines, each one of these picked evenly, so
-   * a colour given twice is twice as common. The marigold field has them, and
+   * a colour given twice is twice as common. The canola field has them, and
    * the speckled field as flecks.
    */
   blossoms?: string[];
@@ -144,16 +144,16 @@ export const fieldPalette: FieldPalette = {
   },
 };
 
-/** Varun's two marigold colourings, for him to compare. */
-export type MarigoldColouring = 'A' | 'B';
+/** Varun's two canola colourings, for him to compare. */
+export type CanolaColouring = 'A' | 'B';
 
-/** A marigold field, thick with blossoms, in either colouring. */
-export const marigoldPlots: Record<MarigoldColouring, PlotColors> = {
+/** A canola field, thick with blossoms, in either colouring. */
+export const canolaPlots: Record<CanolaColouring, PlotColors> = {
   // Main yellow lines and blossoms, gold shade, on dark olive.
   A: {
-    underlay: MARIGOLD.marigoldEarth,
-    lines: [MARIGOLD.marigold, MARIGOLD.marigoldGold],
-    blossoms: [MARIGOLD.marigold, MARIGOLD.marigold, MARIGOLD.marigoldGold],
+    underlay: CANOLA.canolaEarth,
+    lines: [CANOLA.canola, CANOLA.canolaGold],
+    blossoms: [CANOLA.canola, CANOLA.canola, CANOLA.canolaGold],
   },
   // Quince lines and blossoms, Walking on Sunshine highlights, Matcha Mecha shade, on Ficus.
   B: {
@@ -163,20 +163,20 @@ export const marigoldPlots: Record<MarigoldColouring, PlotColors> = {
   },
 };
 
-/** The default marigold field. */
-export const marigoldPlot = marigoldPlots.A;
+/** The default canola field. */
+export const canolaPlot = canolaPlots.A;
 
 /**
  * Fields' own plots: `fieldPalette` with its pale yellow on Caramel Essence crop
- * swapped for a marigold field. It keeps its place in the list, so the same
+ * swapped for a canola field. It keeps its place in the list, so the same
  * plots get it and its share is unchanged, whichever the colouring. Weave and
  * Irrigation read `fieldPalette` itself and stay as they were.
  */
-export const marigoldFieldPalette = (colouring: MarigoldColouring = 'A'): FieldPalette => ({
+export const canolaFieldPalette = (colouring: CanolaColouring = 'A'): FieldPalette => ({
   ...fieldPalette,
   plots: {
     ...fieldPalette.plots,
-    crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? marigoldPlots[colouring] : colors)),
+    crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? canolaPlots[colouring] : colors)),
   },
 });
 
@@ -216,11 +216,11 @@ export const patchyPlot: PlotColors = {
 };
 
 /**
- * Fields' own palette: the marigold field (`marigoldFieldPalette`) plus the
+ * Fields' own palette: the canola field (`canolaFieldPalette`) plus the
  * speckled and patchy green plots. Weave and Irrigation read `fieldPalette` itself.
  */
-export const fieldsPalette = (colouring: MarigoldColouring = 'A'): FieldPalette => ({
-  ...marigoldFieldPalette(colouring),
+export const fieldsPalette = (colouring: CanolaColouring = 'A'): FieldPalette => ({
+  ...canolaFieldPalette(colouring),
   speckled: speckledPlot,
   patchy: patchyPlot,
 });

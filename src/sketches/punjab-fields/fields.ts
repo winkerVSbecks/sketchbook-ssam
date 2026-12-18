@@ -6,8 +6,8 @@
  * Each plot is filled by its own Nalee system (`fills.ts`), seeded by the plot's
  * place, so it looks the same however it came into view. Under its lines each
  * plot is solid in a deeper shade of their colour, so bare dirt shows only in the
- * bunds and along the ways. Some crop plots are marigold fields: yellow lines on
- * dark olive, thick with square blossoms (`marigoldFieldPalette`); the panel
+ * bunds and along the ways. Some crop plots are canola fields: yellow lines on
+ * dark olive, thick with square blossoms (`canolaFieldPalette`); the panel
  * switches them to Varun's second colouring, B. About one green plot in six is
  * speckled: mottled with flecks, thick in places and thin in others; about one
  * plain green plot in eight is patchy, its lines lighter (or darker) in a
@@ -47,13 +47,13 @@ import {
 } from './patches';
 import type { Bounds, FillWorkers, Patch } from './patches';
 import { fieldsPalette, overlayPalette } from './palette';
-import type { MarigoldColouring } from './palette';
+import type { CanolaColouring } from './palette';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
 /** The seed the panel starts from. */
 const SEED = 'punjab';
-/** The marigold colouring the panel starts with: Varun's A or B. */
-const MARIGOLD: MarigoldColouring = 'A';
+/** The canola colouring the panel starts with: Varun's A or B. */
+const CANOLA: CanolaColouring = 'A';
 /** Where the panel's switch starts: true grows the picture in, false shows it finished at once. */
 const ANIMATE = false;
 /** Angle of the whole patchwork, in degrees. */
@@ -114,10 +114,10 @@ function createScene(
   props: SketchProps,
   seed: string,
   workers: FillWorkers,
-  marigold: MarigoldColouring,
+  canola: CanolaColouring,
 ): Scene {
   const { context, width, height, pixelRatio } = props;
-  const fieldPalette = fieldsPalette(marigold);
+  const fieldPalette = fieldsPalette(canola);
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
@@ -241,7 +241,7 @@ function createScene(
 export const sketch = (props: SketchProps) => {
   const { wrap, canvas, width, height } = props;
   const params: PanelParams = { seed: SEED, animate: ANIMATE };
-  const colouring = { marigold: MARIGOLD };
+  const colouring = { canola: CANOLA };
   const pan: Pt = { x: 0, y: 0 };
   const view: View = { pan, zoom: 1 };
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
@@ -254,7 +254,7 @@ export const sketch = (props: SketchProps) => {
   };
 
   const workers = createFillWorkers(redraw);
-  let scene = createScene(props, params.seed, workers, colouring.marigold);
+  let scene = createScene(props, params.seed, workers, colouring.canola);
   scene.finish(view);
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
@@ -287,14 +287,14 @@ export const sketch = (props: SketchProps) => {
     params,
     onSeed: () => {
       panTo({ x: 0, y: 0 });
-      scene = createScene(props, params.seed, workers, colouring.marigold);
+      scene = createScene(props, params.seed, workers, colouring.canola);
       restart();
     },
-    // Only the marigold plots change colour; the view stays where it is.
-    marigold: {
+    // Only the canola plots change colour; the view stays where it is.
+    canola: {
       params: colouring,
       onChange: () => {
-        scene = createScene(props, params.seed, workers, colouring.marigold);
+        scene = createScene(props, params.seed, workers, colouring.canola);
         scene.finish(view);
         restart();
       },
