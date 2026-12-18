@@ -25,9 +25,9 @@
  * yard of bare earth inside a brick wall, with big flat-roofed houses toward the
  * way (`pind-draw.ts`), and no hay on or beside it.
  * One or two crop plots near the middle of the first view are being harvested
- * (`tractor.ts`): a red tractor with a white canopy, pulling a trailer of straw
- * (`tractor-draw.ts`), drives along the plot's own lines, and those it has
- * driven are stubble. It goes by ssam's playhead over the 120 s run, part way
+ * (`tractor.ts`): a red tractor with a white canopy (`tractor-draw.ts`), towing
+ * nothing, drives along the plot's own lines, and those it has driven are
+ * stubble. It goes by ssam's playhead over the 120 s run, part way
  * through the field at its start, so even the finished picture is redrawn
  * each frame while a tractor is in view.
  * Each of these, the shadows and the three field textures can be hidden from

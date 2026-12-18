@@ -3890,26 +3890,25 @@ test('every blossom knows the line it is on', () => {
   });
 });
 
-test('the trailer follows behind the tractor, both along the route', () => {
+test('the tractor tows nothing, and faces the way it drives', () => {
   const { tractors, patchOf } = sceneTractors('punjab');
   tractors.forEach((tractor) => {
     const { route } = routeAt(patchOf(tractor), tractor);
     for (let t = 0; t < 1; t += 1 / 31) {
       const s = tractorShare(tractor, t) * route.length;
       const pose = rigPose(route, s);
+      assert.deepEqual(Object.keys(pose).sort(), ['nose', 'tractor']);
+      const [hx, hy] = pose.tractor.heading;
+      assert.ok(Math.abs(Math.hypot(hx, hy) - 1) < 1e-6);
+      // Its middle is half its length back from the nose, or nearer where the route turns.
       const between = Math.hypot(
-        pose.tractor.middle[0] - pose.trailer.middle[0],
-        pose.tractor.middle[1] - pose.trailer.middle[1],
+        pose.tractor.middle[0] - pose.nose.at[0],
+        pose.tractor.middle[1] - pose.nose.at[1],
       );
-      // As far apart as their lengths set them, or nearer where the route turns.
-      assert.ok(between <= RIG.body / 2 + RIG.hitch + RIG.trailer / 2 + 1e-6);
-      [pose.tractor.heading, pose.trailer.heading].forEach(([x, y]) =>
-        assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-6),
-      );
+      assert.ok(between <= RIG.body / 2 + 1e-6);
       // Where the route runs straight the tractor faces the way it drives.
       const back = pointAlong(route, s - RIG.body);
       if (back.leg === pose.nose.leg && route.legs[back.leg].points.length === 4) {
-        const [hx, hy] = pose.tractor.heading;
         assert.ok(hx * pose.nose.heading[0] + hy * pose.nose.heading[1] > 0.999);
       }
     }

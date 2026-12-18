@@ -1,16 +1,15 @@
 /**
- * Draws a tractor and its trailer (`tractor.ts` places them) in the language
+ * Draws a tractor (`tractor.ts` places it) in the language
  * of the farmstead buildings (`pind-draw.ts`): flat-topped boxes in the block
  * plants' projection, each level up moving a top as far right and up as a
  * block level does, west sides lit and south sides in shade, every corner on a
  * whole device pixel, and shadows cast the blocks' way and length into the one
- * shadow layer. Unlike the buildings the boxes are square to the way the rig
+ * shadow layer. Unlike the buildings the boxes are square to the way the tractor
  * faces, not to the lattice, so it turns as it drives.
  *
  * The tractor, seen from above: a red bonnet ahead, big dark rear tyres either
  * side of the seat with small front ones, and a white canopy on posts over the
- * rear. The trailer: a wooden bed on two tyres, heaped with straw, with a few
- * sacks at the front, and a drawbar to the hitch.
+ * rear. It tows nothing.
  */
 import type { DomainToWorld } from '../nalee';
 import { convexHull } from './pind-draw';
@@ -20,12 +19,11 @@ import { RIG } from './tractor';
 import { EDGE, RISE, SHADOW_ANGLE, SHADOW_SLOPE } from './voxels';
 
 /**
- * A box of the rig, in its part's own frame, in plan cells at plant size 1:
- * `ahead` runs from the back to the front along the way it faces, from the
- * part's middle, `side` across it, and it stands from `base` to `top` levels.
+ * A box of the tractor, in its own frame, in plan cells at plant size 1:
+ * `ahead` runs from the back to the front along the way it faces, from its
+ * middle, `side` across it, and it stands from `base` to `top` levels.
  */
 interface Part {
-  of: 'tractor' | 'trailer';
   ahead: [number, number];
   side: [number, number];
   base: number;
@@ -40,60 +38,20 @@ const pair = (part: Omit<Part, 'side'>, side: [number, number]): Part[] => [
 ];
 
 const HALF_BODY = RIG.body / 2;
-const HALF_TRAILER = RIG.trailer / 2;
 
-/** The rig's boxes, each in the frame of the tractor or of the trailer. */
+/** The tractor's boxes. */
 const PARTS: Part[] = [
-  // Trailer: drawbar to the hitch, tyres, bed, then its load of straw and sacks.
-  {
-    of: 'trailer',
-    ahead: [HALF_TRAILER - 0.3, HALF_TRAILER + RIG.hitch + 0.4],
-    side: [-0.15, 0.15],
-    base: 0.5,
-    top: 1,
-    tones: 'tyres',
-  },
-  ...pair({ of: 'trailer', ahead: [-0.8, 0.8], base: 0, top: 1.6, tones: 'tyres' }, [1, 1.3]),
-  {
-    of: 'trailer',
-    ahead: [-HALF_TRAILER, HALF_TRAILER - 0.3],
-    side: [-1.05, 1.05],
-    base: 0,
-    top: 1.2,
-    tones: 'bed',
-  },
-  {
-    of: 'trailer',
-    ahead: [-HALF_TRAILER + 0.3, 1],
-    side: [-0.85, 0.85],
-    base: 1.2,
-    top: 2.6,
-    tones: 'straw',
-  },
-  { of: 'trailer', ahead: [1.2, 1.9], side: [-0.85, -0.1], base: 1.2, top: 2, tones: 'sacks' },
-  { of: 'trailer', ahead: [1.2, 1.9], side: [0.1, 0.85], base: 1.2, top: 2, tones: 'sacks' },
-  // Tractor: small front tyres, big rear ones, the long red bonnet and the
-  // seat between the rear fenders, then the white canopy over the seat.
-  ...pair({ of: 'tractor', ahead: [1.2, 2.1], base: 0, top: 1.2, tones: 'tyres' }, [0.55, 0.95]),
-  ...pair(
-    { of: 'tractor', ahead: [-HALF_BODY, -0.9], base: 0, top: 2.4, tones: 'tyres' },
-    [0.75, 1.3],
-  ),
-  { of: 'tractor', ahead: [-0.6, HALF_BODY], side: [-0.5, 0.5], base: 0, top: 1.8, tones: 'body' },
-  { of: 'tractor', ahead: [-2.3, -0.4], side: [-0.8, 0.8], base: 0, top: 2, tones: 'body' },
-  {
-    of: 'tractor',
-    ahead: [-2.2, -0.7],
-    side: [-0.75, 0.75],
-    base: 2.9,
-    top: 3.3,
-    tones: 'canopy',
-  },
+  // Small front tyres, big rear ones, the long red bonnet and the seat between
+  // the rear fenders, then the white canopy over the seat.
+  ...pair({ ahead: [1.2, 2.1], base: 0, top: 1.2, tones: 'tyres' }, [0.55, 0.95]),
+  ...pair({ ahead: [-HALF_BODY, -0.9], base: 0, top: 2.4, tones: 'tyres' }, [0.75, 1.3]),
+  { ahead: [-0.6, HALF_BODY], side: [-0.5, 0.5], base: 0, top: 1.8, tones: 'body' },
+  { ahead: [-2.3, -0.4], side: [-0.8, 0.8], base: 0, top: 2, tones: 'body' },
+  { ahead: [-2.2, -0.7], side: [-0.75, 0.75], base: 2.9, top: 3.3, tones: 'canopy' },
 ];
 
 /** A box placed: its footprint on the ground in exact device pixels, and its levels. */
 interface Placed {
-  of: Part['of'];
   ground: Point[];
   base: number;
   top: number;
@@ -132,7 +90,7 @@ export function drawRigs({ toWorld, cell, tones, shadow }: RigConfig) {
       return [m.a * wx + m.c * wy + m.e, m.b * wx + m.d * wy + m.f];
     };
     const boxes = PARTS.map((part): Placed => {
-      const { middle, heading } = rig.pose[part.of];
+      const { middle, heading } = rig.pose.tractor;
       const [hx, hy] = heading;
       const corner = (ahead: number, side: number) =>
         device(
@@ -142,7 +100,6 @@ export function drawRigs({ toWorld, cell, tones, shadow }: RigConfig) {
       const [back, front] = part.ahead;
       const [left, right] = part.side;
       return {
-        of: part.of,
         ground: [
           corner(back, left),
           corner(front, left),
@@ -164,20 +121,11 @@ export function drawRigs({ toWorld, cell, tones, shadow }: RigConfig) {
       context.save();
       context.setTransform(1, 0, 0, 1, 0, 0);
       placed.forEach(({ boxes, unit }) => {
-        // Each of tractor and trailer whole, the farther first; within one,
-        // lower parts first, then farther, so nearer and higher cover the rest.
-        const groups = (['tractor', 'trailer'] as const).map((of) => {
-          const own = boxes.filter((box) => box.of === of);
-          return { own, depth: depthOf(own.flatMap(({ ground }) => ground)) };
-        });
-        groups
-          .sort((a, b) => a.depth - b.depth)
-          .forEach(({ own }) =>
-            own
-              .map((box) => ({ box, depth: depthOf(box.ground) }))
-              .sort((a, b) => a.box.base - b.box.base || a.depth - b.depth)
-              .forEach(({ box }) => drawBox(context, box, unit)),
-          );
+        // Lower parts first, then farther, so nearer and higher cover the rest.
+        boxes
+          .map((box) => ({ box, depth: depthOf(box.ground) }))
+          .sort((a, b) => a.box.base - b.box.base || a.depth - b.depth)
+          .forEach(({ box }) => drawBox(context, box, unit));
       });
       context.restore();
     },

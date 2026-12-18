@@ -69,7 +69,7 @@ const LEAST_COVER = 0.45;
 export const STARTS: [number, number] = [0.25, 0.4];
 /**
  * How fast a tractor drives, in plan cells a second along its route at the
- * plan's own spacing: about its own length, trailer and all, every three
+ * plan's own spacing: about its own length every two
  * seconds. One on a small plot slows so as not to finish before the run does.
  */
 export const SPEED = 3;
@@ -514,8 +514,8 @@ export interface RoutePoint {
 
 /**
  * The place `s` along a route. Before its start it runs on back the way the
- * first leg sets out, and past its end on the way the last finishes, so a
- * trailer behind the tractor has somewhere to be.
+ * first leg sets out, and past its end on the way the last finishes, so the
+ * back of the tractor has somewhere to be as it sets out.
  */
 export function pointAlong({ legs, length }: Route, s: number): RoutePoint {
   if (legs.length === 0) return { at: [0, 0], heading: [1, 0], leg: -1 };
@@ -613,24 +613,19 @@ export function legUpTo({ points }: Leg, done: number): number[] {
   return out;
 }
 
-/**
- * Tractor and trailer, nose to tail, in plan cells at plant size 1: the
- * tractor's body, the gap at the hitch, and the trailer.
- */
-export const RIG = { body: 5, hitch: 0.6, trailer: 5 };
+/** The tractor, nose to tail, in plan cells at plant size 1. It tows nothing. */
+export const RIG = { body: 5 };
 
-/** Where the tractor and its trailer stand: each a middle and the way it faces (a unit vector). */
+/** Where the tractor stands: its middle and the way it faces (a unit vector). */
 export interface RigPose {
   /** The tractor's nose: where the route is. */
   nose: RoutePoint;
   tractor: { middle: Point; heading: Point };
-  trailer: { middle: Point; heading: Point };
 }
 
 /**
- * The tractor with its nose `s` along the route and its trailer behind it,
- * each set along the chord between its own two ends on the route, so through
- * a turn the tractor swings round and the trailer follows it in.
+ * The tractor with its nose `s` along the route, set along the chord between
+ * its nose and its tail on the route, so through a turn it swings round.
  */
 export function rigPose(route: Route, s: number, size = 1): RigPose {
   const nose = pointAlong(route, s);
@@ -644,10 +639,5 @@ export function rigPose(route: Route, s: number, size = 1): RigPose {
     const middle: Point = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
     return { middle, heading };
   };
-  const tail = RIG.body + RIG.hitch;
-  return {
-    nose,
-    tractor: along(0, RIG.body),
-    trailer: along(tail, tail + RIG.trailer),
-  };
+  return { nose, tractor: along(0, RIG.body) };
 }

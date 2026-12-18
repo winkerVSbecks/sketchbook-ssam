@@ -238,17 +238,13 @@ export const fieldsPalette = (): FieldPalette => ({
 });
 
 /**
- * A tractor and its trailer (`tractor-draw.ts`), each part in three tones as
- * the blocks have them: a red body, a white canopy, dark tyres, a wooden
- * trailer bed heaped with straw and a few sacks.
+ * A tractor (`tractor-draw.ts`), each part in three tones as the blocks have
+ * them: a red body, a white canopy and dark tyres.
  */
 export interface TractorTones {
   body: Tones;
   canopy: Tones;
   tyres: Tones;
-  bed: Tones;
-  straw: Tones;
-  sacks: Tones;
 }
 
 /** What a harvest leaves on the lines a tractor has driven: stubble, picked line by line. */
@@ -259,9 +255,6 @@ export const tractorTones: TractorTones = {
   body: { top: PIND.mars, lit: PIND.mars, shade: DERIVED.brickShade },
   canopy: { top: OK.magnoliaPetal, lit: OK.vinaigrette, shade: OK.creamedCaramel },
   tyres: { top: PIND.graphite, lit: PIND.noirMystique, shade: OK.asphalt },
-  bed: { top: OK.woodgrain, lit: OK.woodgrain, shade: DERIVED.roadEarth },
-  straw: { top: DERIVED.hay, lit: OK.caramelEssence, shade: OK.creamedCaramel },
-  sacks: { top: PIND.horseradish, lit: PIND.honeymoon, shade: PIND.exhumedGold },
 };
 
 export interface OverlayPalette {

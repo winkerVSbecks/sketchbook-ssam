@@ -64,7 +64,7 @@ export type PaintStep =
   | { draw: 'plots'; textures: Required<TextureSwitches>; harvest: boolean }
   /** The shadows of these block layers, and of the tractors if `tractors`, as one layer. */
   | { draw: 'shadows'; layers: BlockLayerName[]; tractors: boolean }
-  /** The tractors and their trailers. */
+  /** The tractors. */
   | { draw: 'tractors' };
 
 const BLOCK_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'pind', 'trees'];
