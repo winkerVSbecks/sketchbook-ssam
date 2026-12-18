@@ -8,7 +8,8 @@
  * `patches.ts` gives them), `gestures.ts`, which moves the view (on a stand-in canvas),
  * the grow-in's one clock (`patches.ts` drawn on a recording stand-in context),
  * the layers the panel shows and hides (`layers.ts`, and the textures on the same stand-in),
- * the camera drift's noise loop (`drift.ts`), and the glide's pixel title (`title.ts`).
+ * the camera drift's noise loop (`drift.ts`), the glide's pixel title (`title.ts`),
+ * and the widescreen bars (`widescreen.ts`).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -159,6 +160,11 @@ import {
   TONES,
 } from '../src/sketches/punjab-fields/voxels';
 import type { VoxelPlant } from '../src/sketches/punjab-fields/voxels';
+import {
+  drawWidescreen,
+  WIDESCREEN_RATIO,
+  widescreenBar,
+} from '../src/sketches/punjab-fields/widescreen';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -3334,6 +3340,66 @@ test('drawn centred, 70% wide, white squares on whole device pixels over one-cel
       assert.ok(Math.abs(shadows[i].r[0] - r[0] - layout.cell) < 1e-9);
       assert.ok(Math.abs(shadows[i].r[1] - r[1] - layout.cell) < 1e-9);
     });
+  }
+});
+
+console.log('widescreen');
+
+/** The rectangles `drawWidescreen` fills, with the colour of each. */
+const barRects = (width: number, height: number, pixelRatio: number, on: boolean) => {
+  const rects: { fill: unknown; r: number[] }[] = [];
+  const stand = {
+    fillStyle: '' as unknown,
+    fillRect(...r: number[]) {
+      rects.push({ fill: this.fillStyle, r });
+    },
+  };
+  drawWidescreen(stand, width, height, pixelRatio, on);
+  return rects;
+};
+
+test('bars leave a centred 2.39:1 opening, on whole device pixels, in Black Stallion', () => {
+  for (const [width, height] of [
+    [1080, 1080],
+    [1920, 1080],
+    [1080, 1920],
+  ]) {
+    for (const pixelRatio of [1, 2, 3]) {
+      const bar = widescreenBar(width, height, pixelRatio);
+      const opening = height - 2 * bar;
+      // Within a device pixel of the exact ratio.
+      assert.ok(
+        Math.abs(opening - width / WIDESCREEN_RATIO) <= 1 / pixelRatio,
+        `${width}x${height}@${pixelRatio}: opening ${opening}`,
+      );
+      assert.ok(Math.abs(bar * pixelRatio - Math.round(bar * pixelRatio)) < 1e-9);
+      const rects = barRects(width, height, pixelRatio, true);
+      assert.deepEqual(
+        rects.map(({ r }) => r),
+        [
+          [0, 0, width, bar],
+          [0, height - bar, width, bar],
+        ],
+      );
+      assert.ok(rects.every(({ fill }) => fill === '#031114'));
+    }
+  }
+  assert.equal(widescreenBar(1080, 1080, 1), 314);
+});
+
+test('off, or on a canvas already 2.39:1 or wider, draws nothing', () => {
+  assert.equal(barRects(1080, 1080, 2, false).length, 0);
+  assert.equal(barRects(2390, 1000, 1, true).length, 0);
+  assert.equal(barRects(3000, 1000, 2, true).length, 0);
+  assert.equal(widescreenBar(3000, 1000, 2), 0);
+});
+
+test('the title, with its shadow, sits wholly inside the opening', () => {
+  for (const pixelRatio of [1, 2, 3]) {
+    const { y, cell } = titleLayout(1080, 1080, pixelRatio);
+    const bar = widescreenBar(1080, 1080, pixelRatio);
+    assert.ok(y >= bar, `top ${y} under bar ${bar}`);
+    assert.ok(y + (TITLE_ROWS.length + 1) * cell <= 1080 - bar);
   }
 });
 

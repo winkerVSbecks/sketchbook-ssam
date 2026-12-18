@@ -3,8 +3,8 @@
  * the picture grows in. A sketch that zooms and pans also gets a slider and a pad
  * to move the view with, and a button to reset it; one with layers gets a folder
  * of checkboxes to show and hide them, shut at the start; one with a camera gets a folder to set
- * the view drifting (glide or wander), and a `title` checkbox while it glides
- * if the camera has a title. It is a page element over the
+ * the view drifting (glide or wander), a `title` checkbox while it glides
+ * if the camera has a title, and a `widescreen` checkbox if it has bars. It is a page element over the
  * canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
@@ -42,6 +42,8 @@ interface CameraControl {
     loopSeconds: number;
     /** Whether the glide writes its title; left out, there is no checkbox. */
     title?: boolean;
+    /** Whether bars frame the picture at 2.39:1; left out, there is no checkbox. */
+    widescreen?: boolean;
   };
   /** The choices of move. */
   move: string[];
@@ -222,6 +224,9 @@ export function createPanel({
         options: Object.fromEntries(camera.loopSeconds.map((s) => [`${s} s`, s])),
       })
       .on('change', onChange);
+    if (drift.widescreen !== undefined) {
+      folder.addBinding(drift, 'widescreen', { label: 'widescreen' }).on('change', onChange);
+    }
   }
 
   const remove = () => {

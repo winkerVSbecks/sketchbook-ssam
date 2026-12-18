@@ -48,6 +48,9 @@
  * In the glide, when the last zoom move starts, ਪਿੰਡ ਦਾ ਨਕਸ਼ਾ (map of the village)
  * writes itself out in white pixel letters fixed to the screen (`title.ts`),
  * held to the loop's end; the camera folder's `title` turns it off.
+ * The camera folder's `widescreen` lays Black Stallion bars over the top and
+ * bottom (`widescreen.ts`), leaving a centred 2.39:1 opening, in exports and
+ * video too; a mask only, with or without drift, and nothing is rebuilt.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
@@ -102,6 +105,7 @@ import {
 import type { Bounds, FillJob, FillWorkers, Patch } from './patches';
 import { fieldsPalette, overlayPalette, yardPlot } from './palette';
 import { drawTitle, titleCellsAt, titleLayout } from './title';
+import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
 /** The seed the panel starts from. */
@@ -359,8 +363,15 @@ export const sketch = (props: SketchProps) => {
   const pan: Pt = { x: 0, y: 0 };
   /** The view the user has set: the pad, slider and gestures move it; the drift wanders round it. */
   const view: View = { pan, zoom: 1 };
-  /** The camera folder's settings: the drift's, and whether the glide shows its title. */
-  const drift: DriftParams & { title: boolean } = { ...DRIFT_DEFAULTS, title: true };
+  /**
+   * The camera folder's settings: the drift's, whether the glide shows its title,
+   * and whether widescreen bars mask the frame.
+   */
+  const drift: DriftParams & { title: boolean; widescreen: boolean } = {
+    ...DRIFT_DEFAULTS,
+    title: true,
+    widescreen: false,
+  };
   /** The glide on each zoom path: the same for every seed. */
   const glides = Object.fromEntries(
     Object.values(DRIFT_RANGES.zoomPath).map((path) => [path, createGlide(path)]),
@@ -409,6 +420,13 @@ export const sketch = (props: SketchProps) => {
         RUN_SECONDS / driftLoops,
       ),
     );
+
+  /**
+   * The widescreen bars, if on, over the frame just drawn: after the land, before
+   * the title, which sits inside the opening. A mask only: the view is not changed.
+   */
+  const drawBars = () =>
+    drawWidescreen(props.context, width, height, props.pixelRatio, drift.widescreen);
 
   /** Has the loop draw again, or draws at once if it is paused. */
   const redraw = () => {
@@ -548,6 +566,7 @@ export const sketch = (props: SketchProps) => {
     const options = drift.drift ? driftDraw(playheadNow, shown) : {};
     scene.finish(shown, options.buildZoom ?? options.fitZoom ?? view.zoom);
     scene.draw(1, shown, options);
+    drawBars();
     drawTitleAt(playheadNow);
     props.exportFrame();
   });
@@ -560,9 +579,11 @@ export const sketch = (props: SketchProps) => {
       const growth = params.animate ? growthAt(playhead) : 1;
       const shown = shownView(playhead);
       scene.draw(growth, shown, drift.drift ? driftDraw(playhead, shown) : {});
+      drawBars();
       drawTitleAt(playhead);
     } else if (!settled) {
       settled = scene.draw(1, view);
+      drawBars();
     }
   };
 };
