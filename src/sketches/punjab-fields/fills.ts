@@ -13,7 +13,10 @@
  * blossoms dotted along its lines, about a line's spacing apart. A speckled plot
  * has the same marks as flecks, thinned out by noise across the plot, so they
  * are thick in some places and almost gone in others. A patchy plot has one
- * or two rectangles, on the lattice, where its lines change colour.
+ * or two rectangles, on the lattice, where its lines change colour. A plot with
+ * an edge strip has a narrow band along one long edge, a few lines deep, where
+ * its lines are lighter on a lighter solid, with a broken rim of bright flecks
+ * on the outermost line and a few short broken rows of them further in.
  *
  * Everything is measured in plan cells, from the fill's own corner.
  */
@@ -40,6 +43,45 @@ interface PlotFillSpec {
   speckle?: Speckle;
   /** Where the lines take another colour, in plan cells from the plot's corner. */
   tints?: Tint[];
+  /** A light band along one long edge, with flecks along it and in a few rows inside. */
+  edge?: Edge;
+}
+
+/** A side of a plot: top and bottom run along x, left and right along y. */
+export type Side = 'top' | 'bottom' | 'left' | 'right';
+
+/** The colours of an edge strip. */
+export interface EdgeColors {
+  /** Solid beneath the strip's lines. */
+  underlay: string;
+  /** The strip's lines. */
+  line: string;
+  /** Its flecks pick from these evenly, so a colour given twice is twice as common. */
+  flecks: string[];
+}
+
+/**
+ * A short row of flecks inside a plot, on a lattice line: from `from` to `to`
+ * along `along`, at `at` across it, in plan cells.
+ */
+export interface FleckRow {
+  along: 'x' | 'y';
+  at: number;
+  from: number;
+  to: number;
+}
+
+/** An edge strip as `plotFillSpec` places it: seeded by the plot, so the same at any spacing. */
+export interface Edge extends EdgeColors {
+  side: Side;
+  /** How many lines deep the strip is, before it is held to a fifth of the plot. */
+  depth: number;
+  rows: FleckRow[];
+}
+
+/** The solid band of an edge strip as a fill draws it, in plan cells from the plot's corner. */
+export interface Band extends LatticeRect {
+  color: string;
 }
 
 export interface Speckle {
@@ -57,6 +99,8 @@ export interface PlotMarks {
   speckle?: Speckle;
   /** Colours for one or two tinted rectangles. */
   tints?: string[];
+  /** An edge strip's colours and the long side it runs along. */
+  edge?: EdgeColors & { side: Side };
 }
 
 interface RoadFillSpec {
@@ -96,6 +140,8 @@ export interface Fill {
   lines: FillLine[];
   /** Grouped by colour; only on plots whose spec asks for them. */
   blossoms?: BlossomGroup[];
+  /** An edge strip's solid, laid over the plot's underlay. */
+  band?: Band;
 }
 
 /** A stretch of road, placed on the plan, with the spec that fills it. */
@@ -152,6 +198,32 @@ const SPECKLE_SHADE = 0.12;
 const TINT_SIZE: [number, number] = [0.3, 0.6];
 /** Chance that a patchy plot has a second tinted rectangle. */
 const SECOND_TINT = 0.5;
+/** An edge strip is this many lines deep, picked evenly per plot: mostly one. */
+const EDGE_DEPTHS = [1, 1, 1, 2, 2, 3];
+/** An edge strip's solid stops this far past its innermost line, in steps. */
+const BAND_PAST = 0.35;
+/** An edge strip is never deeper than this share of the plot's short side. */
+export const EDGE_MAX_SHARE = 1 / 5;
+/**
+ * Chance of a fleck at each node of the strip's lines, and halfway between,
+ * from the outermost line in, where the clumps are thickest: the rim is
+ * bright, the rest barely flecked.
+ */
+const RIM_FLECKS = [0.9, 0.2, 0.08];
+/** The same along a row of flecks inside the plot. */
+const ROW_FLECKS = 0.6;
+/**
+ * How often the noise that breaks the rim and rows into clumps turns, per plan
+ * cell along them: a clump or a gap is a few cells long.
+ */
+const CLUMP_FREQUENCY = 0.18;
+/** Chances that a strip's plot has short rows of flecks inside it, or one crossing pair. */
+const ROWS_CHANCE = 0.4;
+const CROSSING_CHANCE = 0.25;
+/** A short row's length, as a share of the plot's side it runs along. */
+const ROW_LENGTH: [number, number] = [0.15, 0.4];
+/** The rows of a crossing pair are longer. */
+const CROSSING_LENGTH: [number, number] = [0.3, 0.6];
 /** A plot with fewer rows than this has its furrows centred; with more, half a row does not show. */
 const CENTRED_FURROWS = 10;
 
@@ -178,6 +250,7 @@ function buildPlot({
   blossoms,
   speckle,
   tints,
+  edge,
 }: PlotFillSpec): Fill {
   const area: LatticeRect = { x: 0, y: 0, w: columns, h: rows };
   const inside = clipDomain(makeDomain([area.w, area.h], onLattice), plotPolygon(area));
@@ -202,7 +275,18 @@ function buildPlot({
   const [stepX, stepY] = [w / columns, h / rows];
   const step = Math.min(stepX, stepY);
   const plain = toLines(closed, stepX, stepY);
-  const lines = tints ? tintLines(plain, tints) : plain;
+  const tinted = tints ? tintLines(plain, tints) : plain;
+  if (edge) {
+    const band = edgeBand(edge, w, h, stepX, stepY);
+    return {
+      weight,
+      step,
+      lines: tintLines(tinted, [{ ...band.rect, color: edge.line }]),
+      blossoms: edgeFlecks(edge, band.lines, columns, rows, stepX, stepY, `${seed}/edge`),
+      band: { ...band.rect, color: edge.underlay },
+    };
+  }
+  const lines = tinted;
   if (!blossoms?.length) return { weight, step, lines };
   return {
     weight,
@@ -291,6 +375,112 @@ function blossomsAlong(
   return [...groups.values()].filter(({ points }) => points.length > 0);
 }
 
+/**
+ * The band of an edge strip at a spacing: `depth` lines deep from its side, and
+ * on past the innermost line a little, but held to `EDGE_MAX_SHARE` of the
+ * plot's short side and never less than one line. `lines` is how many it holds.
+ */
+export function edgeBand(
+  { side, depth }: Pick<Edge, 'side' | 'depth'>,
+  w: number,
+  h: number,
+  stepX: number,
+  stepY: number,
+): { rect: LatticeRect; lines: number } {
+  const across = side === 'top' || side === 'bottom' ? stepY : stepX;
+  const fits = Math.floor((EDGE_MAX_SHARE * Math.min(w, h)) / across - BAND_PAST);
+  const lines = Math.max(1, Math.min(depth, fits));
+  const deep = (lines + BAND_PAST) * across;
+  const rects: Record<Side, LatticeRect> = {
+    top: { x: 0, y: 0, w, h: deep },
+    bottom: { x: 0, y: h - deep, w, h: deep },
+    left: { x: 0, y: 0, w: deep, h },
+    right: { x: w - deep, y: 0, w: deep, h },
+  };
+  return { rect: rects[side], lines };
+}
+
+/**
+ * How thick the clumps of flecks are at a place along a line of them, 0 to 1:
+ * noise read in plan cells, so the clumps and gaps stay put at any spacing.
+ */
+function clumps(seed: string): (along: number, line: number) => number {
+  const noise = Random.createRandom(seed);
+  return (along, line) => {
+    const n = noise.noise2D(along, line * 7.3, CLUMP_FREQUENCY);
+    // Noise is about -1 to 1: a narrow band of it runs from a gap to a full clump.
+    const t = Math.min(1, Math.max(0, (n + 0.15) / 0.3));
+    return t * t * (3 - 2 * t);
+  };
+}
+
+/**
+ * Flecks of an edge strip, on the nodes of the plot's lattice (which its lines
+ * all pass through): thickest in clumps along the outermost line, thinning out
+ * deeper in the strip, and along each of the strip's rows inside the plot. Each
+ * is nudged a little off its node, as blossoms are, and opens as the plot's
+ * lines grow past it.
+ */
+function edgeFlecks(
+  { side, rows, flecks }: Edge,
+  lines: number,
+  columns: number,
+  rowCount: number,
+  stepX: number,
+  stepY: number,
+  seed: string,
+): BlossomGroup[] {
+  const rng = Random.createRandom(seed);
+  const clumped = clumps(`${seed}/clumps`);
+  const step = Math.min(stepX, stepY);
+  const groups = new Map<string, BlossomGroup>(
+    flecks.map((color) => [color, { color, points: [], opens: [] }]),
+  );
+  const add = (x: number, y: number, chance: number, opens: number) => {
+    if (!rng.chance(chance)) return;
+    const group = groups.get(rng.pick(flecks))!;
+    const drift = () => rng.range(-BLOSSOM_DRIFT, BLOSSOM_DRIFT) * step;
+    group.points.push(x + drift(), y + drift());
+    group.opens.push(opens);
+  };
+  /** Nodes run 1 to `count - 1` each way: lines never lie on the plot's edge. */
+  const node = (i: number, count: number) => Math.min(count - 1, Math.max(1, i));
+
+  // The rim: lattice lines from the edge in.
+  const alongX = side === 'top' || side === 'bottom';
+  const [alongCount, acrossCount] = alongX ? [columns, rowCount] : [rowCount, columns];
+  const [alongStep, acrossStep] = alongX ? [stepX, stepY] : [stepY, stepX];
+  const fromFar = side === 'bottom' || side === 'right';
+  for (let k = 1; k <= Math.min(lines, RIM_FLECKS.length, acrossCount - 1); k++) {
+    const j = fromFar ? acrossCount - k : k;
+    for (let i = 2; i <= 2 * (alongCount - 1); i++) {
+      const [along, across] = [(i / 2) * alongStep, j * acrossStep];
+      const chance = RIM_FLECKS[k - 1] * clumped(along, k);
+      const opens = i / (2 * alongCount);
+      if (alongX) add(along, across, chance, opens);
+      else add(across, along, chance, opens);
+    }
+  }
+
+  // Rows inside: on the lattice line nearest each.
+  rows.forEach(({ along, at, from, to }, r) => {
+    const rowAlongX = along === 'x';
+    const [aStep, cStep] = rowAlongX ? [stepX, stepY] : [stepY, stepX];
+    const [aCount, cCount] = rowAlongX ? [columns, rowCount] : [rowCount, columns];
+    const j = node(Math.round(at / cStep), cCount);
+    const first = node(Math.ceil(from / aStep), aCount);
+    const last = node(Math.floor(to / aStep), aCount);
+    for (let i = 2 * first; i <= 2 * last; i++) {
+      const along = (i / 2) * aStep;
+      const chance = ROW_FLECKS * clumped(along, 10 + r);
+      const opens = i / (2 * aCount);
+      if (rowAlongX) add(along, j * cStep, chance, opens);
+      else add(j * cStep, along, chance, opens);
+    }
+  });
+  return [...groups.values()].filter(({ points }) => points.length > 0);
+}
+
 function buildRoad({ columns, rows, spacing, colors }: RoadFillSpec): Fill {
   const resolution = [columns - 1, rows - 1];
   const nodes = makeDomain(resolution, onLattice);
@@ -362,7 +552,7 @@ export function plotFillSpec(
   seed: string,
   colors: string[],
   spacing = 1,
-  { blossoms, speckle, tints }: PlotMarks = {},
+  { blossoms, speckle, tints, edge }: PlotMarks = {},
 ): FillSpec {
   const steps = (length: number) => Math.max(2, Math.round(length / spacing));
   // Furrows run on every other row, so an even number leaves the same margin on both sides.
@@ -372,6 +562,7 @@ export function plotFillSpec(
       : steps(length);
   const [columns, rows] = w >= h ? [steps(w), across(h)] : [across(w), steps(h)];
   const spec: PlotFillSpec = { kind, seed: `${seed}/plot/${x},${y}`, w, h, columns, rows, colors };
+  if (edge) return { ...spec, edge: placeEdge(spec.seed, w, h, edge) };
   if (tints?.length) return { ...spec, tints: placeTints(spec.seed, w, h, tints) };
   if (!blossoms) return spec;
   return speckle ? { ...spec, blossoms, speckle } : { ...spec, blossoms };
@@ -395,6 +586,46 @@ function placeTints(seed: string, w: number, h: number, colors: string[]): Tint[
       color: rng.pick(colors),
     };
   });
+}
+
+/**
+ * An edge strip's depth and its rows of flecks inside the plot, seeded by the
+ * plot alone so they do not move with the spacing. Most strips have no rows;
+ * some have one to three short rows along the plot's long side, in the middle
+ * part of it, and a few one crossing pair: a row each way, through one point.
+ */
+function placeEdge(
+  seed: string,
+  w: number,
+  h: number,
+  { side, ...colors }: EdgeColors & { side: Side },
+): Edge {
+  const rng = Random.createRandom(`${seed}/edge`);
+  const depth = rng.pick(EDGE_DEPTHS);
+  const long: 'x' | 'y' = w >= h ? 'x' : 'y';
+  const sides = { x: w, y: h };
+  const row = (along: 'x' | 'y', share: [number, number], at?: number, middle?: number) => {
+    const across = along === 'x' ? sides.y : sides.x;
+    const length = sides[along] * rng.range(...share);
+    const centre = middle ?? rng.range(length / 2, sides[along] - length / 2);
+    return {
+      along,
+      at: at ?? across * rng.range(0.3, 0.75),
+      from: centre - length / 2,
+      to: centre + length / 2,
+    };
+  };
+  const roll = rng.value();
+  let rows: FleckRow[] = [];
+  if (roll < ROWS_CHANCE) {
+    rows = Array.from({ length: rng.rangeFloor(1, 4) }, () => row(long, ROW_LENGTH));
+  } else if (roll < ROWS_CHANCE + CROSSING_CHANCE) {
+    const first = row(long, CROSSING_LENGTH);
+    const short: 'x' | 'y' = long === 'x' ? 'y' : 'x';
+    const crossAt = rng.range(first.from, first.to);
+    rows = [first, row(short, CROSSING_LENGTH, crossAt, first.at)];
+  }
+  return { ...colors, side, depth, rows };
 }
 
 /**

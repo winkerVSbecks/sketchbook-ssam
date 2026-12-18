@@ -11,7 +11,11 @@
  * the other crop plots take the green colours. About one green plot in six is
  * speckled: mottled with flecks, thick in places and thin in others; about one
  * plain green plot in eight is patchy, its lines lighter (or darker) in a
- * rectangle or two. Roads are filled too, by finer lines that keep turning.
+ * rectangle or two. About one plain green plot in five has a light strip along
+ * one long side, by a way or an earth plot where it can: lime lines on a mid
+ * green, with a broken rim of yellow flecks and now and then a few short broken
+ * rows of them inside the plot. Only there do the light greens and yellows show
+ * outside the canola. Roads are filled too, by finer lines that keep turning.
  * Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as

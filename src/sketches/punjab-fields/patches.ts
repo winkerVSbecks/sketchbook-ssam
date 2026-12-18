@@ -9,10 +9,10 @@ import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
 import type { Coord, DomainToWorld } from '../nalee';
 import { buildFill, plotFillSpec, ROAD_SPACING, roadStretches } from './fills';
-import type { Fill, FillLine, FillSpec } from './fills';
+import type { EdgeColors, Fill, FillLine, FillSpec, Side } from './fills';
 import type { LandTile } from './land';
 import { plotPolygon } from './layout';
-import type { LatticeRect, Plot } from './layout';
+import type { FieldLayout, LatticeRect, Plot } from './layout';
 import { wayGrownAt } from './overlays';
 import type { FieldPalette, OverlayPalette, PlotColors } from './palette';
 import type { LineFit } from './zoom';
@@ -73,6 +73,8 @@ export const SPECKLED_SHARE = 1 / 6;
 export const PATCHY_SHARE = 1 / 8;
 /** Share of crop plots that are canola fields, where the palette has one; the rest are drawn green. */
 export const CANOLA_SHARE = 1 / 8;
+/** Share of plain green plots with a light strip along one long edge, where the palette has one. */
+export const EDGE_SHARE = 1 / 5;
 /** No blossom is smaller than this many device pixels across. */
 const BLOSSOM_LEAST = 2;
 const MAX_WORKERS = 4;
@@ -102,14 +104,17 @@ export function boundsOf(points: Point[]): Bounds {
 /** A tile's plots; `toWorld` places the whole land's lattice on the canvas. */
 export function plotPatches(tile: LandTile, toWorld: DomainToWorld, palette: FieldPalette) {
   const { seed, layout } = tile;
-  const colors = colorPlots(layout.plots, seed, palette).map((picked, i) =>
-    textured(picked, layout.plots[i], seed, palette),
+  const picked = colorPlots(layout.plots, seed, palette);
+  const colors = picked.map((plain, i) => textured(plain, layout.plots[i], seed, palette));
+  const edges = layout.plots.map((plot, i) =>
+    colors[i] === picked[i] ? edgeOf(plot, layout, seed, palette.edge) : undefined,
   );
   return layout.plots.map((plot, i): Patch => {
     const placed = place(plot, tile, toWorld);
+    const marks = { ...colors[i], edge: edges[i] };
     const fitAt = (spacing: number): PatchFit => ({
       at: placed,
-      spec: plotFillSpec(plot, seed, colors[i].lines, spacing, colors[i]),
+      spec: plotFillSpec(plot, seed, colors[i].lines, spacing, marks),
     });
     const wanted = fitAt(1);
     // Plots start in a ragged wave down the tile.
@@ -212,6 +217,46 @@ function textured(picked: PlotColors, plot: Plot, seed: string, palette: FieldPa
   if (speckled && palette.speckled) return palette.speckled;
   if (patchy && palette.patchy) return palette.patchy;
   return picked;
+}
+
+/**
+ * Gives some plain green plots, by a chance seeded by the plot's place alone, a
+ * light strip along one of their long sides: the one that borders a road, a
+ * laneway or an earth plot if only one does, and otherwise either.
+ */
+function edgeOf(
+  plot: Plot,
+  layout: FieldLayout,
+  seed: string,
+  colors?: EdgeColors,
+): (EdgeColors & { side: Side }) | undefined {
+  if (plot.kind !== 'green' || !colors) return undefined;
+  const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/edge`);
+  if (!rng.chance(EDGE_SHARE)) return undefined;
+  const sides: [Side, Side] = plot.w >= plot.h ? ['top', 'bottom'] : ['left', 'right'];
+  const bordered = sides.filter((side) => bordersOpen(plot, side, layout));
+  const side = bordered.length === 1 ? bordered[0] : rng.pick(sides);
+  return { ...colors, side };
+}
+
+/**
+ * Whether a side of a plot looks onto a way or an earth plot, not just a bund
+ * with green or crop beyond. The tile's top and left sides look onto the roads
+ * between tiles.
+ */
+function bordersOpen(plot: Plot, side: Side, { plots, ways }: FieldLayout) {
+  if ((side === 'top' && plot.y === 0) || (side === 'left' && plot.x === 0)) return true;
+  // A strip just outside the side, as deep as the gap a laneway leaves.
+  const outside: Record<Side, LatticeRect> = {
+    top: { x: plot.x, y: plot.y - NEIGHBOUR_GAP, w: plot.w, h: NEIGHBOUR_GAP },
+    bottom: { x: plot.x, y: plot.y + plot.h, w: plot.w, h: NEIGHBOUR_GAP },
+    left: { x: plot.x - NEIGHBOUR_GAP, y: plot.y, w: NEIGHBOUR_GAP, h: plot.h },
+    right: { x: plot.x + plot.w, y: plot.y, w: NEIGHBOUR_GAP, h: plot.h },
+  };
+  const near = outside[side];
+  const touches = (r: LatticeRect) =>
+    r.x < near.x + near.w && near.x < r.x + r.w && r.y < near.y + near.h && near.y < r.y + r.h;
+  return ways.some(touches) || plots.some((other) => other.kind === 'earth' && touches(other));
 }
 
 /**
@@ -340,6 +385,14 @@ export function drawPatch(
     context.globalAlpha = eases.sineInOut(progress(growth, delay, UNDERLAY_SPAN));
     context.fillStyle = underlay;
     context.fill();
+    // An edge strip's solid, inside the underlay's edge.
+    if (fill?.band) {
+      context.save();
+      context.clip();
+      context.fillStyle = fill.band.color;
+      context.fillRect(fill.band.x, fill.band.y, fill.band.w, fill.band.h);
+      context.restore();
+    }
     context.globalAlpha = 1;
     // Furrows run on past the underlay's edge.
     if (kind === 'earth') context.clip();
@@ -371,7 +424,7 @@ function drawBlossoms(
   if (!blossoms || grown <= 0) return;
   const m = context.getTransform();
   const perCell = Math.hypot(m.a, m.b);
-  const share = spec.kind !== 'road' && spec.speckle ? FLECK_SIZE : BLOSSOM_SIZE;
+  const share = spec.kind !== 'road' && (spec.speckle || spec.edge) ? FLECK_SIZE : BLOSSOM_SIZE;
   const size = Math.max(BLOSSOM_LEAST, Math.round(lineWidth * share * perCell));
   const half = size / 2;
   context.save();

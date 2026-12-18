@@ -5,6 +5,7 @@
  * Source: https://okpalette.color.pizza/
  */
 import { formatHex, interpolate } from 'culori';
+import type { EdgeColors } from './fills';
 import type { PlotKind, WayKind } from './layout';
 
 const OK = {
@@ -103,6 +104,8 @@ export interface FieldPalette {
    * the rest take the green colours, so it is the only bright yellow.
    */
   canola?: PlotColors;
+  /** If given, some plain green plots have a light strip along one long edge, in these. */
+  edge?: EdgeColors;
 }
 
 export const fieldPalette: FieldPalette = {
@@ -179,13 +182,33 @@ export const patchyPlot: PlotColors = {
 };
 
 /**
+ * An edge strip: Juicy Lime lines on Rosemarried, with flecks of Honeysuckle
+ * and, rarely, Yellow Chalk. In Fields the light colours show only here.
+ */
+export const edgeStrip: EdgeColors = {
+  underlay: OK.rosemarried,
+  line: OK.juicyLime,
+  flecks: [
+    OK.honeysuckle,
+    OK.honeysuckle,
+    OK.honeysuckle,
+    OK.honeysuckle,
+    OK.honeysuckle,
+    OK.honeysuckle,
+    OK.yellowChalk,
+  ],
+};
+
+/**
  * Fields' own palette: the canola field (`canolaFieldPalette`) plus the
- * speckled and patchy green plots. Weave and Irrigation read `fieldPalette` itself.
+ * speckled and patchy green plots and the edge strips on some plain green ones.
+ * Weave and Irrigation read `fieldPalette` itself.
  */
 export const fieldsPalette = (): FieldPalette => ({
   ...canolaFieldPalette(),
   speckled: speckledPlot,
   patchy: patchyPlot,
+  edge: edgeStrip,
 });
 
 export interface OverlayPalette {

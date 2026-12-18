@@ -3,7 +3,7 @@
  * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
  * `land.ts`, which sets many side by side, `voxels.ts`, the block trees and bushes,
  * and `fills.ts`, the Nalee lines of
- * each plot and road (with the canola field's blossoms, the speckled field's flecks, the patchy field's tints, and which plots
+ * each plot and road (with the canola field's blossoms, the speckled field's flecks, the patchy field's tints, the edge strips, and which plots
  * `patches.ts` gives them), and `gestures.ts`, which moves the view (on a stand-in canvas).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
@@ -12,7 +12,12 @@ import assert from 'node:assert/strict';
 import Random from 'canvas-sketch-util/random';
 
 import { clipDomain, makeDomain } from '../src/sketches/nalee/domain';
-import { buildFill, plotFillSpec, roadStretches } from '../src/sketches/punjab-fields/fills';
+import {
+  buildFill,
+  EDGE_MAX_SHARE,
+  plotFillSpec,
+  roadStretches,
+} from '../src/sketches/punjab-fields/fills';
 import type { Fill, FillSpec } from '../src/sketches/punjab-fields/fills';
 import { attachGestures } from '../src/sketches/punjab-fields/gestures';
 import type { View } from '../src/sketches/punjab-fields/gestures';
@@ -38,12 +43,14 @@ import {
   fieldsPalette,
   canolaFieldPalette,
   canolaPlot,
+  edgeStrip,
   patchyPlot,
   speckledPlot,
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
 import {
   CANOLA_SHARE,
+  EDGE_SHARE,
   PATCHY_SHARE,
   plotPatches,
   SPECKLED_SHARE,
@@ -851,7 +858,7 @@ const linesOf = (patch: Patch) =>
 const greenLines = new Set(fieldPalette.plots.green.map(({ lines }) => lines));
 const fieldsAll = fieldsPlots(fieldsPalette());
 
-test('no Fields plot has Yellow Chalk, Honeysuckle or Juicy Lime lines, and canola plots exist', () => {
+test('no Fields plot has Yellow Chalk, Honeysuckle or Juicy Lime lines but in its edge strip, and canola plots exist', () => {
   fieldsAll.forEach((patch) =>
     linesOf(patch).forEach((color) => assert.ok(!LIGHT_CROP_LINES.includes(color), color)),
   );
@@ -1003,8 +1010,8 @@ test("the speckled field is Fields only, in Varun's ten greens and nothing else"
 });
 
 const canolaOnly = fieldsPlots(canolaFieldPalette());
-/** Fields with its speckled plots but not its patchy ones. */
-const withSpeckles = fieldsPlots({ ...fieldsPalette(), patchy: undefined });
+/** Fields with its speckled plots but not its patchy ones or edge strips. */
+const withSpeckles = fieldsPlots({ ...fieldsPalette(), patchy: undefined, edge: undefined });
 
 test('about one green plot in six is speckled, and every other plot is as it was', () => {
   assert.equal(withSpeckles.length, canolaOnly.length);
@@ -1117,7 +1124,8 @@ console.log('patchy field');
 const isPatchy = (patch: { wanted: { spec: FillSpec } }) =>
   patch.wanted.spec.kind !== 'road' && !!patch.wanted.spec.tints;
 const speckledOnly = withSpeckles;
-const withPatches = fieldsPlots(fieldsPalette());
+/** Fields with its speckled and patchy plots but no edge strips. */
+const withPatches = fieldsPlots({ ...fieldsPalette(), edge: undefined });
 
 test("the patchy field is Fields only, in Varun's ten greens and nothing else", () => {
   assert.equal(fieldPalette.patchy, undefined);
@@ -1201,6 +1209,266 @@ test('tints recolour the lines inside them and leave the rest, the same for the 
       assert.ok(fill.lines.some(({ color }) => patchyPlot.lines.includes(color)));
     }
   }
+});
+
+// --- Edge strips (palette.ts, fills.ts, patches.ts) ---
+
+console.log('edge strips');
+
+const hasEdge = (patch: { wanted: { spec: FillSpec } }) =>
+  patch.wanted.spec.kind !== 'road' && !!patch.wanted.spec.edge;
+/** Yellow Chalk, Honeysuckle and Juicy Lime: in Fields only the edge strips have them. */
+const LIGHT = ['#EEF9A9', '#E4E561', '#B7D570'];
+const withEdges = fieldsAll;
+const edgeSpecs = (spacing: number) =>
+  withEdges
+    .filter(hasEdge)
+    .slice(0, 12)
+    .map((patch) => patch.fitAt(spacing).spec);
+
+test('edge strips are Fields only, in Rosemarried, Juicy Lime, Honeysuckle and Yellow Chalk', () => {
+  assert.equal(fieldPalette.edge, undefined);
+  assert.equal(canolaFieldPalette().edge, undefined);
+  assert.equal(fieldsPalette().edge, edgeStrip);
+  assert.equal(edgeStrip.underlay, '#819B48');
+  assert.equal(edgeStrip.line, '#B7D570');
+  assert.deepEqual([...new Set(edgeStrip.flecks)].sort(), ['#E4E561', '#EEF9A9']);
+  // Yellow Chalk is the rare one.
+  const count = (color: string) => edgeStrip.flecks.filter((c) => c === color).length;
+  assert.ok(count('#EEF9A9') < count('#E4E561'));
+});
+
+test('about EDGE_SHARE of plain green plots have a strip, and every other plot is as it was', () => {
+  assert.equal(withEdges.length, withPatches.length);
+  const edged = withEdges.filter(hasEdge);
+  // Only plain green plots: not canola, crop drawn green, speckled, patchy or earth.
+  edged.forEach((patch) => {
+    assert.equal(patch.kind, 'green');
+    assert.ok(!isSpeckled(patch) && !isPatchy(patch) && !isCanola(patch));
+  });
+  const plain = withEdges.filter(
+    (patch) => patch.kind === 'green' && !isSpeckled(patch) && !isPatchy(patch),
+  );
+  const share = edged.length / plain.length;
+  assert.ok(Math.abs(share - EDGE_SHARE) < 0.05, `${edged.length} of ${plain.length}`);
+  withEdges.forEach((patch, i) => {
+    assert.equal(patch.underlay, withPatches[i].underlay);
+    const spec = patch.wanted.spec;
+    if (spec.kind === 'road' || !spec.edge) {
+      assert.deepEqual(spec, withPatches[i].wanted.spec);
+      return;
+    }
+    const { edge: _, ...rest } = spec;
+    assert.deepEqual(rest, withPatches[i].wanted.spec);
+  });
+});
+
+test('a strip runs along a long side, and both sides of each axis are used', () => {
+  const sides = withEdges.filter(hasEdge).map((patch) => {
+    const spec = patch.wanted.spec;
+    assert.ok(spec.kind !== 'road' && spec.edge);
+    const alongX = spec.edge.side === 'top' || spec.edge.side === 'bottom';
+    // Along x on a plot wider than tall, along y on one taller than wide.
+    if (spec.w !== spec.h) assert.equal(alongX, spec.w > spec.h, `${spec.edge.side}`);
+    return spec.edge.side;
+  });
+  // Both sides of each axis appear.
+  assert.ok(['top', 'bottom', 'left', 'right'].every((side) => sides.includes(side as never)));
+});
+
+test('where one long side looks onto a way or an earth plot and the other does not, the strip takes it', () => {
+  let decided = 0;
+  createLand({ seed: 'punjab', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+    .tilesIn(WIDE)
+    .forEach((tile) => {
+      const { plots, ways } = tile.layout;
+      plotPatches(tile, lattice.toWorld, fieldsPalette()).forEach((patch, i) => {
+        const spec = patch.wanted.spec;
+        if (spec.kind === 'road' || !spec.edge) return;
+        const plot = plots[i];
+        const near: Record<string, LatticeRect> = {
+          top: { x: plot.x, y: plot.y - 3, w: plot.w, h: 3 },
+          bottom: { x: plot.x, y: plot.y + plot.h, w: plot.w, h: 3 },
+          left: { x: plot.x - 3, y: plot.y, w: 3, h: plot.h },
+          right: { x: plot.x + plot.w, y: plot.y, w: 3, h: plot.h },
+        };
+        const open = (side: string) =>
+          (side === 'top' && plot.y === 0) ||
+          (side === 'left' && plot.x === 0) ||
+          [...ways, ...plots.filter(({ kind }) => kind === 'earth')].some((r) =>
+            overlaps(r, near[side]),
+          );
+        const sides = plot.w >= plot.h ? ['top', 'bottom'] : ['left', 'right'];
+        const bordered = sides.filter(open);
+        if (bordered.length !== 1) return;
+        decided++;
+        assert.equal(spec.edge.side, bordered[0], `${plot.x},${plot.y}`);
+      });
+    });
+  assert.ok(decided > 10, `${decided} strips with one open side`);
+});
+
+test('edge strips are the same for the same seed and leave the lines as they were but in the band', () => {
+  for (const spacing of FITS) {
+    for (const spec of edgeSpecs(spacing)) {
+      if (spec.kind === 'road' || !spec.edge) continue;
+      const fill = buildFill(spec);
+      Random.value();
+      assert.deepEqual(buildFill(spec), fill);
+      assert.deepEqual(structuredClone(fill), fill);
+      const plain = buildFill({ ...spec, edge: undefined });
+      const total = ({ lines }: Fill) => sum(lines.map(({ length }) => length));
+      // As much line, cut where it crosses into the band and recoloured there.
+      assert.ok(Math.abs(total(fill) - total(plain)) < 1e-6 * total(plain));
+      assert.equal(fill.weight, plain.weight);
+      assert.ok(fill.band);
+      const band = fill.band;
+      const slack = 1e-9;
+      fill.lines.forEach(({ color, points }) => {
+        if (color !== edgeStrip.line) return;
+        for (let i = 0; i < points.length; i += 2) {
+          const [x, y] = [points[i], points[i + 1]];
+          assert.ok(x >= band.x - slack && x <= band.x + band.w + slack);
+          assert.ok(y >= band.y - slack && y <= band.y + band.h + slack);
+        }
+      });
+      assert.ok(
+        fill.lines.some(({ color }) => color === edgeStrip.line),
+        'strip lines',
+      );
+      assert.ok(
+        fill.lines.some(({ color }) => spec.colors.includes(color)),
+        'plot lines',
+      );
+    }
+  }
+});
+
+test('a strip runs the full length of its side and is never deeper than a fifth of the plot', () => {
+  for (const spacing of FITS) {
+    for (const spec of edgeSpecs(spacing)) {
+      if (spec.kind === 'road' || !spec.edge) continue;
+      const { band } = buildFill(spec);
+      assert.ok(band);
+      const { side, depth } = spec.edge;
+      assert.ok(depth >= 1 && depth <= 3);
+      const alongX = side === 'top' || side === 'bottom';
+      const [length, deep, across] = alongX ? [band.w, band.h, spec.h] : [band.h, band.w, spec.w];
+      assert.equal(length, alongX ? spec.w : spec.h);
+      assert.ok(deep > 0 && deep <= EDGE_MAX_SHARE * Math.min(spec.w, spec.h) + 1e-9, `${deep}`);
+      // It lies against its own side, inside the plot.
+      const [x0, y0] = [band.x, band.y];
+      assert.ok(x0 >= 0 && y0 >= 0 && x0 + band.w <= spec.w + 1e-9 && y0 + band.h <= spec.h + 1e-9);
+      const start = alongX ? y0 : x0;
+      if (side === 'top' || side === 'left') assert.equal(start, 0);
+      else assert.ok(Math.abs(start + deep - across) < 1e-9);
+      assert.equal(band.color, edgeStrip.underlay);
+    }
+  }
+});
+
+test('flecks stay inside their plot at any zoom and thickest along the rim, in clumps with gaps', () => {
+  let broken = 0;
+  let checked = 0;
+  for (const spacing of FITS) {
+    for (const spec of edgeSpecs(spacing)) {
+      if (spec.kind === 'road' || !spec.edge) continue;
+      const fill = buildFill(spec);
+      const margin = fill.step / 2;
+      const points: [number, number][] = [];
+      for (const { color, points: xy, opens } of fill.blossoms ?? []) {
+        assert.ok(edgeStrip.flecks.includes(color), color);
+        assert.equal(xy.length, 2 * opens.length);
+        opens.forEach((open) => assert.ok(open >= 0 && open <= 1));
+        for (let i = 0; i < xy.length; i += 2) {
+          const [x, y] = [xy[i], xy[i + 1]];
+          assert.ok(x > margin && x < spec.w - margin, `${x} in ${spec.w}`);
+          assert.ok(y > margin && y < spec.h - margin, `${y} in ${spec.h}`);
+          points.push([x, y]);
+        }
+      }
+      if (spacing !== 1) continue;
+      // Within a step of the outer edge: the rim.
+      const { side } = spec.edge;
+      const [stepX, stepY] = [spec.w / spec.columns, spec.h / spec.rows];
+      const fromEdge = ([x, y]: [number, number]) =>
+        ({ top: y, bottom: spec.h - y, left: x, right: spec.w - x })[side];
+      const rimStep = side === 'top' || side === 'bottom' ? stepY : stepX;
+      const rim = points.filter((p) => fromEdge(p) < 1.5 * rimStep);
+      const length = side === 'top' || side === 'bottom' ? spec.w : spec.h;
+      // The rim is flecked more thickly than the rows inside, for its length.
+      const inside = points.length - rim.length;
+      const rowLength = sum(spec.edge.rows.map(({ from, to }) => to - from));
+      if (rowLength > 0) assert.ok(rim.length / length > inside / (rowLength + length) / 1.5);
+      assert.ok(rim.length < (2 * length) / rimStep);
+      // Broken: some long stretch of the rim with no fleck at all.
+      const along = rim
+        .map(([x, y]) => (side === 'top' || side === 'bottom' ? x : y))
+        .sort((a, b) => a - b);
+      const gaps = along.slice(1).map((a, i) => a - along[i]);
+      checked++;
+      if (gaps.some((gap) => gap > 3)) broken++;
+    }
+  }
+  assert.ok(checked > 0);
+  assert.ok(broken >= checked / 2, `${broken} of ${checked} rims broken`);
+});
+
+test('some strip plots have a few short rows or one crossing pair of flecks inside', () => {
+  const rows = withEdges
+    .filter(hasEdge)
+    .map(({ wanted: { spec } }) => (spec.kind === 'road' ? [] : (spec.edge?.rows ?? [])));
+  assert.ok(rows.some((r) => r.length === 0));
+  assert.ok(rows.some((r) => r.length >= 1 && r.every(({ along }) => along === r[0].along)));
+  assert.ok(
+    rows.some((r) => r.length === 2 && r[0].along !== r[1].along),
+    'a crossing pair',
+  );
+  rows.flat().forEach(({ from, to }) => assert.ok(to > from));
+  rows.forEach((r) => assert.ok(r.length <= 3));
+});
+
+test('zoomed out, strip flecks are packed closer on the canvas, as the lines are', () => {
+  const density = (zoom: number) =>
+    edgeSpecs(lineFit(zoom).spacing).map((spec) =>
+      spec.kind === 'road' ? 0 : fleckCount(buildFill(spec)) / (spec.w * spec.h * zoom ** 2),
+    );
+  const [near, far] = [density(1), density(ZOOM.min)];
+  near.forEach((atOne, i) => assert.ok(far[i] > 2 * atOne, `${far[i]} against ${atOne}`));
+});
+
+test('the light colours are in edge strips only, and strips cover a few percent of the land at most', () => {
+  let stripArea = 0;
+  let landArea = 0;
+  withEdges.forEach((patch) => {
+    const spec = patch.wanted.spec;
+    if (spec.kind === 'road') return;
+    landArea += spec.w * spec.h;
+    // Outside the strip: underlay, line, blossom and tint colours.
+    const outside = [
+      patch.underlay ?? '',
+      ...spec.colors,
+      ...(spec.blossoms ?? []),
+      spec.speckle?.shade ?? '',
+      ...(spec.tints ?? []).map(({ color }) => color),
+    ];
+    outside.forEach((color) => assert.ok(!LIGHT.includes(color), `${color} outside a strip`));
+    if (!spec.edge) return;
+    const fill = buildFill(spec);
+    fill.lines
+      .filter(({ color }) => LIGHT.includes(color))
+      .forEach(({ color }) => assert.equal(color, edgeStrip.line));
+    stripArea += fill.band ? fill.band.w * fill.band.h : 0;
+  });
+  const share = stripArea / landArea;
+  assert.ok(share > 0.002 && share < 0.03, `${(100 * share).toFixed(2)}% of the plots`);
+  // And far less than the canola fields.
+  const canola = sum(
+    withEdges
+      .filter(isCanola)
+      .map(({ wanted: { spec } }) => (spec.kind === 'road' ? 0 : spec.w * spec.h)),
+  );
+  assert.ok(stripArea < canola / 2, `${stripArea} against canola ${canola}`);
 });
 
 // --- Block plants (voxels.ts) ---
