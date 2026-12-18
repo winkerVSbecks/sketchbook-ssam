@@ -6,7 +6,8 @@
  *   roads, laneways  the dark ways; a road's turning lines go with it
  *   trees, bushes    the block plants
  *   hay mounds       the straw domes on plain plots
- *   pind             the farmsteads: off, their plots are the fields they would be
+ *   pind             the farmsteads, yard and buildings with their shadows: off,
+ *                    their plots are the fields they would be
  *   shadows          every block's shadow, as one layer
  *   canola blossoms  the square blossoms on canola fields
  *   speckles ...     the speckled fields' flecks and the patchy fields' rectangles
@@ -59,7 +60,7 @@ export type PaintStep =
   /** The shadows of these block layers, as one layer. */
   | { draw: 'shadows'; layers: BlockLayerName[] };
 
-const BLOCK_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'trees'];
+const BLOCK_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'pind', 'trees'];
 const TEXTURES: Texture[] = ['canola', 'speckles', 'edges'];
 
 /**

@@ -22,7 +22,8 @@
  * stacks of cubes (`voxels.ts`), and on about one plain green or earth plot in
  * twelve a low dome of hay, or a pair, near a corner or an edge. About one in
  * thirty of the small plots by a road or laneway is a farmstead (`pind.ts`): a
- * yard of bare packed earth instead of a field, and never hay. Each of these,
+ * yard of bare earth inside a brick wall, with big flat-roofed houses toward the
+ * way (`pind-draw.ts`), and no hay on or beside it. Each of these,
  * the shadows and the three field textures can be hidden from the panel's
  * layers folder, which starts from the table in `layers.ts`.
  * With the grow-in on, everything keeps one clock: every plot's solid comes up
@@ -46,10 +47,11 @@ import type { LandTile } from './land';
 import { createTiltedLattice } from './layout';
 import { layerNames, LAYERS, paintSteps, startingLayers } from './layers';
 import type { LayerSwitches, PaintStep } from './layers';
-import { createOverlays, drawShadowLayer } from './overlays';
+import { createOverlays, drawShadowLayer, plantGrowth } from './overlays';
 import type { Overlays } from './overlays';
 import { createPanel } from './panel';
 import { chooseFarmsteads, withYards } from './pind';
+import { drawFarmsteads } from './pind-draw';
 import type { PanelParams } from './panel';
 import {
   boundsOf,
@@ -164,7 +166,18 @@ function createScene(
         plants: 'blocks',
         timing: 'together',
         hay: tile.layout.plots.filter((plot) => isPlainGround(plot, tile.seed, fieldPalette)),
-        pind: { plots: farmsteads.map(({ plot }) => plot), shown: () => layers.pind },
+        pind: {
+          farmsteads,
+          shown: () => layers.pind,
+          layer: drawFarmsteads({
+            farmsteads,
+            toWorld: tileToWorld,
+            cell: PLAN_CELL,
+            tones: overlayPalette.pind,
+            shadow: overlayPalette.shadow,
+            grows: (y) => plantGrowth('together', y, rows),
+          }),
+        },
       }),
     };
     sceneTiles.set(tile, scene);

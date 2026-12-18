@@ -21,7 +21,7 @@ export const EDGE = 2;
 /** How far each level up moves a cube, right and up, in sprite pixels. */
 export const RISE = 1;
 /** Every shadow falls this way, as an angle on the canvas (90 degrees is straight down). */
-const SHADOW_ANGLE = (75 * Math.PI) / 180;
+export const SHADOW_ANGLE = (75 * Math.PI) / 180;
 /**
  * Shadow length per level of height, in blocks: long, low evening light, so a
  * tree throws a narrow shadow two to three times its height (2.5 times the 0.6

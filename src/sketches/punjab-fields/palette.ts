@@ -61,6 +61,23 @@ const GREENS = {
 } as const;
 // --- end of Varun's greens ---
 
+// --- Varun's farmstead colours (2026-12-18) ---
+/**
+ * Seven named colours for the farmsteads (`pind.ts`): their yards, buildings
+ * and compound walls use these and no others, with one mix of two of them
+ * (`DERIVED.brickShade`). The ring trees keep the plants' greens.
+ */
+const PIND = {
+  horseradish: '#E5DDC2',
+  honeymoon: '#D5B675',
+  exhumedGold: '#AE8757',
+  mars: '#B26444',
+  olivary: '#695936',
+  graphite: '#3F3A27',
+  noirMystique: '#201A06',
+} as const;
+// --- end of Varun's farmstead colours ---
+
 /** Derived: not one of Varun's 18, but mixed from them. */
 const DERIVED = {
   /** Road earth, 35% of the way from Asphalt to Woodgrain in OKLab: #3f2710. */
@@ -72,8 +89,8 @@ const DERIVED = {
    * Vinaigrette itself read as white in the export.
    */
   hay: formatHex(interpolate([OK.vinaigrette, OK.caramelEssence], 'oklab')(0.5)),
-  /** A farmstead yard's scuffs, 20% of the way from Woodgrain to Asphalt in OKLab. */
-  yardScuff: formatHex(interpolate([OK.woodgrain, OK.asphalt], 'oklab')(0.2)),
+  /** Shaded brick, halfway from Mars to Graphite in OKLab: brick walls' shade, the compound wall's side. */
+  brickShade: formatHex(interpolate([PIND.mars, PIND.graphite], 'oklab')(0.5)),
 };
 
 export interface PlotColors {
@@ -239,6 +256,29 @@ export interface OverlayPalette {
   blockShadowAlpha: number;
   /** Block plants: three tones of each colour, for cube tops, lit west and shaded south sides. */
   blocks: BlockTones;
+  /** Farmsteads' buildings and compound walls (`pind-draw.ts`). */
+  pind: PindTones;
+}
+
+/** A building's colours: its flat roof, the parapet rim round it, and its lit and shaded walls. */
+export interface BuildingTones {
+  roof: string;
+  rim: string;
+  lit: string;
+  shade: string;
+}
+
+export interface PindTones {
+  /** Plastered walls. */
+  plaster: BuildingTones;
+  /** Exposed brick walls: about half the buildings. */
+  brick: BuildingTones;
+  /** The compound wall's top and sides. */
+  wall: { top: string; side: string };
+  /** Doors and windows. */
+  openings: string;
+  /** The floor of a courtyard: the yard's own earth. */
+  courtyard: string;
 }
 
 export interface Tones {
@@ -272,10 +312,22 @@ export const overlayPalette: OverlayPalette = {
     trunk: { top: OK.caramelEssence, lit: OK.woodgrain, shade: DERIVED.roadEarth },
     hay: { top: DERIVED.hay, lit: OK.caramelEssence, shade: OK.creamedCaramel },
   },
+  pind: {
+    plaster: {
+      roof: PIND.horseradish,
+      rim: PIND.exhumedGold,
+      lit: PIND.honeymoon,
+      shade: PIND.exhumedGold,
+    },
+    brick: { roof: PIND.horseradish, rim: PIND.mars, lit: PIND.mars, shade: DERIVED.brickShade },
+    wall: { top: PIND.mars, side: DERIVED.brickShade },
+    openings: PIND.noirMystique,
+    courtyard: PIND.olivary,
+  },
 };
 
 /**
- * A farmstead's yard (`pind.ts`): bare packed earth, flat Woodgrain with a
- * sparse scuff of lines a little darker, towards Asphalt.
+ * A farmstead's yard (`pind.ts`): bare packed earth, flat Olivary with a sparse
+ * scuff of Graphite lines.
  */
-export const yardPlot: PlotColors = { underlay: OK.woodgrain, lines: [DERIVED.yardScuff] };
+export const yardPlot: PlotColors = { underlay: PIND.olivary, lines: [PIND.graphite] };

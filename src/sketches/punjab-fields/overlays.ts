@@ -6,7 +6,8 @@
  * Plants are round dots by default. With `plants: 'blocks'` they are stacks of
  * cubes instead (`voxels.ts`), drawn in whole device pixels so they stay crisp
  * at any zoom and while the view moves. Given plots to stand on (`hay`), blocks
- * also bring hay mounds: low domes of straw near a corner or edge of some plots.
+ * also bring hay mounds: low domes of straw near a corner or edge of some plots;
+ * given farmsteads (`pind`), their buildings, as blocks too.
  *
  * `timing` says when each thing grows. `'staggered'` (the default, Weave's) runs
  * the ways out early, one after another down and across the canvas, and raises
@@ -19,6 +20,7 @@ import eases from 'eases';
 import type { Coord, DomainToWorld } from '../nalee';
 import type { FieldLayout, Planting, Plot, Way, WayKind } from './layout';
 import type { OverlayPalette, Tones } from './palette';
+import type { Farmstead } from './pind';
 import {
   EDGE,
   grownTo,
@@ -56,6 +58,8 @@ const HAY_SHAPES = 5;
 const HAY_INSET = 1;
 /** Room left between a mound's body and a plant's, and between the footprints of a pair. */
 const HAY_CLEAR = 0.5;
+/** No mound stands this near a shown farmstead's plot, in plan cells, nor on it. */
+export const HAY_PIND_GAP = 6;
 /** Places tried in a plot before it goes without. */
 const HAY_TRIES = 16;
 
@@ -86,6 +90,8 @@ export interface Overlays {
   bushes: DrawLayer;
   /** Draws nothing unless the plants are blocks and plots were given for them. */
   hayMounds: DrawLayer;
+  /** The farmsteads' buildings: nothing unless the plants are blocks and farmsteads were given. */
+  pind: DrawLayer;
   /**
    * Block plants only: their shadows, opaque, in device pixels, into a scratch
    * canvas (`drawShadowLayer`) for the layers named. Block layers draw no
@@ -95,7 +101,7 @@ export interface Overlays {
   shadows: CastShadows;
 }
 
-export type BlockLayerName = 'trees' | 'bushes' | 'hayMounds';
+export type BlockLayerName = 'trees' | 'bushes' | 'hayMounds' | 'pind';
 
 type CastShadows = (
   scratch: CanvasRenderingContext2D,
@@ -106,7 +112,7 @@ type CastShadows = (
 ) => void;
 
 /** A layer of blocks: its bodies, and its shadows cast into a scratch canvas. */
-interface BlockLayer {
+export interface BlockLayer {
   body: DrawLayer;
   cast: (
     scratch: CanvasRenderingContext2D,
@@ -130,10 +136,12 @@ interface OverlayConfig {
   /** When ways and plants grow: `'staggered'` (the default) or `'together'`. */
   timing?: GrowthTiming;
   /**
-   * Plots taken by farmsteads (`pind.ts`), and whether farmsteads are shown,
-   * read as each frame is drawn: while they are, no mound stands on one.
+   * Farmsteads (`pind.ts`), with blocks only: `layer` draws their buildings and
+   * walls (`pind-draw.ts`) as the `pind` layer, its shadows with the rest.
+   * `shown` says whether farmsteads are shown, read as each frame is drawn:
+   * while they are, no mound stands on or right beside one.
    */
-  pind?: { plots: Plot[]; shown: () => boolean };
+  pind?: { farmsteads: Farmstead[]; shown: () => boolean; layer?: BlockLayer };
 }
 
 export type PlantStyle = 'dots' | 'blocks';
@@ -242,13 +250,14 @@ export function createOverlays(config: OverlayConfig): Overlays {
     const shapes = moundShapes(seed);
     const mounds = placeMounds({ seed, layout, plots: config.hay, shapes });
     const pind = config.pind;
+    const pindPlots = pind?.farmsteads.map(({ plot }) => plot) ?? [];
     const placed = mounds.map(
       (mound): BlockPlant => ({
         at: toWorld(mound.x, mound.y),
         tones: 'hay',
         grows: plantGrowth(timing, mound.y, rows),
         shape: mound.shape,
-        hidden: pind && standsOn(pind.plots, mound) ? pind.shown : undefined,
+        hidden: pind && standsOn(pindPlots, mound, HAY_PIND_GAP) ? pind.shown : undefined,
       }),
     );
     return drawBlocks(shapes, placed, cell, palette);
@@ -260,6 +269,7 @@ export function createOverlays(config: OverlayConfig): Overlays {
       trees: drawPlants(trees),
       bushes: drawPlants(bushes),
       hayMounds: nothing,
+      pind: nothing,
       shadows: () => {},
     };
   }
@@ -267,12 +277,14 @@ export function createOverlays(config: OverlayConfig): Overlays {
     trees: blockLayer('tree', trees),
     bushes: blockLayer('bush', bushes),
     hayMounds: hayLayer(),
+    pind: config.pind?.layer,
   };
   return {
     ...wayLayers,
     trees: layers.trees!.body,
     bushes: layers.bushes!.body,
     hayMounds: layers.hayMounds?.body ?? nothing,
+    pind: layers.pind?.body ?? nothing,
     shadows: (scratch, context, growth, size, names) =>
       names.forEach((name) => layers[name]?.cast(scratch, context, growth, size)),
   };
@@ -433,9 +445,15 @@ export interface Mound extends Coord {
   shape: number;
 }
 
-/** Whether a mound stands on one of these plots. */
-export const standsOn = (plots: Plot[], { x, y }: Coord) =>
-  plots.some((plot) => x > plot.x && x < plot.x + plot.w && y > plot.y && y < plot.y + plot.h);
+/** Whether a mound stands on one of these plots, or within `margin` cells of one. */
+export const standsOn = (plots: Plot[], { x, y }: Coord, margin = 0) =>
+  plots.some(
+    (plot) =>
+      x > plot.x - margin &&
+      x < plot.x + plot.w + margin &&
+      y > plot.y - margin &&
+      y < plot.y + plot.h + margin,
+  );
 
 /** The shapes a tile's hay mounds choose from. */
 export const moundShapes = (seed: string): VoxelPlant[] => {

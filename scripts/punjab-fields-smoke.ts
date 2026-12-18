@@ -54,6 +54,7 @@ import {
   HAY_SHARE,
   moundShapes,
   placeMounds,
+  HAY_PIND_GAP,
   plantGrowth,
   standsOn,
   wayGrowth,
@@ -91,10 +92,19 @@ import type { Patch, Texture } from '../src/sketches/punjab-fields/patches';
 import {
   candidates,
   chooseFarmsteads,
+  distanceTo,
+  gapBetween,
+  LANE,
+  outlineOf,
+  piecesOf,
+  PIND_ASPECT,
   PIND_SHARE,
+  PIND_SIDES,
+  riseOf,
   wayAlong,
   withYards,
 } from '../src/sketches/punjab-fields/pind';
+import { convexHull } from '../src/sketches/punjab-fields/pind-draw';
 import type { Farmstead } from '../src/sketches/punjab-fields/pind';
 import {
   EDGE,
@@ -1926,9 +1936,10 @@ test("with every layer shown, the paint order is the picture's as it was", () =>
     { draw: 'overlay', layer: 'roads' },
     { draw: 'roadLines' },
     { draw: 'plots', textures: ALL_TEXTURES },
-    { draw: 'shadows', layers: ['bushes', 'hayMounds', 'trees'] },
+    { draw: 'shadows', layers: ['bushes', 'hayMounds', 'pind', 'trees'] },
     { draw: 'overlay', layer: 'bushes' },
     { draw: 'overlay', layer: 'hayMounds' },
+    { draw: 'overlay', layer: 'pind' },
     { draw: 'overlay', layer: 'trees' },
   ]);
 });
@@ -1943,8 +1954,8 @@ test('each checkbox hides its own layer and nothing else', () => {
     all.map((step) =>
       step.draw === 'plots' ? { ...step, textures: { ...ALL_TEXTURES, [off]: false } } : step,
     );
-  const block = (layer: 'trees' | 'bushes' | 'hayMounds') =>
-    withShadows(['bushes', 'hayMounds', 'trees'].filter((l) => l !== layer)).filter(
+  const block = (layer: 'trees' | 'bushes' | 'hayMounds' | 'pind') =>
+    withShadows(['bushes', 'hayMounds', 'pind', 'trees'].filter((l) => l !== layer)).filter(
       (step) => !(step.draw === 'overlay' && step.layer === layer),
     );
   const expected: Record<LayerName, PaintStep[]> = {
@@ -1953,8 +1964,8 @@ test('each checkbox hides its own layer and nothing else', () => {
     trees: block('trees'),
     bushes: block('bushes'),
     hayMounds: block('hayMounds'),
-    // The yards swap in for their plots when the scene loads them: the paint order stays.
-    pind: all,
+    // The buildings and their shadows go; the yards swap back to plots as the scene loads them.
+    pind: block('pind'),
     shadows: all.filter((step) => step.draw !== 'shadows'),
     canola: withTextures('canola'),
     speckles: withTextures('speckles'),
@@ -1966,7 +1977,13 @@ test('each checkbox hides its own layer and nothing else', () => {
 });
 
 test('with no plants shown, no shadow layer is drawn', () => {
-  const steps = paintSteps({ ...startingLayers(), trees: false, bushes: false, hayMounds: false });
+  const steps = paintSteps({
+    ...startingLayers(),
+    trees: false,
+    bushes: false,
+    hayMounds: false,
+    pind: false,
+  });
   assert.ok(steps.every((step) => step.draw !== 'shadows'));
 });
 
@@ -2112,8 +2129,10 @@ test('farmsteads: small to medium plots with a road or laneway along their front
     farmsteads.forEach(({ plot, front }) => {
       assert.ok(wayAlong(plot, front, tile.layout), `${tile.seed} ${plot.x},${plot.y} faces a way`);
       assert.ok(!isCanola(plot, tile.seed, fieldsPalette()));
-      assert.ok(Math.min(plot.w, plot.h) >= 18 && Math.max(plot.w, plot.h) <= 40);
-      assert.ok(Math.max(plot.w, plot.h) / Math.min(plot.w, plot.h) <= 2.2);
+      assert.ok(
+        Math.min(plot.w, plot.h) >= PIND_SIDES[0] && Math.max(plot.w, plot.h) <= PIND_SIDES[1],
+      );
+      assert.ok(Math.max(plot.w, plot.h) / Math.min(plot.w, plot.h) <= PIND_ASPECT);
     }),
   );
   // Both roads and laneways have farmsteads by them, and plots of every kind but canola.
@@ -2199,11 +2218,11 @@ test('a yard takes its farmstead plot’s place, and every other plot is the sam
   );
 });
 
-test('a yard is bare packed earth: a flat Woodgrain solid with sparse lines in a close tone', () => {
+test('a yard is bare packed earth: a flat Olivary solid with sparse lines in a close tone', () => {
   const { tile, farmsteads, plots, yarded } = yardTile;
   const i = tile.layout.plots.findIndex((plot) => isFarmsteadIn(farmsteads, plot));
   const [yard, field] = [yarded[i], plots[i]];
-  assert.equal(yard.underlay, '#946231');
+  assert.equal(yard.underlay, '#695936'); // Olivary
   const spec = yard.wanted.spec;
   assert.ok(spec.kind !== 'road');
   if (spec.kind === 'road') return;
@@ -2212,10 +2231,10 @@ test('a yard is bare packed earth: a flat Woodgrain solid with sparse lines in a
     [spec.blossoms, spec.speckle, spec.tints, spec.edge],
     [undefined, undefined, undefined, undefined],
   );
-  assert.deepEqual(spec.colors, yardPlot.lines);
+  assert.deepEqual(spec.colors, ['#3F3A27']); // Graphite
   // Close to the solid: a small step in OKLCH lightness, not a crop colour.
   const [ground, line] = [oklch(yardPlot.underlay)!, oklch(yardPlot.lines[0])!];
-  assert.ok(Math.abs(ground.l - line.l) < 0.1, `${ground.l} vs ${line.l}`);
+  assert.ok(Math.abs(ground.l - line.l) < 0.2, `${ground.l} vs ${line.l}`);
   // Sparse: about a third as many lines each way as a field of its size, at any zoom.
   [1, 0.5, 2].forEach((spacing) => {
     patchesToBuild([yard, field], spacing);
@@ -2224,18 +2243,27 @@ test('a yard is bare packed earth: a flat Woodgrain solid with sparse lines in a
   });
 });
 
-test('a farmstead plot that would have hay has none while farmsteads are shown', () => {
+test('no hay on or right beside a farmstead while farmsteads are shown', () => {
   // The scene hides these mounds while the pind layer is on (`standsOn`); off, they are back.
-  const held = pindTiles.flatMap(({ tile, farmsteads }) => {
+  assert.ok(HAY_PIND_GAP >= 4);
+  const manyTiles = ['punjab', 'malwa', 'doaba', 'majha'].flatMap((seed) =>
+    createLand({ seed, cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+      .tilesIn({ x: -2 * COLS, y: -2 * ROWS, w: 5 * COLS, h: 5 * ROWS })
+      .map((tile) => ({
+        tile,
+        farmsteads: chooseFarmsteads(tile.seed, tile.layout, fieldsPalette()),
+      })),
+  );
+  const held = manyTiles.flatMap(({ tile, farmsteads }) => {
     const ground = tile.layout.plots.filter((plot) =>
       isPlainGround(plot, tile.seed, fieldsPalette()),
     );
     const shapes = moundShapes(tile.seed);
     const mounds = placeMounds({ seed: tile.seed, layout: tile.layout, plots: ground, shapes });
     const plots = farmsteads.map(({ plot }) => plot);
-    return mounds.filter((mound) => standsOn(plots, mound));
+    return mounds.filter((mound) => standsOn(plots, mound, HAY_PIND_GAP));
   });
-  assert.ok(held.length > 0, 'some farmstead plots would have hay');
+  assert.ok(held.length > 0, 'some farmstead plots, or plots right beside them, would have hay');
   pindTiles.forEach(({ tile, farmsteads }) =>
     tile.layout.plots
       .filter((plot) => !isFarmsteadIn(farmsteads, plot))
@@ -2249,6 +2277,185 @@ test('a farmstead plot that would have hay has none while farmsteads are shown',
         );
       }),
   );
+});
+
+// --- Farmstead buildings (pind.ts, pind-draw.ts) ---
+
+const buildingArea = (b: Parameters<typeof piecesOf>[0]) =>
+  sum(piecesOf(b).map(area)) - (b.courtyard ? area(b.courtyard) : 0);
+
+test('buildings: three to six a farmstead, the first the largest, with a courtyard inside it', () => {
+  allFarmsteads.forEach(({ buildings }) => {
+    assert.ok(buildings.length >= 3 && buildings.length <= 6, `${buildings.length} buildings`);
+    const [largest, ...rest] = buildings;
+    rest.forEach((b) => assert.ok(area(largest) > area(b)));
+    const yard = largest.courtyard!;
+    assert.ok(yard, 'the largest has a courtyard');
+    assert.ok(
+      yard.x >= largest.x + 2 &&
+        yard.y >= largest.y + 2 &&
+        yard.x + yard.w <= largest.x + largest.w - 2 &&
+        yard.y + yard.h <= largest.y + largest.h - 2,
+    );
+    rest.forEach((b) => assert.equal(b.courtyard, undefined));
+  });
+});
+
+test('buildings: big, several times a tree crown, filling about a quarter of the plot or more', () => {
+  // Crown footprints, in cells: one per block a crown covers seen from above.
+  const crowns = SEEDS.slice(0, 8)
+    .flatMap((seed) => shapesOf('tree', seed))
+    .map(({ voxels }) => new Set(voxels.map(({ i, j }) => `${i},${j}`)).size);
+  const [crown, widest] = [mean(crowns), Math.max(...crowns)];
+  const covers: number[] = [];
+  allFarmsteads.forEach(({ plot, buildings }) => {
+    // Every building's footprint is more than a tree crown's, the largest several times it.
+    buildings.forEach((b) =>
+      assert.ok(buildingArea(b) > widest, `${buildingArea(b)} vs ${widest}`),
+    );
+    const largest = buildingArea(buildings[0]);
+    assert.ok(largest > 3 * crown && largest > 2 * widest, `largest ${largest} vs ${crown}`);
+    covers.push(sum(buildings.map(buildingArea)) / area(plot));
+  });
+  covers.sort((a, b) => a - b);
+  const median = covers[covers.length >> 1];
+  assert.ok(median > 0.2 && median < 0.5, `median cover ${median}`);
+});
+
+test('buildings: rectangles and L-shapes, dead straight and square to the lattice', () => {
+  let ls = 0;
+  allFarmsteads.forEach(({ buildings }) =>
+    buildings.forEach((b) => {
+      const outline = outlineOf(b);
+      assert.ok(outline.length === 4 || outline.length === 6);
+      if (outline.length === 6) ls++;
+      outline.forEach(([x, y], i) => {
+        const [nx, ny] = outline[(i + 1) % outline.length];
+        assert.ok(x === nx || y === ny, 'every edge runs along the lattice');
+      });
+      // The pieces tile the footprint without overlapping.
+      const pieces = piecesOf(b);
+      const notch = b.notch ? area(b.notch) : 0;
+      assert.ok(Math.abs(sum(pieces.map(area)) - (area(b) - notch)) < 1e-9);
+      pieces.forEach((p, i) => pieces.slice(i + 1).forEach((q) => assert.ok(!overlaps(p, q))));
+      if (b.notch) {
+        assert.ok(b.notch.w < b.w && b.notch.h < b.h);
+        assert.ok(b.notch.x === b.x || b.notch.x + b.notch.w === b.x + b.w);
+        assert.ok(b.notch.y === b.y || b.notch.y + b.notch.h === b.y + b.h);
+      }
+      assert.ok(b.levels === 2 || b.levels === 4, 'one or two storeys, low');
+    }),
+  );
+  assert.ok(ls > 0, 'some L-shapes');
+});
+
+test('buildings: inside the compound wall, a lane apart, clear of every tree and bush', () => {
+  pindTiles.forEach(({ tile, farmsteads }) => {
+    const reach = {
+      tree: Math.max(...shapesOf('tree', tile.seed).map((plant) => spriteReach(plant))),
+      bush: Math.max(...shapesOf('bush', tile.seed).map((plant) => spriteReach(plant))),
+    };
+    farmsteads.forEach(({ plot, buildings, wall }) => {
+      const inside = { x: plot.x + 1.5, y: plot.y + 1.5, w: plot.w - 3, h: plot.h - 3 };
+      buildings.forEach((b, i) => {
+        assert.ok(
+          b.x >= inside.x &&
+            b.y >= inside.y &&
+            b.x + b.w <= inside.x + inside.w &&
+            b.y + b.h <= inside.y + inside.h,
+          'inside the wall',
+        );
+        wall.forEach((piece) => assert.ok(!overlaps(piece, b)));
+        buildings.slice(i + 1).forEach((other) => assert.ok(gapBetween(b, other) >= LANE[0]));
+        tile.layout.plantings.forEach((planting) =>
+          assert.ok(
+            distanceTo(b, planting) >= reach[planting.kind] + riseOf(b) - 1e-9,
+            'under a plant',
+          ),
+        );
+      });
+    });
+  });
+});
+
+test('buildings: about half brick, at least one and never all', () => {
+  let brick = 0;
+  let all = 0;
+  allFarmsteads.forEach(({ buildings }) => {
+    const n = buildings.filter((b) => b.brick).length;
+    assert.ok(n >= 1 && n < buildings.length, `${n} of ${buildings.length}`);
+    brick += n;
+    all += buildings.length;
+  });
+  assert.ok(brick / all > 0.35 && brick / all < 0.65, `${brick} of ${all}`);
+});
+
+test('the compound wall: straight pieces inside the plot, round the yard, with a gate at the front', () => {
+  allFarmsteads.forEach(({ plot, front, wall, buildings }) => {
+    assert.equal(wall.length, 5);
+    wall.forEach((piece) => {
+      assert.ok(Math.min(piece.w, piece.h) === 1, 'one cell thick');
+      assert.ok(
+        piece.x >= plot.x &&
+          piece.y >= plot.y &&
+          piece.x + piece.w <= plot.x + plot.w &&
+          piece.y + piece.h <= plot.y + plot.h,
+      );
+    });
+    // The two front pieces leave a gap, and no building stands right behind it.
+    const [a, b] = wall;
+    const across = front === 'top' || front === 'bottom';
+    const gap = across
+      ? { x: Math.min(a.x + a.w, b.x + b.w), y: a.y, w: Math.abs(b.x - (a.x + a.w)), h: 1 }
+      : { x: a.x, y: Math.min(a.y + a.h, b.y + b.h), w: 1, h: Math.abs(b.y - (a.y + a.h)) };
+    assert.ok((across ? gap.w : gap.h) >= 4, 'a gate wide enough to see');
+    // Off to the side by a lane at least, and never right behind it.
+    buildings.forEach((building) => {
+      assert.ok(gapBetween(building, gap) >= 2, 'the gate is clear');
+      const inLine = across
+        ? building.x < gap.x + gap.w && gap.x < building.x + building.w
+        : building.y < gap.y + gap.h && gap.y < building.y + building.h;
+      if (inLine) assert.ok(gapBetween(building, gap) >= 5, 'nothing right behind the gate');
+    });
+  });
+});
+
+test("farmstead colours are Varun's seven and one mix; roofs Horseradish, red only in brick", () => {
+  const seven = ['#E5DDC2', '#D5B675', '#AE8757', '#B26444', '#695936', '#3F3A27', '#201A06'];
+  const { plaster, brick, wall, openings, courtyard } = overlayPalette.pind;
+  const used = [
+    ...Object.values(plaster),
+    ...Object.values(brick),
+    ...Object.values(wall),
+    openings,
+    courtyard,
+    yardPlot.underlay,
+    ...yardPlot.lines,
+  ];
+  const mixes = used.filter((color) => !seven.includes(color));
+  assert.deepEqual([...new Set(mixes)], ['#774f36'], 'Mars–Graphite midpoint only');
+  assert.equal(plaster.roof, '#E5DDC2');
+  assert.equal(brick.roof, '#E5DDC2');
+  assert.deepEqual([plaster.lit, plaster.shade, plaster.rim], ['#D5B675', '#AE8757', '#AE8757']);
+  assert.deepEqual([brick.lit, brick.rim, wall.top], ['#B26444', '#B26444', '#B26444']);
+  assert.equal(openings, '#201A06');
+  // The rim is darker than the roof, so each roof reads as an outlined rectangle.
+  [plaster, brick].forEach((tones) => assert.ok(oklch(tones.rim)!.l < oklch(tones.roof)!.l - 0.1));
+});
+
+test('a shadow is the hull of a footprint swept along the light', () => {
+  const hull = convexHull([
+    [0, 0],
+    [2, 0],
+    [2, 1],
+    [0, 1],
+    [1, 3],
+    [3, 3],
+    [3, 4],
+    [1, 4],
+  ]);
+  assert.equal(hull.length, 6);
+  assert.ok(hull.some(([x, y]) => x === 0 && y === 0) && hull.some(([x, y]) => x === 3 && y === 4));
 });
 
 console.log(`\n${passed} tests passed`);
