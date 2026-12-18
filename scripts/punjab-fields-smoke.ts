@@ -19,7 +19,10 @@ import { formatHex, oklch } from 'culori';
 import { clipDomain, makeDomain } from '../src/sketches/nalee/domain';
 import {
   buildFill,
+  EDGE_LEAST_LINES,
   EDGE_MAX_SHARE,
+  edgeBand,
+  edgeLinesFit,
   plotFillSpec,
   roadStretches,
 } from '../src/sketches/punjab-fields/fills';
@@ -1409,14 +1412,14 @@ test('edge strips are the same for the same seed and leave the lines as they wer
   }
 });
 
-test('a strip runs the full length of its side and is never deeper than a fifth of the plot', () => {
+test('a strip runs the full length of its side and is never deeper than a quarter of the plot', () => {
   for (const spacing of FITS) {
     for (const spec of edgeSpecs(spacing)) {
       if (spec.kind === 'road' || !spec.edge) continue;
       const { band } = buildFill(spec);
       assert.ok(band);
       const { side, depth } = spec.edge;
-      assert.ok(depth >= 1 && depth <= 3);
+      assert.ok(depth >= 2 && depth <= 4);
       const alongX = side === 'top' || side === 'bottom';
       const [length, deep, across] = alongX ? [band.w, band.h, spec.h] : [band.h, band.w, spec.w];
       assert.equal(length, alongX ? spec.w : spec.h);
@@ -1432,9 +1435,34 @@ test('a strip runs the full length of its side and is never deeper than a fifth 
   }
 });
 
+test("at the plan's own spacing a strip is two to four lines deep, mostly three; narrow plots have none", () => {
+  const depths: number[] = [];
+  withEdges.filter(hasEdge).forEach((patch) => {
+    const spec = patch.wanted.spec;
+    if (spec.kind === 'road' || !spec.edge) return;
+    assert.ok(edgeLinesFit(spec.w, spec.h) >= EDGE_LEAST_LINES, `${spec.w} by ${spec.h}`);
+    const { side } = spec.edge;
+    const step = side === 'top' || side === 'bottom' ? spec.h / spec.rows : spec.w / spec.columns;
+    const { lines } = edgeBand(spec.edge, spec.w, spec.h, step, step);
+    assert.ok(lines >= 2 && lines <= 4, `${lines} lines`);
+    depths.push(lines);
+  });
+  const threes = depths.filter((d) => d === 3).length;
+  assert.ok(threes > depths.length / 3, `${threes} of ${depths.length} three deep`);
+  // The narrow plain green plots go without.
+  const narrow = withEdges.filter(
+    (patch) =>
+      patch.kind === 'green' &&
+      patch.wanted.spec.kind !== 'road' &&
+      edgeLinesFit(patch.wanted.spec.w, patch.wanted.spec.h) < EDGE_LEAST_LINES,
+  );
+  narrow.forEach((patch) => assert.ok(!hasEdge(patch)));
+});
+
 test('flecks stay inside their plot at any zoom and thickest along the rim, in clumps with gaps', () => {
   let broken = 0;
   let checked = 0;
+  let [outerFlecks, secondFlecks] = [0, 0];
   for (const spacing of FITS) {
     for (const spec of edgeSpecs(spacing)) {
       if (spec.kind === 'road' || !spec.edge) continue;
@@ -1459,15 +1487,24 @@ test('flecks stay inside their plot at any zoom and thickest along the rim, in c
       const fromEdge = ([x, y]: [number, number]) =>
         ({ top: y, bottom: spec.h - y, left: x, right: spec.w - x })[side];
       const rimStep = side === 'top' || side === 'bottom' ? stepY : stepX;
-      const rim = points.filter((p) => fromEdge(p) < 1.5 * rimStep);
+      const { lines } = edgeBand(spec.edge, spec.w, spec.h, stepX, stepY);
+      const deep = Math.min(lines, 3);
+      // On the strip's k-th line from the edge, give or take a fleck's drift.
+      const onLine = (k: number) => (p: [number, number]) =>
+        Math.abs(fromEdge(p) - k * rimStep) < 0.5 * rimStep;
+      const rim = points.filter((p) => fromEdge(p) < (deep + 0.5) * rimStep);
+      const outer = points.filter(onLine(1));
       const length = side === 'top' || side === 'bottom' ? spec.w : spec.h;
+      // Two or three flecks deep: the second line is flecked too, less than the first.
+      secondFlecks += points.filter(onLine(2)).length;
+      outerFlecks += outer.length;
       // The rim is flecked more thickly than the rows inside, for its length.
       const inside = points.length - rim.length;
       const rowLength = sum(spec.edge.rows.map(({ from, to }) => to - from));
-      if (rowLength > 0) assert.ok(rim.length / length > inside / (rowLength + length) / 1.5);
-      assert.ok(rim.length < (2 * length) / rimStep);
-      // Broken: some long stretch of the rim with no fleck at all.
-      const along = rim
+      if (rowLength > 0) assert.ok(outer.length / length > inside / rowLength / 1.5);
+      assert.ok(outer.length < (2 * length) / rimStep);
+      // Broken: some long stretch of the outermost line with no fleck at all.
+      const along = outer
         .map(([x, y]) => (side === 'top' || side === 'bottom' ? x : y))
         .sort((a, b) => a - b);
       const gaps = along.slice(1).map((a, i) => a - along[i]);
@@ -1477,6 +1514,10 @@ test('flecks stay inside their plot at any zoom and thickest along the rim, in c
   }
   assert.ok(checked > 0);
   assert.ok(broken >= checked / 2, `${broken} of ${checked} rims broken`);
+  assert.ok(
+    secondFlecks > outerFlecks / 2 && secondFlecks < outerFlecks,
+    `${secondFlecks} on the second line against ${outerFlecks} on the first`,
+  );
 });
 
 test('some strip plots have a few short rows or one crossing pair of flecks inside', () => {

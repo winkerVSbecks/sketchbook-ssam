@@ -8,7 +8,14 @@
 import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
 import type { Coord, DomainToWorld } from '../nalee';
-import { buildFill, plotFillSpec, ROAD_SPACING, roadStretches } from './fills';
+import {
+  buildFill,
+  EDGE_LEAST_LINES,
+  edgeLinesFit,
+  plotFillSpec,
+  ROAD_SPACING,
+  roadStretches,
+} from './fills';
 import type { EdgeColors, Fill, FillLine, FillSpec, Side } from './fills';
 import type { LandTile } from './land';
 import { plotPolygon } from './layout';
@@ -280,7 +287,9 @@ export const isPlainGround = (plot: Plot, seed: string, palette: FieldPalette) =
 /**
  * Gives some plain green plots, by a chance seeded by the plot's place alone, a
  * light strip along one of their long sides: the one that borders a road, a
- * laneway or an earth plot if only one does, and otherwise either.
+ * laneway or an earth plot if only one does, and otherwise either. A plot too
+ * narrow for a strip of `EDGE_LEAST_LINES` at the plan's own spacing goes
+ * without, after the same draws, so no other plot's strip changes.
  */
 function edgeOf(
   plot: Plot,
@@ -294,6 +303,7 @@ function edgeOf(
   const sides: [Side, Side] = plot.w >= plot.h ? ['top', 'bottom'] : ['left', 'right'];
   const bordered = sides.filter((side) => bordersOpen(plot, side, layout));
   const side = bordered.length === 1 ? bordered[0] : rng.pick(sides);
+  if (edgeLinesFit(plot.w, plot.h) < EDGE_LEAST_LINES) return undefined;
   return { ...colors, side };
 }
 

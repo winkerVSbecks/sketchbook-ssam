@@ -14,9 +14,10 @@
  * has the same marks as flecks, thinned out by noise across the plot, so they
  * are thick in some places and almost gone in others. A patchy plot has one
  * or two rectangles, on the lattice, where its lines change colour. A plot with
- * an edge strip has a narrow band along one long edge, a few lines deep, where
+ * an edge strip has a band along one long edge, two to four lines deep, where
  * its lines are lighter on a lighter solid, with a broken rim of bright flecks
- * on the outermost line and a few short broken rows of them further in.
+ * two or three lines deep from the edge and a few short broken rows of them
+ * further in.
  *
  * Everything is measured in plan cells, from the fill's own corner.
  */
@@ -74,7 +75,7 @@ export interface FleckRow {
 /** An edge strip as `plotFillSpec` places it: seeded by the plot, so the same at any spacing. */
 export interface Edge extends EdgeColors {
   side: Side;
-  /** How many lines deep the strip is, before it is held to a fifth of the plot. */
+  /** How many lines deep the strip is, before it is held to a quarter of the plot. */
   depth: number;
   rows: FleckRow[];
 }
@@ -200,18 +201,20 @@ const SPECKLE_SHADE = 0.12;
 const TINT_SIZE: [number, number] = [0.3, 0.6];
 /** Chance that a patchy plot has a second tinted rectangle. */
 const SECOND_TINT = 0.5;
-/** An edge strip is this many lines deep, picked evenly per plot: mostly one. */
-const EDGE_DEPTHS = [1, 1, 1, 2, 2, 3];
+/** An edge strip is this many lines deep, picked evenly per plot: mostly three. */
+const EDGE_DEPTHS = [2, 3, 3, 3, 4];
 /** An edge strip's solid stops this far past its innermost line, in steps. */
 const BAND_PAST = 0.35;
 /** An edge strip is never deeper than this share of the plot's short side. */
-export const EDGE_MAX_SHARE = 1 / 5;
+export const EDGE_MAX_SHARE = 1 / 4;
+/** A plot whose strip would hold fewer lines than this at the plan's own spacing has none. */
+export const EDGE_LEAST_LINES = 2;
 /**
  * Chance of a fleck at each node of the strip's lines, and halfway between,
  * from the outermost line in, where the clumps are thickest: the rim is
- * bright, the rest barely flecked.
+ * bright two lines deep and thinning on the third.
  */
-const RIM_FLECKS = [0.9, 0.2, 0.08];
+const RIM_FLECKS = [0.9, 0.7, 0.4];
 /** The same along a row of flecks inside the plot. */
 const ROW_FLECKS = 0.6;
 /**
@@ -390,8 +393,7 @@ export function edgeBand(
   stepY: number,
 ): { rect: LatticeRect; lines: number } {
   const across = side === 'top' || side === 'bottom' ? stepY : stepX;
-  const fits = Math.floor((EDGE_MAX_SHARE * Math.min(w, h)) / across - BAND_PAST);
-  const lines = Math.max(1, Math.min(depth, fits));
+  const lines = Math.max(1, Math.min(depth, edgeLinesFit(w, h, across)));
   const deep = (lines + BAND_PAST) * across;
   const rects: Record<Side, LatticeRect> = {
     top: { x: 0, y: 0, w, h: deep },
@@ -401,6 +403,10 @@ export function edgeBand(
   };
   return { rect: rects[side], lines };
 }
+
+/** How many lines of `step` an edge strip of a plot `w` by `h` holds, held to `EDGE_MAX_SHARE`. */
+export const edgeLinesFit = (w: number, h: number, step = 1) =>
+  Math.floor((EDGE_MAX_SHARE * Math.min(w, h)) / step - BAND_PAST);
 
 /**
  * How thick the clumps of flecks are at a place along a line of them, 0 to 1:
@@ -603,7 +609,11 @@ function placeEdge(
   { side, ...colors }: EdgeColors & { side: Side },
 ): Edge {
   const rng = Random.createRandom(`${seed}/edge`);
-  const depth = rng.pick(EDGE_DEPTHS);
+  // `patches.ts` rolls whether the plot has a strip off this same seed, so this
+  // stream's first draw is always low: the depth takes its own seed. The draw is
+  // still spent, so the rows inside come out as they always have.
+  rng.value();
+  const depth = Random.createRandom(`${seed}/edge/depth`).pick(EDGE_DEPTHS);
   const long: 'x' | 'y' = w >= h ? 'x' : 'y';
   const sides = { x: w, y: h };
   const row = (along: 'x' | 'y', share: [number, number], at?: number, middle?: number) => {
