@@ -47,7 +47,8 @@
  * Changing the move eases from one to the other.
  * In the glide, when the last zoom move starts, ਪਿੰਡ ਦਾ ਨਕਸ਼ਾ (map of the village)
  * fades in whole over a second in white pixel letters fixed to the screen
- * (`title.ts`), held to the loop's end; the camera folder's `title` turns it off.
+ * (`title.ts`), held to the loop's end; the camera folder's `title` turns it off,
+ * and its `title style` sets the phrase in a font instead (`font`), same size and timing.
  * The camera folder's `widescreen` lays Black Stallion bars over the top and
  * bottom (`widescreen.ts`), leaving a centred 2.39:1 opening, in exports and
  * video too; a mask only, with or without drift, and nothing is rebuilt.
@@ -104,7 +105,8 @@ import {
 } from './patches';
 import type { Bounds, FillJob, FillWorkers, Patch } from './patches';
 import { fieldsPalette, overlayPalette, yardPlot } from './palette';
-import { drawTitle, titleLayout, titleOpacityAt } from './title';
+import { drawFontTitle, drawTitle, TITLE_STYLES, titleLayout, titleOpacityAt } from './title';
+import type { TitleScratch, TitleStyle } from './title';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -367,9 +369,10 @@ export const sketch = (props: SketchProps) => {
    * The camera folder's settings: the drift's, whether the glide shows its title,
    * and whether widescreen bars mask the frame.
    */
-  const drift: DriftParams & { title: boolean; widescreen: boolean } = {
+  const drift: DriftParams & { title: boolean; titleStyle: TitleStyle; widescreen: boolean } = {
     ...DRIFT_DEFAULTS,
     title: true,
+    titleStyle: 'pixel',
     widescreen: false,
   };
   /** The glide on each zoom path: the same for every seed. */
@@ -410,16 +413,25 @@ export const sketch = (props: SketchProps) => {
 
   const title = titleLayout(width, height, props.pixelRatio);
   /** The title over the frame at `playhead`, as faded in as it is; nothing outside the glide. */
-  const drawTitleAt = (playhead: number) =>
-    drawTitle(
-      props.context,
-      title,
-      titleOpacityAt(
-        { ...drift, ...shownShot },
-        driftLoops * playhead + driftPhase,
-        RUN_SECONDS / driftLoops,
-      ),
+  /** The off-page canvas the `font` style is set on, made the first time it is needed. */
+  let titleScratch: TitleScratch | null = null;
+  const scratchOf = (): TitleScratch => {
+    if (titleScratch) return titleScratch;
+    const scratchCanvas = document.createElement('canvas');
+    const scratchContext = scratchCanvas.getContext('2d');
+    if (!scratchContext) throw new Error('no 2d context for the title');
+    return (titleScratch = { canvas: scratchCanvas, context: scratchContext });
+  };
+  const drawTitleAt = (playhead: number) => {
+    const opacity = titleOpacityAt(
+      { ...drift, ...shownShot },
+      driftLoops * playhead + driftPhase,
+      RUN_SECONDS / driftLoops,
     );
+    if (drift.titleStyle === 'font') {
+      if (opacity > 0) drawFontTitle(props.context, scratchOf(), title, props.pixelRatio, opacity);
+    } else drawTitle(props.context, title, opacity);
+  };
 
   /**
    * The widescreen bars, if on, over the frame just drawn: after the land, before
@@ -536,7 +548,13 @@ export const sketch = (props: SketchProps) => {
       onPan: redraw,
       onReset: () => viewTo({ pan: { x: 0, y: 0 }, zoom: 1 }),
     },
-    camera: { params: drift, ...DRIFT_RANGES, glides: ['glide'], onChange: onCamera },
+    camera: {
+      params: drift,
+      ...DRIFT_RANGES,
+      glides: ['glide'],
+      titleStyles: TITLE_STYLES,
+      onChange: onCamera,
+    },
   });
 
   const detachGestures = attachGestures(canvas, {

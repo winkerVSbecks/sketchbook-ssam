@@ -21,6 +21,13 @@
  * with a smooth ease, then holds to the loop's end; the loop's restart clears
  * it, with no fade out. The cells stay hard-edged squares at every opacity.
  * All of it is read off the playhead, so exports match.
+ *
+ * The camera folder's `title style` can set the same phrase in a font instead
+ * (`drawFontTitle`): canvas text, so the browser shapes the Gurmukhi, bold
+ * white from `TITLE_FONT`, smooth and anti-aliased, the same width, centre,
+ * timing, fade and shadow as the pixel letters. It uses whichever of those
+ * fonts the machine has, so unlike the pixel letters it can look different on
+ * another device or in a headless export.
  */
 import { GLIDE_ZOOM } from './drift';
 import type { DriftMove, ZoomPath } from './drift';
@@ -246,6 +253,130 @@ export function drawTitle(context: TitleContext, layout: TitleLayout, opacity: n
     context.fillStyle = colour;
     cells.forEach(({ row, col }) => context.fillRect(x + col * cell, y + row * cell, cell, cell));
   }
+  context.globalAlpha = alpha;
+}
+
+/** The two ways to letter the title: the baked pixel cells, or a font the browser shapes. */
+export type TitleStyle = 'pixel' | 'font';
+export const TITLE_STYLES: TitleStyle[] = ['pixel', 'font'];
+
+/** The `font` style's stack, first found wins; bold, as the pixel cells were taken from. */
+export const TITLE_FONT =
+  "'Gurmukhi Sangam MN', 'Gurmukhi MN', 'Mukta Mahee', 'Noto Sans Gurmukhi', sans-serif";
+/** The font size the phrase is measured at before it is scaled to width, canvas units. */
+const MEASURE_SIZE = 100;
+/** Clear space round the ink on the scratch canvas, canvas units, for anti-aliasing. */
+const SCRATCH_MARGIN = 2;
+
+/** What `drawFontTitle` uses of the scratch canvas's context. */
+export type FontScratchContext = Pick<
+  CanvasRenderingContext2D,
+  | 'measureText'
+  | 'fillText'
+  | 'clearRect'
+  | 'setTransform'
+  | 'font'
+  | 'textAlign'
+  | 'textBaseline'
+  | 'shadowColor'
+  | 'shadowOffsetX'
+  | 'shadowOffsetY'
+  | 'shadowBlur'
+> & { fillStyle: unknown };
+
+/**
+ * A small canvas, off the page, the phrase is set on at full opacity before it
+ * is laid on the picture: see `drawFontTitle`.
+ */
+export interface TitleScratch {
+  canvas: CanvasImageSource & { width: number; height: number };
+  context: FontScratchContext;
+}
+
+/** What `drawFontTitle` uses of the picture's context. */
+export type FontTitleContext = Pick<CanvasRenderingContext2D, 'drawImage' | 'globalAlpha'>;
+
+/** Where the `font` style sets the phrase: the font, and the point `fillText` is given. */
+export interface FontTitlePlacement {
+  font: string;
+  x: number;
+  y: number;
+  /** The ink's box, shadow and a margin included, on whole device pixels: canvas units. */
+  box: { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * Sizes the phrase so its ink is as wide as the pixel title (`layout`'s cells
+ * across) and centres its ink on the pixel title's centre. Measured with the
+ * font the browser has picked, so any fallback is sized the same way.
+ */
+export function fontTitlePlacement(
+  context: Pick<FontScratchContext, 'measureText' | 'font'>,
+  layout: TitleLayout,
+  pixelRatio: number,
+): FontTitlePlacement {
+  const cols = TITLE_ROWS[0].length;
+  const wide = cols * layout.cell;
+  const cx = layout.x + wide / 2;
+  const cy = layout.y + (TITLE_ROWS.length * layout.cell) / 2;
+  const inkWidth = (m: TextMetrics) => m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+  context.font = `bold ${MEASURE_SIZE}px ${TITLE_FONT}`;
+  const size = (MEASURE_SIZE * wide) / inkWidth(context.measureText(TITLE_TEXT));
+  const font = `bold ${size}px ${TITLE_FONT}`;
+  context.font = font;
+  const m = context.measureText(TITLE_TEXT);
+  // Left-aligned on the alphabetic baseline: the ink runs from x - left to
+  // x + right and from y - ascent to y + descent.
+  const x = cx - (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2;
+  const y = cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+  const down = (v: number) => Math.floor(v * pixelRatio) / pixelRatio;
+  const up = (v: number) => Math.ceil(v * pixelRatio) / pixelRatio;
+  const left = down(x - m.actualBoundingBoxLeft - SCRATCH_MARGIN);
+  const top = down(y - m.actualBoundingBoxAscent - SCRATCH_MARGIN);
+  const right = up(x + m.actualBoundingBoxRight + layout.cell + SCRATCH_MARGIN);
+  const bottom = up(y + m.actualBoundingBoxDescent + layout.cell + SCRATCH_MARGIN);
+  return { font, x, y, box: { x: left, y: top, width: right - left, height: bottom - top } };
+}
+
+/**
+ * Draws the phrase in the font at `opacity`, fixed to the screen: white over a
+ * hard Black Stallion shadow (no blur) one pixel-title cell down and to the
+ * right. Both are set at full opacity on `scratch`, the shadow only where the
+ * white leaves it uncovered, and that is laid on the picture at `opacity`, so
+ * the shadow never shows through a part-clear white. Measured and set again
+ * each frame, so it rebuilds nothing; nothing at 0.
+ */
+export function drawFontTitle(
+  context: FontTitleContext,
+  scratch: TitleScratch,
+  layout: TitleLayout,
+  pixelRatio: number,
+  opacity: number,
+): void {
+  if (opacity <= 0) return;
+  const s = scratch.context;
+  const { font, x, y, box } = fontTitlePlacement(s, layout, pixelRatio);
+  const w = Math.round(box.width * pixelRatio);
+  const h = Math.round(box.height * pixelRatio);
+  // Resizing a canvas clears it and resets its state; only when it must.
+  if (scratch.canvas.width !== w) scratch.canvas.width = w;
+  if (scratch.canvas.height !== h) scratch.canvas.height = h;
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.clearRect(0, 0, w, h);
+  s.setTransform(pixelRatio, 0, 0, pixelRatio, -box.x * pixelRatio, -box.y * pixelRatio);
+  s.font = font;
+  s.textAlign = 'left';
+  s.textBaseline = 'alphabetic';
+  s.fillStyle = '#FFFFFF';
+  // The shadow's offset is in device pixels, outside the transform.
+  s.shadowColor = overlayPalette.shadow;
+  s.shadowOffsetX = layout.cell * pixelRatio;
+  s.shadowOffsetY = layout.cell * pixelRatio;
+  s.shadowBlur = 0;
+  s.fillText(TITLE_TEXT, x, y);
+  const alpha = context.globalAlpha;
+  context.globalAlpha = alpha * Math.min(1, opacity);
+  context.drawImage(scratch.canvas, box.x, box.y, box.width, box.height);
   context.globalAlpha = alpha;
 }
 

@@ -132,21 +132,24 @@ import {
 } from '../src/sketches/punjab-fields/drift';
 import * as driftModule from '../src/sketches/punjab-fields/drift';
 import {
+  drawFontTitle,
   drawTitle,
   FADE_SECONDS,
   HEADLINE_ROWS,
   inLetter,
   lastMoveAt,
   TITLE_CELLS,
+  TITLE_FONT,
   TITLE_LIT,
   TITLE_ROWS,
+  TITLE_STYLES,
   TITLE_TEXT,
   TITLE_WIDTH,
   TITLE_WORDS,
   titleLayout,
   titleOpacityAt,
 } from '../src/sketches/punjab-fields/title';
-import type { TitleSwitch } from '../src/sketches/punjab-fields/title';
+import type { TitleScratch, TitleSwitch } from '../src/sketches/punjab-fields/title';
 import { convexHull } from '../src/sketches/punjab-fields/pind-draw';
 import type { Farmstead } from '../src/sketches/punjab-fields/pind';
 import {
@@ -3363,6 +3366,104 @@ test('every cell is drawn at any opacity above 0, all at that one opacity, no pi
     const seen = new Set(rects.map(({ r }) => `${r[0]},${r[1]}`));
     assert.equal(seen.size, rects.length);
   }
+});
+
+/** One frame of the `font` style on stand-in contexts: what it set and drew. */
+const fontTitleFrame = (pixelRatio: number, opacity: number) => {
+  const layout = titleLayout(1080, 1080, pixelRatio);
+  const texts: { text: string; x: number; y: number; font: string; fill: unknown }[] = [];
+  const images: { alpha: number; r: number[] }[] = [];
+  // Ink as wide as the font size times 5, as far above the baseline as below,
+  // and as far left of the point as right, so its centre is the point itself.
+  const scratchContext = {
+    font: '',
+    textAlign: 'start' as CanvasTextAlign,
+    textBaseline: 'alphabetic' as CanvasTextBaseline,
+    fillStyle: '' as unknown,
+    shadowColor: '',
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+    shadowBlur: 0,
+    measureText(text: string) {
+      const size = Number(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1]);
+      const half = (size * 5) / 2;
+      assert.equal(text, TITLE_TEXT);
+      return {
+        actualBoundingBoxLeft: half,
+        actualBoundingBoxRight: half,
+        actualBoundingBoxAscent: size / 2,
+        actualBoundingBoxDescent: size / 2,
+      } as TextMetrics;
+    },
+    fillText(text: string, x: number, y: number) {
+      texts.push({ text, x, y, font: this.font, fill: this.fillStyle });
+    },
+    clearRect: () => {},
+    setTransform: () => {},
+  };
+  const scratch = { canvas: { width: 0, height: 0 }, context: scratchContext };
+  const context = {
+    globalAlpha: 1,
+    drawImage(...args: unknown[]) {
+      images.push({ alpha: this.globalAlpha, r: args.slice(1) as number[] });
+    },
+  };
+  drawFontTitle(context, scratch as unknown as TitleScratch, layout, pixelRatio, opacity);
+  return { layout, texts, images, scratch, alphaAfter: context.globalAlpha };
+};
+
+test('title styles: pixel (the default, first) and font, the font stack as asked', () => {
+  assert.deepEqual(TITLE_STYLES, ['pixel', 'font']);
+  assert.equal(
+    TITLE_FONT,
+    "'Gurmukhi Sangam MN', 'Gurmukhi MN', 'Mukta Mahee', 'Noto Sans Gurmukhi', sans-serif",
+  );
+});
+
+test('the font style sets the exact phrase once a frame, bold white, centred where the pixel title is, as wide', () => {
+  for (const pixelRatio of [1, 2]) {
+    for (const opacity of [0.001, 0.4, 1]) {
+      const { layout, texts, images, scratch, alphaAfter } = fontTitleFrame(pixelRatio, opacity);
+      assert.equal(texts.length, 1);
+      const [{ text, x, y, font, fill }] = texts;
+      assert.equal(text, TITLE_TEXT);
+      assert.equal(fill, '#FFFFFF');
+      assert.ok(font.startsWith('bold ') && font.endsWith(TITLE_FONT), font);
+      const cols = TITLE_ROWS[0].length;
+      const cx = layout.x + (cols * layout.cell) / 2;
+      const cy = layout.y + (TITLE_ROWS.length * layout.cell) / 2;
+      assert.ok(Math.abs(x - cx) < 1e-6 && Math.abs(y - cy) < 1e-6, `${x},${y}`);
+      // The stand-in's ink is 5 × the size across: sized to the pixel title's width.
+      const size = Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1]);
+      assert.ok(Math.abs(size * 5 - cols * layout.cell) < 1e-6);
+      // Laid on once, at the opacity the pixel style is drawn at, on whole device pixels.
+      assert.equal(images.length, 1);
+      assert.equal(images[0].alpha, opacity);
+      assert.equal(alphaAfter, 1, 'the context is left as it was');
+      const [bx, by, bw, bh] = images[0].r;
+      const whole = (v: number) => Math.abs(v * pixelRatio - Math.round(v * pixelRatio)) < 1e-6;
+      assert.ok([bx, by, bw, bh].every(whole));
+      assert.equal(scratch.canvas.width, Math.round(bw * pixelRatio));
+      assert.equal(scratch.canvas.height, Math.round(bh * pixelRatio));
+      // The box holds the ink and its shadow, one cell down and right.
+      assert.ok(bx <= cx - (cols * layout.cell) / 2 && by <= cy - size / 2);
+      assert.ok(bx + bw >= cx + (cols * layout.cell) / 2 + layout.cell);
+      assert.ok(by + bh >= cy + size / 2 + layout.cell);
+      const shadow = scratch.context;
+      assert.equal(shadow.shadowColor, '#031114');
+      assert.equal(shadow.shadowBlur, 0);
+      assert.equal(shadow.shadowOffsetX, layout.cell * pixelRatio);
+      assert.equal(shadow.shadowOffsetY, layout.cell * pixelRatio);
+      assert.equal(layout.cell, 5);
+    }
+  }
+});
+
+test('the font style draws nothing at opacity 0, and so nothing with the title off', () => {
+  const { texts, images } = fontTitleFrame(2, 0);
+  assert.equal(texts.length + images.length, 0);
+  const off = titleOpacityAt({ ...TITLE_ON, title: false }, 0.99, 120);
+  assert.equal(fontTitleFrame(2, off).images.length, 0);
 });
 
 console.log('widescreen');

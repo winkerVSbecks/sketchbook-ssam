@@ -4,7 +4,8 @@
  * to move the view with, and a button to reset it; one with layers gets a folder
  * of checkboxes to show and hide them, shut at the start; one with a camera gets a folder to set
  * the view drifting (glide or wander), a `title` checkbox while it glides
- * if the camera has a title, and a `widescreen` checkbox if it has bars. It is a page element over the
+ * if the camera has a title (and beside it a `title style` choice if it has
+ * styles), and a `widescreen` checkbox if it has bars. It is a page element over the
  * canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
@@ -42,6 +43,8 @@ interface CameraControl {
     loopSeconds: number;
     /** Whether the glide writes its title; left out, there is no checkbox. */
     title?: boolean;
+    /** How the title is lettered; left out, there is no choice. */
+    titleStyle?: string;
     /** Whether bars frame the picture at 2.39:1; left out, there is no checkbox. */
     widescreen?: boolean;
   };
@@ -55,6 +58,8 @@ interface CameraControl {
   zoomAmount: { min: number; max: number };
   /** The choices of loop length, in seconds. */
   loopSeconds: number[];
+  /** The choices of title style, shown with the `title` checkbox. */
+  titleStyles?: string[];
   onChange: () => void;
 }
 
@@ -207,11 +212,20 @@ export function createPanel({
     const titleField =
       drift.title !== undefined && folder.addBinding(drift, 'title', { label: 'title' });
     titleField?.on('change', onChange);
+    const titleStyleField =
+      drift.titleStyle !== undefined &&
+      camera.titleStyles &&
+      folder.addBinding(drift, 'titleStyle', {
+        label: 'title style',
+        options: Object.fromEntries(camera.titleStyles.map((s) => [s, s])),
+      });
+    titleStyleField?.on('change', onChange);
     const showZoomAmount = () => {
       const glides = camera.glides.includes(drift.move);
       zoomAmountField.hidden = glides;
       zoomPathField.hidden = !glides;
       if (titleField) titleField.hidden = !glides;
+      if (titleStyleField) titleStyleField.hidden = !glides;
     };
     showZoomAmount();
     moveField.on('change', () => {
