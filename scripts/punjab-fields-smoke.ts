@@ -154,6 +154,7 @@ import {
   titleOpacityAt,
 } from '../src/sketches/punjab-fields/title';
 import type { TitleScratch, TitleSwitch } from '../src/sketches/punjab-fields/title';
+import { runPlayheadAt, takeFrameTimes, takeSeconds } from '../src/sketches/punjab-fields/take';
 import { convexHull } from '../src/sketches/punjab-fields/pind-draw';
 import type { Farmstead } from '../src/sketches/punjab-fields/pind';
 import {
@@ -3558,6 +3559,101 @@ test('the font style draws nothing at opacity 0, and so nothing with the title o
   assert.equal(texts.length + images.length, 0);
   const off = titleOpacityAt({ ...TITLE_ON, title: false }, 0.99, 120);
   assert.equal(fontTitleFrame(2, off).images.length, 0);
+});
+
+console.log('video take');
+
+// ssam's record hotkey sets `time` to 0 and steps it one export frame at a time;
+// the sketch clears the drift's phase, and for a glide makes `duration` one loop.
+const EXPORT_FPS = 60;
+/** The run's playhead and the loop's turn at a take frame's `time`, phase cleared. */
+const takeClock = (ms: number, loopSeconds: number) => {
+  const playhead = runPlayheadAt(ms);
+  return { playhead, turn: loopsPerRun(loopSeconds) * playhead };
+};
+
+test('a glide take is one loop, from the glide start to its last frame', () => {
+  for (const zoomPath of Object.values(DRIFT_RANGES.zoomPath)) {
+    const glide = createGlide(zoomPath);
+    for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+      const seconds = takeSeconds({ drift: true, move: 'glide', loopSeconds });
+      assert.equal(seconds, loopSeconds);
+      const times = takeFrameTimes(seconds, EXPORT_FPS);
+      assert.equal(times.length, EXPORT_FPS * loopSeconds);
+      const loops = loopsPerRun(loopSeconds);
+      const at = (ms: number) => glide(runPlayheadAt(ms), loops, 0);
+      // First frame: the bottom of the flight at the path's first zoom.
+      const first = at(times[0]);
+      assert.equal(first.y, 1);
+      assert.ok(Math.abs(first.fixedZoom! - GLIDE_ZOOM[zoomPath][0].zoom) < 1e-9);
+      // Last frame: one frame short of the top, at the path's last zoom, before the cut.
+      const last = at(times[times.length - 1]);
+      const step = 2 / times.length;
+      assert.ok(Math.abs(last.y - (-1 + step)) < 1e-9, `last y ${last.y}`);
+      const end = GLIDE_ZOOM[zoomPath][GLIDE_ZOOM[zoomPath].length - 1].zoom;
+      assert.ok(Math.abs(Math.log(last.fixedZoom! / end)) < 0.01);
+      // Every frame stays inside the one loop: the turn never wraps.
+      assert.ok(times.every((ms) => takeClock(ms, loopSeconds).turn < 1));
+    }
+  }
+});
+
+test('in a glide take the title fades in at the last zoom move over a second, and holds', () => {
+  for (const zoomPath of Object.values(DRIFT_RANGES.zoomPath)) {
+    const camera = { ...TITLE_ON, zoomPath };
+    for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+      const times = takeFrameTimes(takeSeconds({ ...camera, loopSeconds }), EXPORT_FPS);
+      const opacity = (ms: number) =>
+        titleOpacityAt(camera, takeClock(ms, loopSeconds).turn, loopSeconds);
+      const moveMs = lastMoveAt(zoomPath) * loopSeconds * 1000;
+      assert.equal(opacity(0), 0);
+      assert.equal(opacity(moveMs - 1000 / EXPORT_FPS), 0);
+      assert.ok(opacity(moveMs) < 1e-6);
+      const mid = opacity(moveMs + (FADE_SECONDS * 1000) / 2);
+      assert.ok(mid > 0 && mid < 1, `mid fade ${mid}`);
+      assert.equal(opacity(moveMs + FADE_SECONDS * 1000), 1);
+      assert.equal(opacity(times[times.length - 1]), 1);
+      // Rising, never falling, from the move to the take's end.
+      const after = times.filter((ms) => ms >= moveMs).map(opacity);
+      assert.ok(after.every((o, i) => i === 0 || o >= after[i - 1]));
+      // Title off: none in the take.
+      assert.ok(
+        times.every(
+          (ms) =>
+            titleOpacityAt(
+              { ...camera, title: false },
+              takeClock(ms, loopSeconds).turn,
+              loopSeconds,
+            ) === 0,
+        ),
+      );
+    }
+  }
+});
+
+test('the wander and drift off keep the whole run as their take', () => {
+  for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+    assert.equal(takeSeconds({ drift: true, move: 'wander', loopSeconds }), RUN_SECONDS);
+    assert.equal(takeSeconds({ drift: false, move: 'glide', loopSeconds }), RUN_SECONDS);
+  }
+  assert.equal(takeFrameTimes(RUN_SECONDS, EXPORT_FPS).length, EXPORT_FPS * RUN_SECONDS);
+});
+
+test("the run's playhead off ssam's time is ssam's playhead live, and stays on the run in a take", () => {
+  const runMs = RUN_SECONDS * 1000;
+  for (const ms of [0, 1, 6500, 7500, 9983.33, 59_999, 119_999]) {
+    assert.ok(Math.abs(runPlayheadAt(ms) - ms / runMs) < 1e-12);
+  }
+  assert.equal(runPlayheadAt(runMs), 0);
+  // Tractors, harvest and grow-in read that playhead: at a take frame they are
+  // where the live run has them at the same playhead.
+  const tractor = { from: 0.3, to: 0.97 };
+  for (const ms of takeFrameTimes(10, EXPORT_FPS).filter((_, i) => i % 97 === 0)) {
+    const playhead = ms / runMs;
+    assert.equal(tractorShare(tractor, runPlayheadAt(ms)), tractorShare(tractor, playhead));
+    assert.equal(growthAt(runPlayheadAt(ms)), growthAt(playhead));
+  }
+  assert.equal(tractorShare(tractor, runPlayheadAt(0)), 0.3);
 });
 
 console.log('widescreen');
