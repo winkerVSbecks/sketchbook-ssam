@@ -41,6 +41,8 @@ interface CameraControl {
   };
   /** The choices of move. */
   move: string[];
+  /** Moves with a zoom of their own: the zoom amount is hidden while one is chosen. */
+  ownZoom: string[];
   panAmount: { min: number; max: number };
   zoomAmount: { min: number; max: number };
   /** The choices of loop length, in seconds. */
@@ -175,18 +177,27 @@ export function createPanel({
     const folder = pane.addFolder({ title: 'camera' });
     const { params: drift, onChange } = camera;
     folder.addBinding(drift, 'drift', { label: 'drift' }).on('change', onChange);
-    folder
-      .addBinding(drift, 'move', {
-        label: 'move',
-        options: Object.fromEntries(camera.move.map((m) => [m, m])),
-      })
-      .on('change', onChange);
+    const moveField = folder.addBinding(drift, 'move', {
+      label: 'move',
+      options: Object.fromEntries(camera.move.map((m) => [m, m])),
+    });
     folder
       .addBinding(drift, 'panAmount', { label: 'pan amount', ...camera.panAmount, step: 0.01 })
       .on('change', onChange);
-    folder
-      .addBinding(drift, 'zoomAmount', { label: 'zoom amount', ...camera.zoomAmount, step: 0.01 })
-      .on('change', onChange);
+    const zoomAmountField = folder.addBinding(drift, 'zoomAmount', {
+      label: 'zoom amount',
+      ...camera.zoomAmount,
+      step: 0.01,
+    });
+    zoomAmountField.on('change', onChange);
+    const showZoomAmount = () => {
+      zoomAmountField.hidden = camera.ownZoom.includes(drift.move);
+    };
+    showZoomAmount();
+    moveField.on('change', () => {
+      showZoomAmount();
+      onChange();
+    });
     folder
       .addBinding(drift, 'loopSeconds', {
         label: 'loop',

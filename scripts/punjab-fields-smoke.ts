@@ -86,6 +86,7 @@ import {
   isPlainGround,
   PATCHY_SHARE,
   patchesToBuild,
+  patchesToPrepare,
   plotPatches,
   roadPatches,
   SPECKLED_SHARE,
@@ -110,7 +111,7 @@ import {
   withYards,
 } from '../src/sketches/punjab-fields/pind';
 import {
-  blendOffsets,
+  blendViews,
   createDrift,
   createGlide,
   DRIFT_DEFAULTS,
@@ -118,6 +119,10 @@ import {
   driftedView,
   widestView,
   GLIDE_ASPECT,
+  GLIDE_STAGES,
+  GLIDE_ZOOM,
+  glideStage,
+  glideZoom,
   GROWN_SECONDS,
   growthAt,
   loopsPerRun,
@@ -2627,7 +2632,7 @@ test('the run is 120 s; loops of 120, 60, 40, 20 and 10 s divide it, 120 s by de
   }
   assert.equal(DRIFT_DEFAULTS.drift, false);
   assert.equal(DRIFT_DEFAULTS.panAmount, 1 / 3);
-  assert.equal(DRIFT_DEFAULTS.zoomAmount, 0.35);
+  assert.equal(DRIFT_DEFAULTS.zoomAmount, 0.2);
   assert.equal(DRIFT_DEFAULTS.move, 'glide');
   assert.deepEqual(DRIFT_RANGES.move, ['glide', 'wander']);
 });
@@ -2789,7 +2794,7 @@ test("amounts up to 0.5 drift exactly as before: the zoom is the user's times (1
   }
 });
 
-test('at the defaults the middle wanders about a third of the canvas and the zoom about ±35%', () => {
+test('at the defaults the middle wanders about a third of the canvas and the zoom about ±20%', () => {
   const drift = createDrift('punjab');
   const centre = { pan: { x: 0, y: 0 }, zoom: 1 };
   const views = Array.from({ length: 1000 }, (_, i) =>
@@ -2798,8 +2803,8 @@ test('at the defaults the middle wanders about a third of the canvas and the zoo
   const far = Math.max(...views.map(({ pan }) => Math.max(Math.abs(pan.x), Math.abs(pan.y))));
   assert.ok(far > CANVAS / 5 && far <= CANVAS / 3 + 1e-9, `wanders ${far}`);
   const zooms = views.map(({ zoom }) => zoom);
-  assert.ok(Math.max(...zooms) <= 1.35 + 1e-9 && Math.min(...zooms) >= 1 / 1.35 - 1e-9);
-  assert.ok(Math.max(...zooms) - Math.min(...zooms) > 0.35, 'breathes');
+  assert.ok(Math.max(...zooms) <= 1.2 + 1e-9 && Math.min(...zooms) >= 1 / 1.2 - 1e-9);
+  assert.ok(Math.max(...zooms) - Math.min(...zooms) > 0.2, 'breathes');
   // Zoomed in, the wander is as big on screen, so smaller on the land.
   const zoomedIn = driftedView(
     { pan: { x: 0, y: 0 }, zoom: 1 },
@@ -2932,30 +2937,101 @@ test('the glide keeps a constant pace round an ellipse twice as long as it is wi
   }
 });
 
-test('the glide zooms out widest at the loop start and in closest half-way, once each, smoothly', () => {
-  for (const seed of SEEDS.slice(0, 5)) {
-    for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
-      const loops = loopsPerRun(loopSeconds);
-      const glide = createGlide(seed, GLIDE_AXIS);
-      const zooms = Array.from(
-        { length: glideSteps },
-        (_, i) => glide(i / glideSteps / loops, loops).zoom,
-      );
-      assert.ok(Math.abs(zooms[0] + 1) < 1e-12, 'widest at the start');
-      assert.ok(Math.abs(zooms[glideSteps / 2] - 1) < 1e-12, 'closest half-way');
-      // One rise then one fall round the loop: exactly two turning points.
-      let turns = 0;
-      for (let i = 0; i < glideSteps; i++) {
-        const [a, b, c] = [
-          zooms[(i + glideSteps - 1) % glideSteps],
-          zooms[i],
-          zooms[(i + 1) % glideSteps],
-        ];
-        if ((b - a) * (c - b) < 0 || (b - a === 0 && c - b !== 0)) turns++;
+test('the glide zooms 0.25 → 2 → 1 at its waypoints and back to 0.25 to close, within 0.25–2', () => {
+  assert.deepEqual(
+    GLIDE_ZOOM.map(({ at, zoom }) => [at, zoom]),
+    [
+      [0, 0.25],
+      [0.6, 2],
+      [0.88, 1],
+      [1, 0.25],
+    ],
+  );
+  for (const { at, zoom } of GLIDE_ZOOM) assert.ok(Math.abs(glideZoom(at) - zoom) < 1e-12, `${at}`);
+  const n = 12000;
+  const zooms = Array.from({ length: n + 1 }, (_, i) => glideZoom(i / n));
+  zooms.forEach((z) => assert.ok(z >= 0.25 - 1e-12 && z <= 2 + 1e-12, `zoom ${z}`));
+  assert.ok(Math.abs(zooms[0] - zooms[n]) < 1e-12, 'closes');
+  // Widest only at the start, closest only at 0.6: in all the way there, out all the way back.
+  zooms.forEach((z, i) => {
+    if (i === 0 || i === n) return;
+    const rising = i / n < 0.6;
+    if (i / n !== 0.6)
+      assert.ok(rising ? z > zooms[i - 1] : z < zooms[i - 1], `turns once at ${i / n}`);
+  });
+  // The rate of change (in log zoom) has no jump anywhere, the seam included.
+  const rate = (t: number) =>
+    (Math.log(glideZoom(t + 1e-7)) - Math.log(glideZoom(t - 1e-7))) / 2e-7;
+  for (const t of [0, 0.6, 0.88, 1]) {
+    const [before, after] = [rate(t - 1e-5), rate(t + 1e-5)];
+    assert.ok(Math.abs(before - after) < 1e-2, `rate at ${t}: ${before} against ${after}`);
+  }
+  const rates = Array.from({ length: n }, (_, i) => rate(i / n));
+  const steps = rates.slice(1).map((r, i) => Math.abs(r - rates[i]));
+  assert.ok(Math.max(...steps) < 0.5, `rate steps at most ${Math.max(...steps)}`);
+});
+
+test("the glide's zoom is the same however the user zooms and whatever the zoom amount", () => {
+  const glide = createGlide('punjab', GLIDE_AXIS);
+  for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+    const loops = loopsPerRun(loopSeconds);
+    for (let i = 0; i <= 200; i++) {
+      const playhead = i / 200 / loops;
+      const offset = glide(playhead, loops);
+      for (const zoom of [ZOOM.min, 1, ZOOM.max]) {
+        for (const zoomAmount of [0, 0.2, 1]) {
+          const shown = driftedView(
+            { pan: { x: 0, y: 0 }, zoom },
+            offset,
+            { panAmount: 1 / 3, zoomAmount },
+            driftLimits,
+          );
+          assert.ok(Math.abs(shown.zoom - glideZoom(i / 200)) < 1e-9);
+        }
       }
-      assert.equal(turns, 2, `${seed} ${loopSeconds} s`);
     }
   }
+});
+
+test('the glide builds lines for the nearest of 0.25, 0.5, 1 and 2', () => {
+  assert.deepEqual(GLIDE_STAGES, [0.25, 0.5, 1, 2]);
+  assert.equal(glideStage(0.25), 0.25);
+  assert.equal(glideStage(0.34), 0.25);
+  assert.equal(glideStage(0.36), 0.5);
+  assert.equal(glideStage(1.3), 1);
+  assert.equal(glideStage(1.5), 2);
+  // Never more than half a rung off, so the spacing is within 2^(1/4) of the zoom's.
+  for (let z = 0.25; z <= 2; z *= 1.01) {
+    assert.ok(Math.abs(Math.log2(glideStage(z) / z)) <= 0.5 + 1e-9);
+    const [want, built] = [lineFit(z).spacing, lineFit(glideStage(z)).spacing];
+    assert.ok(Math.max(want / built, built / want) <= 2 ** 0.25 + 1e-9);
+  }
+  // Drawn at the zoom shown, no line is under 0.8 canvas units, whatever it was built for.
+  for (let z = 0.25; z <= 2; z *= 1.05) assert.ok(lineFit(z).leastWidth * 4 * z >= 0.8 - 1e-9);
+});
+
+test('lines built ahead for another zoom are kept spare and swapped in when that zoom comes', () => {
+  Object.assign(globalThis, { Path2D: RecordedPath });
+  const tile = createLand({ seed: 'punjab', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+    .tilesIn(WIDE)
+    .find((t) => t.x === 0 && t.y === 0)!;
+  const patches = plotPatches(tile, lattice.toWorld, fieldsPalette()).slice(0, 12);
+  const [near, far] = [lineFit(1).spacing, lineFit(0.25).spacing];
+  buildNow(patchesToBuild(patches, near));
+  assert.equal(patchesToBuild(patches, near).length, 0);
+  // Ahead for 0.25: each wants a job; build it as a worker would, then it is held spare.
+  const jobs = patchesToPrepare(patches, far);
+  assert.equal(jobs.length, patches.length);
+  const drawn = patches.map((p) => p.fill);
+  buildNow(patchesToBuild(patches, far));
+  assert.ok(patches.every((p, i) => p.fill !== drawn[i] && p.spare?.[0] === drawn[i]));
+  assert.equal(patchesToPrepare(patches, near).length, 0, 'the old lines are kept');
+  // Back at 1: swapped in at once, nothing to build, and the 0.25 lines kept in turn.
+  const farFills = patches.map((p) => p.fill);
+  assert.equal(patchesToBuild(patches, near).length, 0);
+  assert.ok(patches.every((p, i) => p.fill === drawn[i] && p.spare?.includes(farFills[i]!)));
+  assert.equal(patchesToPrepare(patches, far).length, 0);
+  assert.ok(patches.every((p) => (p.spare?.length ?? 0) <= 2));
 });
 
 test('the glide is the same for a seed; seeds differ in where it starts and which way round', () => {
@@ -2988,7 +3064,7 @@ test('changing the loop length part way keeps the glide where it is, and the run
   }
 });
 
-test('the glided view stays inside the pan reach and zoom limits at pan and zoom amount 1', () => {
+test('the glided view stays inside the pan reach and zoom limits at pan amount 1', () => {
   const params = { panAmount: 1, zoomAmount: 1 };
   const centres = [
     { pan: { x: 0, y: 0 }, zoom: 1 },
@@ -3001,14 +3077,11 @@ test('the glided view stays inside the pan reach and zoom limits at pan and zoom
       for (let i = 0; i <= 400; i++) {
         const view = driftedView(centre, glide(i / 400), params, driftLimits);
         assert.ok(view.zoom >= ZOOM.min && view.zoom <= ZOOM.max, `zoom ${view.zoom}`);
-        assert.ok(view.zoom >= centre.zoom / 2 - 1e-9 && view.zoom <= centre.zoom * 2 + 1e-9);
         assert.ok(Math.abs(view.pan.x) <= 2 * CANVAS && Math.abs(view.pan.y) <= 2 * CANVAS);
-        const widest = widestView(centre, glide(i / 400), params, driftLimits);
-        assert.ok(widest.zoom <= view.zoom + 1e-12);
       }
     }
   }
-  // At the defaults from the middle: the long way a third of the canvas each side, the zoom ±35%.
+  // At the defaults from the middle: the long way a third of the canvas each side, 0.25 to 2.
   const glide = createGlide('punjab', GLIDE_AXIS);
   const views = Array.from({ length: 2000 }, (_, i) =>
     driftedView({ pan: { x: 0, y: 0 }, zoom: 1 }, glide(i / 2000), DRIFT_DEFAULTS, driftLimits),
@@ -3016,27 +3089,33 @@ test('the glided view stays inside the pan reach and zoom limits at pan and zoom
   const far = Math.max(...views.map(({ pan }) => Math.hypot(pan.x, pan.y)));
   assert.ok(Math.abs(far - CANVAS / 3) < 0.5, `reaches ${far}`);
   const zooms = views.map(({ zoom }) => zoom);
-  assert.ok(
-    Math.abs(Math.min(...zooms) - 1 / 1.35) < 1e-6 && Math.abs(Math.max(...zooms) - 1.35) < 1e-4,
-  );
+  assert.ok(Math.abs(Math.min(...zooms) - 0.25) < 1e-9 && Math.abs(Math.max(...zooms) - 2) < 1e-4);
 });
 
-test('a change of move eases from one path to the other with no jump', () => {
+test('a change of move eases from one view to the other with no jump', () => {
   const [glide, wander] = [createGlide('punjab', GLIDE_AXIS), createDrift('punjab')];
-  for (const playhead of [0.1, 0.6]) {
-    assert.deepEqual(blendOffsets(wander(playhead), glide(playhead), 0), wander(playhead));
-    assert.ok(
-      offsetGap(blendOffsets(wander(playhead), glide(playhead), 1), glide(playhead)) < 1e-12,
+  const centre = { pan: { x: 0, y: 0 }, zoom: 1 };
+  const viewOf = (offset: ReturnType<typeof glide>) =>
+    driftedView(centre, offset, DRIFT_DEFAULTS, driftLimits);
+  const gap = (a: { pan: { x: number; y: number }; zoom: number }, b: typeof a) =>
+    Math.max(
+      Math.abs(a.pan.x - b.pan.x),
+      Math.abs(a.pan.y - b.pan.y),
+      Math.abs(Math.log(a.zoom / b.zoom)) * 100,
     );
+  for (const playhead of [0.1, 0.6]) {
+    const [w, g] = [viewOf(wander(playhead)), viewOf(glide(playhead))];
+    assert.ok(gap(blendViews(w, g, 0), w) < 1e-9);
+    assert.ok(gap(blendViews(w, g, 1), g) < 1e-9);
   }
-  // Small steps all the way across.
+  // Over 3 s (a thousand steps) no step is more than a few canvas units or a few % of zoom.
   let most = 0;
   const at = (i: number) => {
-    const p = 0.3 + i / 40000;
-    return blendOffsets(wander(p), glide(p), i / 1000);
+    const p = 0.3 + (i / 1000) * (3 / RUN_SECONDS);
+    return blendViews(viewOf(wander(p)), viewOf(glide(p)), i / 1000);
   };
-  for (let i = 1; i <= 1000; i++) most = Math.max(most, offsetGap(at(i), at(i - 1)));
-  assert.ok(most < 0.005, `most step ${most}`);
+  for (let i = 1; i <= 1000; i++) most = Math.max(most, gap(at(i), at(i - 1)));
+  assert.ok(most < 3, `most step ${most}`);
 });
 
 console.log(`\n${passed} tests passed`);

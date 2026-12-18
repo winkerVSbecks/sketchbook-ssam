@@ -70,6 +70,15 @@ export interface Patch extends LatticeRect {
   wantedSpacing: number;
   /** The lines last built, perhaps for another fit. */
   fill?: TracedFill;
+  /**
+   * Lines built for other fits, kept to swap in at once when one is wanted
+   * (`SPARE_FILLS` at most, newest first): those built ahead for a coming zoom,
+   * and those the patch had before.
+   */
+  spare?: TracedFill[];
+  /** The fit last asked for ahead (`patchesToPrepare`), and its spacing. */
+  ahead?: PatchFit;
+  aheadSpacing?: number;
   /** What it covers once tilted. */
   bounds: Bounds;
   /** Solid beneath the lines; a road's is drawn by its overlay. */
@@ -336,27 +345,89 @@ const sameLines = (a: FillSpec, b: FillSpec) => a.columns === b.columns && a.row
 
 const isBuilt = ({ fill, wanted }: Patch) => !!fill && sameLines(fill.spec, wanted.spec);
 
-/** Fits patches to a spacing and returns those that need new lines for it. */
+/** Spare fills a patch keeps besides the one it draws. */
+const SPARE_FILLS = 2;
+
+/** Whether a patch has lines for a spec, drawn or spare. */
+const holds = ({ fill, spare }: Patch, spec: FillSpec) =>
+  (!!fill && sameLines(fill.spec, spec)) || !!spare?.some((kept) => sameLines(kept.spec, spec));
+
+/** Keeps a fill as a spare, newest first, dropping any for the same lines and the oldest past `SPARE_FILLS`. */
+function stash(patch: Patch, fill: TracedFill | undefined) {
+  if (!fill) return;
+  const others = (patch.spare ?? []).filter((kept) => !sameLines(kept.spec, fill.spec));
+  patch.spare = [fill, ...others].slice(0, SPARE_FILLS);
+}
+
+/** Draws `fill` from now on, keeping the one it had as a spare. */
+function swapIn(patch: Patch, fill: TracedFill) {
+  const before = patch.fill;
+  patch.spare = patch.spare?.filter((kept) => kept !== fill);
+  patch.fill = fill;
+  if (before !== fill) stash(patch, before);
+}
+
+/**
+ * Takes in newly built lines: drawn at once if they are what the patch wants,
+ * or if it has nothing it wants yet (nearer to it than the lines before);
+ * otherwise kept as a spare for when they are wanted.
+ */
+function takeFill(patch: Patch, fill: TracedFill) {
+  if (!isBuilt(patch)) swapIn(patch, fill);
+  else stash(patch, fill);
+}
+
+/**
+ * Fits patches to a spacing and returns those that need new lines for it. A
+ * patch with spare lines for it swaps them in at once and needs none.
+ */
 export function patchesToBuild(patches: Patch[], spacing: number): Patch[] {
   return patches.filter((patch) => {
     if (patch.wantedSpacing !== spacing) {
       patch.wanted = patch.fitAt(spacing);
       patch.wantedSpacing = spacing;
     }
-    return !isBuilt(patch);
+    if (isBuilt(patch)) return false;
+    const ready = patch.spare?.find((kept) => sameLines(kept.spec, patch.wanted.spec));
+    if (ready) swapIn(patch, ready);
+    return !ready;
+  });
+}
+
+/** Lines to build for a patch at a fit that may not be the one it draws. */
+export interface FillJob {
+  patch: Patch;
+  fit: PatchFit;
+}
+
+/**
+ * The patches that have no lines yet for a spacing they are not drawn at but
+ * soon will be, each with the fit to build ahead. What is built is kept spare,
+ * and swapped in by `patchesToBuild` when that spacing comes.
+ */
+export function patchesToPrepare(patches: Patch[], spacing: number): FillJob[] {
+  return patches.flatMap((patch) => {
+    if (patch.aheadSpacing !== spacing || !patch.ahead) {
+      patch.ahead = patch.fitAt(spacing);
+      patch.aheadSpacing = spacing;
+    }
+    return holds(patch, patch.ahead.spec) ? [] : [{ patch, fit: patch.ahead }];
   });
 }
 
 /** Builds the lines patches want, holding up the page until they are done. */
 export function buildNow(patches: Patch[]) {
-  patches.forEach((patch) => {
-    patch.fill = traceFill(buildFill(patch.wanted.spec), patch.wanted);
-  });
+  patches.forEach((patch) =>
+    takeFill(patch, traceFill(buildFill(patch.wanted.spec), patch.wanted)),
+  );
 }
 
 export interface FillWorkers {
-  /** Replaces what is to be built next, most wanted first. Patches under way are finished anyway. */
-  want(patches: Patch[]): void;
+  /**
+   * Replaces what is to be built next, most wanted first: the patches' wanted
+   * lines, then any `ahead` to keep spare. Patches under way are finished anyway.
+   */
+  want(patches: Patch[], ahead?: FillJob[]): void;
   dispose(): void;
 }
 
@@ -368,17 +439,20 @@ export function createFillWorkers(onFill: () => void): FillWorkers {
     () => new Worker(new URL('./fill-worker.ts', import.meta.url), { type: 'module' }),
   );
   const idle = [...workers];
-  const underWay = new Set<Patch>();
-  let queue: Patch[] = [];
+  /** The lines under way for each patch, by their columns and rows. */
+  const underWay = new Map<Patch, Set<string>>();
+  const linesKey = ({ columns, rows }: FillSpec) => `${columns}x${rows}`;
+  let queue: FillJob[] = [];
 
-  const nextBatch = (): Patch[] => {
-    const batch: Patch[] = [];
+  const nextBatch = (): FillJob[] => {
+    const batch: FillJob[] = [];
     let work = 0;
     while (queue.length > 0 && work < BATCH_WORK) {
-      const patch = queue.shift()!;
-      if (isBuilt(patch) || underWay.has(patch)) continue;
-      batch.push(patch);
-      work += (patch.wanted.spec.columns * patch.wanted.spec.rows) ** 2;
+      const job = queue.shift()!;
+      const { patch, fit } = job;
+      if (holds(patch, fit.spec) || underWay.get(patch)?.has(linesKey(fit.spec))) continue;
+      batch.push(job);
+      work += (fit.spec.columns * fit.spec.rows) ** 2;
     }
     return batch;
   };
@@ -390,24 +464,28 @@ export function createFillWorkers(onFill: () => void): FillWorkers {
       const worker = idle.pop()!;
       // The zoom may move on while these are built. They are used all the same,
       // being nearer to what is wanted than the lines before them.
-      const fits = batch.map(({ wanted }) => wanted);
-      batch.forEach((patch) => underWay.add(patch));
+      batch.forEach(({ patch, fit }) => {
+        const keys = underWay.get(patch) ?? new Set<string>();
+        underWay.set(patch, keys.add(linesKey(fit.spec)));
+      });
       worker.onmessage = ({ data }: MessageEvent<Fill[]>) => {
-        batch.forEach((patch, i) => {
-          if (!isBuilt(patch)) patch.fill = traceFill(data[i], fits[i]);
-          underWay.delete(patch);
+        batch.forEach(({ patch, fit }, i) => {
+          takeFill(patch, traceFill(data[i], fit));
+          const keys = underWay.get(patch);
+          keys?.delete(linesKey(fit.spec));
+          if (keys?.size === 0) underWay.delete(patch);
         });
         idle.push(worker);
         startNext();
         onFill();
       };
-      worker.postMessage(fits.map(({ spec }) => spec));
+      worker.postMessage(batch.map(({ fit }) => fit.spec));
     }
   };
 
   return {
-    want: (patches) => {
-      queue = [...patches];
+    want: (patches, ahead = []) => {
+      queue = [...patches.map((patch) => ({ patch, fit: patch.wanted })), ...ahead];
       startNext();
     },
     dispose: () => workers.forEach((worker) => worker.terminate()),

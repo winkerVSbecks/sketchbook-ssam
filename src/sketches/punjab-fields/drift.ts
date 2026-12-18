@@ -5,9 +5,10 @@
  * - `glide` (`createGlide`), the default: one steady aerial shot. The middle of
  *   the view travels once a loop round an ellipse twice as long as it is wide,
  *   its long axis along the lattice's roads, at a constant pace and always the
- *   same way round; the zoom is widest as the loop starts and closest half-way,
- *   one slow push in and one pull out. The seed picks which way round it goes
- *   and where on the ellipse it starts.
+ *   same way round. Its zoom is absolute, off the waypoints in `GLIDE_ZOOM`:
+ *   from the widest (0.25) a long slow push in to the closest (2), an ease back
+ *   to 1, and a short smooth pull back out to 0.25 that closes the loop. The
+ *   seed picks which way round it goes and where on the ellipse it starts.
  * - `wander` (`createDrift`): the seeded noise drift below.
  *
  * Both read the loop's turn `loops × playhead + phase`, so the timing, the loop
@@ -39,9 +40,10 @@ export interface DriftParams {
   /** How far the middle wanders, as a share of the canvas on screen. */
   panAmount: number;
   /**
-   * How far the zoom breathes either way: out to the user's zoom over
-   * `1 + zoomAmount`, in to it times `1 + zoomAmount`. So 0.35 swings between
-   * about 0.74 and 1.35 times it, and 1 between half and double.
+   * How far the wander's zoom breathes either way: out to the user's zoom over
+   * `1 + zoomAmount`, in to it times `1 + zoomAmount`. So 0.2 swings between
+   * about 0.83 and 1.2 times it, and 1 between half and double. The glide's
+   * zoom is absolute and takes no notice of it.
    */
   zoomAmount: number;
   /** Seconds one loop takes; one of `DRIFT_RANGES.loopSeconds`. */
@@ -57,7 +59,7 @@ export const DRIFT_DEFAULTS: DriftParams = {
   drift: false,
   move: 'glide',
   panAmount: 1 / 3,
-  zoomAmount: 0.35,
+  zoomAmount: 0.2,
   loopSeconds: 120,
 };
 
@@ -115,6 +117,11 @@ export interface DriftOffset {
   x: number;
   y: number;
   zoom: number;
+  /**
+   * A zoom to show as it is, whatever the user's zoom and `zoomAmount`: the
+   * glide's. Its pan is then measured at zoom 1, not the user's.
+   */
+  fixedZoom?: number;
 }
 
 /** Where the drift is at a playhead, for `loops` loops a run, carried on by `phase`. */
@@ -185,12 +192,68 @@ function ellipseArc(aspect: number) {
 const glideArc = ellipseArc(GLIDE_ASPECT);
 
 /**
+ * The glide's zoom through one loop: at each share of the loop, the zoom it is
+ * at. Varun's shot is 0.25 → 2 → 1; the last leg, 1 back out to 0.25, is only
+ * there so the loop closes without a jump. The first and last must match.
+ */
+export const GLIDE_ZOOM: { at: number; zoom: number }[] = [
+  { at: 0, zoom: 0.25 },
+  { at: 0.6, zoom: 2 },
+  { at: 0.88, zoom: 1 },
+  { at: 1, zoom: 0.25 },
+];
+
+/**
+ * The glide's zoom at a turn of the loop (any real number; only the share past
+ * the whole turns counts). Between waypoints it goes in log zoom along a cubic
+ * whose slope at each waypoint is set the Fritsch–Butland way: 0 where the zoom
+ * turns back (so the widest and closest are where the table says, never passed)
+ * and the harmonic mean of the two legs' slopes where it carries on the same
+ * way. So it never overshoots a waypoint, and its rate of change has no jump,
+ * at the waypoints or across the seam.
+ */
+export const glideZoom = (() => {
+  const points = GLIDE_ZOOM.map(({ at, zoom }) => ({ at, log: Math.log(zoom) }));
+  const legs = points.slice(1).map((b, i) => (b.log - points[i].log) / (b.at - points[i].at));
+  // The loop wraps: the leg before the first waypoint is the last one.
+  const slopes = points.map((_, i) => {
+    const [before, after] = [legs[(i - 1 + legs.length) % legs.length], legs[i % legs.length]];
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
+  });
+  return (turn: number) => {
+    const t = turn - Math.floor(turn);
+    const i = Math.max(0, points.findIndex((p, j) => j > 0 && t <= p.at) - 1);
+    const [a, b] = [points[i], points[i + 1]];
+    const h = b.at - a.at;
+    const u = (t - a.at) / h;
+    const log =
+      (2 * u ** 3 - 3 * u ** 2 + 1) * a.log +
+      (u ** 3 - 2 * u ** 2 + u) * h * slopes[i] +
+      (-2 * u ** 3 + 3 * u ** 2) * b.log +
+      (u ** 3 - u ** 2) * h * slopes[i + 1];
+    return Math.exp(log);
+  };
+})();
+
+/**
+ * Zooms the glide builds its lines for: each rung twice the last. The view's
+ * zoom picks the nearest (in log), so the lines' spacing is never more than
+ * about a fifth off what the zoom calls for, and widths always follow the zoom.
+ */
+export const GLIDE_STAGES = [0.25, 0.5, 1, 2];
+
+/** The stage of `GLIDE_STAGES` nearest a zoom, in log. */
+export const glideStage = (zoom: number) =>
+  GLIDE_STAGES.reduce((best, stage) =>
+    Math.abs(Math.log(stage / zoom)) < Math.abs(Math.log(best / zoom)) ? stage : best,
+  );
+
+/**
  * The glide for a seed: the middle goes once a loop round an ellipse, long axis
  * at `axis` radians (along the roads), at a constant pace, the same way round
- * throughout; the zoom is `-cos` of the turn, widest (-1) as the loop starts and
- * closest (+1) half-way. Each channel is in -1 to 1, as the wander's are, so
- * `driftedView` scales and limits both alike. The seed picks the way round and
- * the starting place on the ellipse.
+ * throughout, x and y in -1 to 1 as the wander's are; the zoom is `glideZoom`,
+ * absolute, as `fixedZoom`. The seed picks the way round and the starting place
+ * on the ellipse.
  */
 export function createGlide(seed: string, axis: number): DriftPath {
   const random = Random.createRandom(`${seed}/drift/glide`);
@@ -204,7 +267,8 @@ export function createGlide(seed: string, axis: number): DriftPath {
     return {
       x: along * cos - across * sin,
       y: along * sin + across * cos,
-      zoom: -Math.cos(2 * Math.PI * turn),
+      zoom: 0,
+      fixedZoom: glideZoom(turn),
     };
   };
 }
@@ -213,16 +277,19 @@ export function createGlide(seed: string, axis: number): DriftPath {
 export const MOVE_BLEND_SECONDS = 3;
 
 /**
- * The drift `share` (0 to 1) of the way from one path's offset to another's,
- * along a smoothstep, so a change of move part way does not make the view jump:
- * both paths keep running while the sketch slides `share` up over
+ * The view `share` (0 to 1) of the way from one move's view to another's, along
+ * a smoothstep (the zoom in log), so a change of move part way does not make
+ * the view jump: both moves keep running while the sketch slides `share` up over
  * `MOVE_BLEND_SECONDS`.
  */
-export function blendOffsets(from: DriftOffset, to: DriftOffset, share: number): DriftOffset {
+export function blendViews(from: View, to: View, share: number): View {
   const t = Math.min(1, Math.max(0, share));
   const w = t * t * (3 - 2 * t);
   const mix = (a: number, b: number) => a + (b - a) * w;
-  return { x: mix(from.x, to.x), y: mix(from.y, to.y), zoom: mix(from.zoom, to.zoom) };
+  return {
+    pan: { x: mix(from.pan.x, to.pan.x), y: mix(from.pan.y, to.pan.y) },
+    zoom: Math.exp(mix(Math.log(from.zoom), Math.log(to.zoom))),
+  };
 }
 
 /**
@@ -250,7 +317,9 @@ interface DriftLimits {
  * The view shown: the user's `centre` moved by the drift. The pan wanders by
  * `panAmount` of the canvas as it appears on screen, so it looks the same at any
  * zoom; the zoom breathes by `zoomAmount` either way, evenly in and out. Both
- * ease into their limits.
+ * ease into their limits. An offset with a `fixedZoom` (the glide) shows that
+ * zoom as it is, kept inside the limits but not eased (its path already stays
+ * within them and must reach them), and its pan is measured at zoom 1.
  */
 export function driftedView(
   centre: View,
@@ -260,12 +329,21 @@ export function driftedView(
 ): View {
   const logRange = { min: Math.log(zoomRange.min), max: Math.log(zoomRange.max) };
   const logZoom = Math.log(centre.zoom) + Math.log1p(zoomAmount) * offset.zoom;
-  const zoom = Math.exp(
-    softLimit(logZoom, logRange.min, logRange.max, LIMIT_KNEE * (logRange.max - logRange.min)),
-  );
+  const zoom =
+    offset.fixedZoom !== undefined
+      ? Math.min(zoomRange.max, Math.max(zoomRange.min, offset.fixedZoom))
+      : Math.exp(
+          softLimit(
+            logZoom,
+            logRange.min,
+            logRange.max,
+            LIMIT_KNEE * (logRange.max - logRange.min),
+          ),
+        );
+  const scale = offset.fixedZoom !== undefined ? 1 : centre.zoom;
   const pan = (axis: 'x' | 'y', across: number, most: number) =>
     softLimit(
-      centre.pan[axis] + (panAmount * across * offset[axis]) / centre.zoom,
+      centre.pan[axis] + (panAmount * across * offset[axis]) / scale,
       -most,
       most,
       LIMIT_KNEE * most,

@@ -36,10 +36,13 @@
  * The panel's camera folder sets the view drifting (`drift.ts`) round the view
  * the user has set, back where it began at the end of each loop. Its `glide`, the
  * default, is one steady aerial shot: round an ellipse laid along the roads at a
- * constant pace, pushing in to half-way round and pulling out again; `wander` is
- * a seeded noise loop. Changing the move eases from one to the other. The lines and plants
- * stay as the user's own zoom has them, so the breathing scales them like a
- * camera and rebuilds none; only new land drifting into view is built.
+ * constant pace while the zoom goes 0.25 → 2 → 1 and back out to close the
+ * loop. Across that range the lines are built for the nearest of a few zooms
+ * (`GLIDE_STAGES`), the next one ahead of need and kept spare until it is
+ * reached, and drawn as wide as the zoom shown calls for. `wander` is a seeded
+ * noise loop round the user's own zoom; its lines and plants stay as that zoom
+ * has them, so its breathing scales them like a camera and rebuilds none.
+ * Changing the move eases from one to the other.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
@@ -49,12 +52,13 @@ import { clamp } from '../../ui';
 import type { Pt } from '../../ui';
 import type { DomainToWorld } from '../nalee';
 import {
-  blendOffsets,
+  blendViews,
   createDrift,
   createGlide,
   DRIFT_DEFAULTS,
   DRIFT_RANGES,
   driftedView,
+  glideStage,
   widestView,
   growthAt,
   loopsPerRun,
@@ -62,7 +66,7 @@ import {
   phaseAfterChange,
   RUN_SECONDS,
 } from './drift';
-import type { DriftMove, DriftOffset, DriftParams, DriftPath } from './drift';
+import type { DriftMove, DriftParams, DriftPath } from './drift';
 import { attachGestures } from './gestures';
 import type { View } from './gestures';
 import { createLand } from './land';
@@ -85,11 +89,12 @@ import {
   LINE_REACH,
   overlap,
   patchesToBuild,
+  patchesToPrepare,
   plotPatches,
   roadPatches,
   yardPatch,
 } from './patches';
-import type { Bounds, FillWorkers, Patch } from './patches';
+import type { Bounds, FillJob, FillWorkers, Patch } from './patches';
 import { fieldsPalette, overlayPalette, yardPlot } from './palette';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -105,8 +110,11 @@ const TILT = 35;
  * the ellipse's long sides and sweeps across it at the ends.
  */
 const GLIDE_AXIS = ((TILT + 90) * Math.PI) / 180;
-/** The widest view built ahead is this far along the drift's path, so land it heads for is ready. */
-const AHEAD_SECONDS = 2;
+/**
+ * The glide builds ahead for where it will be this many seconds on: the land it
+ * heads for, and the lines for the next of `GLIDE_STAGES` before it gets there.
+ */
+const GLIDE_AHEAD_SECONDS = 4;
 /**
  * Spacing of the plan in canvas units: plots, ways and plants are laid out on
  * this lattice, so it sets their size.
@@ -141,17 +149,26 @@ interface Content {
   roads: Patch[];
 }
 
+/** How a scene draws a view, beyond the view itself. */
+interface DrawOptions {
+  /** Zoom whose line widths and plant size are drawn, scaled to the view's zoom; the view's own if left out. */
+  fitZoom?: number;
+  /** Zoom whose lines are built for the view; `fitZoom` if left out. */
+  buildZoom?: number;
+  /** A wider view (the wander's widest) whose lines are built after the view's, at `buildZoom`. */
+  ahead?: View;
+  /** A view soon to be shown, and the zoom its lines will be built for then: built last and kept spare. */
+  prepare?: { view: View; zoom: number };
+}
+
 interface Scene {
   /**
-   * Draws what the view holds, at a growth of 0 to 1, with the lines and plants
-   * `fitZoom` calls for (the view's own zoom if left out), scaled to the view's
-   * zoom as they are. Returns whether all of it, and the land around it, has the
-   * lines it should. `ahead`, a wider view (the drift's widest), has its lines
-   * built after those, so a zoom out finds them ready.
+   * Draws what the view holds, at a growth of 0 to 1. Returns whether all of it,
+   * and the land around it, has the lines it should.
    */
-  draw(growth: number, view: View, fitZoom?: number, ahead?: View): boolean;
-  /** Builds all that shows before returning. */
-  finish(view: View, fitZoom?: number): void;
+  draw(growth: number, view: View, options?: DrawOptions): boolean;
+  /** Builds all that shows, at `buildZoom` (the view's own if left out), before returning. */
+  finish(view: View, buildZoom?: number): void;
 }
 
 /**
@@ -285,28 +302,41 @@ function createScene(
       h: height / view.zoom + 2 * margin,
     });
   };
-  /** What needs new lines for this zoom, from the middle of the view out. Hidden roads wait. */
-  const toBuild = ({ plots, roads }: Content, { pan }: View, zoom: number) => {
+  /** Nearest the middle of the view first. */
+  const byDistance = <T>(items: T[], patchOf: (item: T) => Patch, { pan }: View) => {
     const [middleX, middleY] = [width / 2 + pan.x, height / 2 + pan.y];
-    const shown = layers.roads ? [...plots, ...roads] : plots;
-    return patchesToBuild(shown, lineFit(zoom).spacing)
-      .map((patch) => {
-        const { x, y, w, h } = patch.bounds;
-        return { patch, distance: Math.hypot(x + w / 2 - middleX, y + h / 2 - middleY) };
+    return items
+      .map((item) => {
+        const { x, y, w, h } = patchOf(item).bounds;
+        return { item, distance: Math.hypot(x + w / 2 - middleX, y + h / 2 - middleY) };
       })
       .sort((a, b) => a.distance - b.distance)
-      .map(({ patch }) => patch);
+      .map(({ item }) => item);
   };
+  const shownPatches = ({ plots, roads }: Content) => (layers.roads ? [...plots, ...roads] : plots);
+  /** What needs new lines for this zoom, from the middle of the view out. Hidden roads wait. */
+  const toBuild = (content: Content, view: View, zoom: number) =>
+    byDistance(patchesToBuild(shownPatches(content), lineFit(zoom).spacing), (p) => p, view);
+  /** What has no lines kept for a zoom it will soon be drawn at, from the middle out. */
+  const toPrepare = (content: Content, view: View, zoom: number): FillJob[] =>
+    byDistance(
+      patchesToPrepare(shownPatches(content), lineFit(zoom).spacing),
+      ({ patch }) => patch,
+      view,
+    );
 
   return {
-    draw: (growth, view, fitZoom = view.zoom, ahead) => {
+    draw: (growth, view, { fitZoom = view.zoom, buildZoom = fitZoom, ahead, prepare } = {}) => {
       const shown = inView(view);
       const missing = [
-        ...toBuild(shown, view, fitZoom),
-        ...toBuild(inView(view, READY_MARGIN), view, fitZoom),
-        ...(ahead ? toBuild(inView(ahead, READY_MARGIN), view, fitZoom) : []),
+        ...toBuild(shown, view, buildZoom),
+        ...toBuild(inView(view, READY_MARGIN), view, buildZoom),
+        ...(ahead ? toBuild(inView(ahead, READY_MARGIN), view, buildZoom) : []),
       ];
-      workers.want(missing);
+      const prepared = prepare
+        ? toPrepare(inView(prepare.view, READY_MARGIN), prepare.view, prepare.zoom)
+        : [];
+      workers.want(missing, prepared);
 
       context.fillStyle = fieldPalette.ground;
       context.fillRect(0, 0, width, height);
@@ -318,7 +348,7 @@ function createScene(
       context.restore();
       return missing.length === 0;
     },
-    finish: (view, fitZoom = view.zoom) => buildNow(toBuild(inView(view), view, fitZoom)),
+    finish: (view, buildZoom = view.zoom) => buildNow(toBuild(inView(view), view, buildZoom)),
   };
 }
 
@@ -342,9 +372,9 @@ export const sketch = (props: SketchProps) => {
   let playheadNow = 0;
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
   let settled = false;
-  /** A change of move under way: the offset it eases from, and the playhead it started at. */
+  /** A change of move under way: the view it eases from, and the playhead it started at. */
   interface MoveBlend {
-    from: (playhead: number) => DriftOffset;
+    from: (playhead: number) => View;
     startedAt: number;
   }
   /** The move drawn, which `drift.move` may have just left, and any easing from the last. */
@@ -355,14 +385,8 @@ export const sketch = (props: SketchProps) => {
     const turn = playhead - startedAt;
     return ((turn - Math.floor(turn)) * RUN_SECONDS) / MOVE_BLEND_SECONDS;
   };
-  /** The drift's offset for a move, eased in from `easing`'s if one is under way. */
-  const offsetOf =
-    (move: DriftMove, easing: MoveBlend | null) =>
-    (playhead: number): DriftOffset => {
-      const to = driftPaths[move](playhead, driftLoops, driftPhase);
-      return easing ? blendOffsets(easing.from(playhead), to, blendShare(easing, playhead)) : to;
-    };
-  const driftAt = (playhead: number) => offsetOf(shownMove, blend)(playhead);
+  const offsetAt = (move: DriftMove, playhead: number) =>
+    driftPaths[move](playhead, driftLoops, driftPhase);
 
   /** Has the loop draw again, or draws at once if it is paused. */
   const redraw = () => {
@@ -376,23 +400,44 @@ export const sketch = (props: SketchProps) => {
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
   const driftLimits = { size: { x: width, y: height }, reach, zoomRange: ZOOM };
-  /** The view drawn at a playhead: the user's own, or with the drift on, wandering round it. */
+  /** The view a move shows round the user's, eased in from `easing`'s if one is under way. */
+  const viewOf =
+    (move: DriftMove, easing: MoveBlend | null) =>
+    (playhead: number): View => {
+      const to = driftedView(view, offsetAt(move, playhead), drift, driftLimits);
+      return easing ? blendViews(easing.from(playhead), to, blendShare(easing, playhead)) : to;
+    };
+  /** The view drawn at a playhead: the user's own, or with the drift on, moving round it. */
   const shownView = (playhead: number): View =>
-    drift.drift
-      ? driftedView(view, driftAt(playhead), drift, driftLimits)
-      : view;
-  /** With the drift on, the widest it can show a little way ahead on its path, built ahead. */
-  const aheadView = (playhead: number): View | undefined =>
-    drift.drift
-      ? widestView(view, driftAt(playhead + AHEAD_SECONDS / RUN_SECONDS), drift, driftLimits)
-      : undefined;
+    drift.drift ? viewOf(shownMove, blend)(playhead) : view;
+  /**
+   * Whether the lines follow the zoom shown, built in stages: in the glide, and
+   * while easing to or from it, as its zoom is its own. Otherwise they keep to
+   * the user's zoom and the drift scales them like a camera.
+   */
+  const staged = () => shownMove === 'glide' || blend !== null;
+  /** How the drift's frame at `playhead`, showing `shown`, is drawn and what is built ahead. */
+  const driftDraw = (playhead: number, shown: View): DrawOptions => {
+    if (!staged()) {
+      return {
+        fitZoom: view.zoom,
+        ahead: widestView(view, offsetAt(shownMove, playhead), drift, driftLimits),
+      };
+    }
+    const buildZoom = glideStage(shown.zoom);
+    const soon = shownView(playhead + GLIDE_AHEAD_SECONDS / RUN_SECONDS);
+    const soonZoom = glideStage(soon.zoom);
+    return soonZoom === buildZoom
+      ? { fitZoom: shown.zoom, buildZoom, ahead: soon }
+      : { fitZoom: shown.zoom, buildZoom, prepare: { view: soon, zoom: soonZoom } };
+  };
   /**
    * A new loop length carries on from where the drift is, with no jump, and still
    * closes the run; a new move eases over from the old one.
    */
   const onCamera = () => {
     if (drift.move !== shownMove) {
-      blend = { from: offsetOf(shownMove, blend), startedAt: playheadNow };
+      blend = { from: viewOf(shownMove, blend), startedAt: playheadNow };
       shownMove = drift.move;
     }
     const loops = loopsPerRun(drift.loopSeconds);
@@ -451,7 +496,7 @@ export const sketch = (props: SketchProps) => {
       onPan: redraw,
       onReset: () => viewTo({ pan: { x: 0, y: 0 }, zoom: 1 }),
     },
-    camera: { params: drift, ...DRIFT_RANGES, onChange: onCamera },
+    camera: { params: drift, ...DRIFT_RANGES, ownZoom: ['glide'], onChange: onCamera },
   });
 
   const detachGestures = attachGestures(canvas, {
@@ -478,8 +523,9 @@ export const sketch = (props: SketchProps) => {
   // part-grown export about two seconds later.
   import.meta.hot?.on('mcp:export', () => {
     const shown = shownView(playheadNow);
-    scene.finish(shown, view.zoom);
-    scene.draw(1, shown, view.zoom);
+    const options = drift.drift ? driftDraw(playheadNow, shown) : {};
+    scene.finish(shown, options.buildZoom ?? options.fitZoom ?? view.zoom);
+    scene.draw(1, shown, options);
     props.exportFrame();
   });
 
@@ -489,9 +535,8 @@ export const sketch = (props: SketchProps) => {
     if (params.animate || drift.drift) {
       // The grow-in takes `GROWN_SECONDS` of the 120 s run, then holds.
       const growth = params.animate ? growthAt(playhead) : 1;
-      // Lines and plants for the user's zoom: the drift's breathing scales them like
-      // a camera, and rebuilds none.
-      scene.draw(growth, shownView(playhead), view.zoom, aheadView(playhead));
+      const shown = shownView(playhead);
+      scene.draw(growth, shown, drift.drift ? driftDraw(playhead, shown) : {});
     } else if (!settled) {
       settled = scene.draw(1, view);
     }
