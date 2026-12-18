@@ -5,14 +5,25 @@
  *
  * Plants are round dots by default. With `plants: 'blocks'` they are stacks of
  * cubes instead (`voxels.ts`), drawn in whole device pixels so they stay crisp
- * at any zoom and while the view moves.
+ * at any zoom and while the view moves. Given plots to stand on (`hay`), blocks
+ * also bring hay mounds: low domes of straw near a corner or edge of some plots.
  */
 import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
-import type { DomainToWorld } from '../nalee';
-import type { FieldLayout, Planting, Way, WayKind } from './layout';
+import type { Coord, DomainToWorld } from '../nalee';
+import type { FieldLayout, Planting, Plot, Way, WayKind } from './layout';
 import type { OverlayPalette, Tones } from './palette';
-import { EDGE, rasterise, rasteriseShadow, TONES, grownTo, voxelBush, voxelTree } from './voxels';
+import {
+  EDGE,
+  grownTo,
+  rasterise,
+  rasteriseShadow,
+  spriteReach,
+  TONES,
+  voxelBush,
+  voxelMound,
+  voxelTree,
+} from './voxels';
 import type { Sprite, VoxelPlant } from './voxels';
 
 /** How far a way's strip runs on past its ends, in cells, so no seam shows where ways meet. */
@@ -29,6 +40,19 @@ const BLOCK = 1;
 /** Block shapes made per tile and kind; each plant takes one by seed. */
 const SHAPES = { tree: 7, bush: 5 };
 
+/** Share of the plots a mound may stand on (`hay`) that have one, or a pair. */
+export const HAY_SHARE = 1 / 12;
+/** Share of those with a mound that have a pair. */
+const HAY_PAIR = 0.2;
+/** Mound shapes made per tile; each mound takes one by seed. */
+const HAY_SHAPES = 5;
+/** Room left between a mound's reach and its plot's edge, in plan cells. */
+const HAY_INSET = 1;
+/** Room left between a mound's reach and a plant's, and between the footprints of a pair. */
+const HAY_CLEAR = 0.5;
+/** Places tried in a plot before it goes without. */
+const HAY_TRIES = 16;
+
 /** Shares of the growing time: ways run out early, plants come up as the fields beside them fill. */
 const WAY_SPAN = 0.45;
 const LAST_WAY_START = 0.2;
@@ -43,6 +67,8 @@ export interface Overlays {
   laneways: DrawLayer;
   trees: DrawLayer;
   bushes: DrawLayer;
+  /** Draws nothing unless the plants are blocks and plots were given for them. */
+  hayMounds: DrawLayer;
 }
 
 interface OverlayConfig {
@@ -54,6 +80,8 @@ interface OverlayConfig {
   palette: OverlayPalette;
   /** How trees and bushes are drawn: round dots (the default) or blocks. */
   plants?: PlantStyle;
+  /** Plots of the layout hay mounds may stand on. Only block plants bring mounds. */
+  hay?: Plot[];
 }
 
 export type PlantStyle = 'dots' | 'blocks';
@@ -152,39 +180,74 @@ export function createOverlays(config: OverlayConfig): Overlays {
     };
 
   const blocks = style === 'blocks';
+  const nothing: DrawLayer = () => {};
+  const blockLayer = (kind: Planting['kind'], group: Plant[]) => {
+    const { shapes, placed } = blockPlants(kind, group, seed);
+    return drawBlocks(shapes, placed, cell, palette);
+  };
+  const hayLayer = (): DrawLayer => {
+    if (!config.hay?.length) return nothing;
+    const shapes = moundShapes(seed);
+    const mounds = placeMounds({ seed, layout, plots: config.hay, shapes });
+    const placed = mounds.map(
+      ({ x, y, shape }): BlockPlant => ({
+        at: toWorld(x, y),
+        tones: 'hay',
+        delay: PLANT_START + (1 - PLANT_START - PLANT_SPAN) * (y / rows),
+        shape,
+      }),
+    );
+    return drawBlocks(shapes, placed, cell, palette);
+  };
   return {
     roads: drawWays('road'),
     laneways: drawWays('laneway'),
-    trees: blocks ? drawBlocks('tree', trees, cell, palette, seed) : drawPlants(trees),
-    bushes: blocks ? drawBlocks('bush', bushes, cell, palette, seed) : drawPlants(bushes),
+    trees: blocks ? blockLayer('tree', trees) : drawPlants(trees),
+    bushes: blocks ? blockLayer('bush', bushes) : drawPlants(bushes),
+    hayMounds: blocks ? hayLayer() : nothing,
   };
 }
 
-/** A plant as blocks: one of its tile's shapes, in its own tones. */
+/** Something drawn as blocks: one of its tile's shapes, in its own tones. */
 interface BlockPlant {
-  plant: Plant;
+  at: Point;
+  tones: keyof OverlayPalette['blocks'];
+  /** Growth at which it starts to come up. */
+  delay: number;
   shape: number;
 }
 
 /**
- * Draws plants as blocks. The shapes come from their own generator, so the dots
- * and everything else stay as they were; each plant picks one, so a row is not
- * all alike. Sprites are drawn with the transform set aside, at whole device
+ * Trees or bushes as blocks. The shapes come from their own generator, so the
+ * dots and everything else stay as they were; each plant picks one, so a row is
+ * not all alike.
+ */
+function blockPlants(kind: Planting['kind'], group: Plant[], seed: string) {
+  const rng = Random.createRandom(`${seed}-blocks-${kind}`);
+  const shapes = blockShapes(kind, rng);
+  const placed = group.map(
+    ({ at, tones, delay }): BlockPlant => ({
+      at,
+      tones,
+      delay,
+      shape: rng.rangeFloor(0, shapes.length),
+    }),
+  );
+  return { shapes, placed };
+}
+
+/**
+ * Draws blocks. Sprites are drawn with the transform set aside, at whole device
  * pixels, scaled by a whole number of pixels per sprite pixel.
  */
 function drawBlocks(
-  kind: Planting['kind'],
-  group: Plant[],
+  shapes: VoxelPlant[],
+  unsorted: BlockPlant[],
   cell: number,
   palette: OverlayPalette,
-  seed: string,
 ): DrawLayer {
-  const rng = Random.createRandom(`${seed}-blocks-${kind}`);
-  const shapes = blockShapes(kind, rng);
-  const placed: BlockPlant[] = group
-    .map((plant) => ({ plant, shape: rng.rangeFloor(0, shapes.length) }))
-    // Nearer is south and west: it is drawn last, over what stands behind it.
-    .sort((a, b) => a.plant.at[1] - a.plant.at[0] - (b.plant.at[1] - b.plant.at[0]));
+  // Nearer is south and west: it is drawn last, over what stands behind it.
+  const placed = [...unsorted].sort((a, b) => a.at[1] - a.at[0] - (b.at[1] - b.at[0]));
 
   const bodies = new Map<string, SpriteImage>();
   const shadows = new Map<string, SpriteImage>();
@@ -206,8 +269,8 @@ function drawBlocks(
     const unit = blockUnit(cell, m.a, size);
     const { width, height } = context.canvas;
     const standing = placed
-      .map(({ plant, shape }) => {
-        const [x, y] = plant.at;
+      .map((plant) => {
+        const { at: [x, y], shape } = plant;
         const grown = eases.sineOut(progress(growth, plant.delay, PLANT_SPAN));
         return {
           plant,
@@ -266,6 +329,97 @@ export function blockShapes(kind: Planting['kind'], rng: typeof Random): VoxelPl
   return Array.from({ length: SHAPES[kind] }, () =>
     kind === 'tree' ? voxelTree(rng) : voxelBush(rng),
   );
+}
+
+/** A hay mound, at a point of its tile's lattice, as one of the tile's mound shapes. */
+export interface Mound extends Coord {
+  shape: number;
+}
+
+/** The shapes a tile's hay mounds choose from. */
+export const moundShapes = (seed: string): VoxelPlant[] => {
+  const rng = Random.createRandom(`${seed}-hay`);
+  return Array.from({ length: HAY_SHAPES }, () => voxelMound(rng));
+};
+
+interface MoundConfig {
+  seed: string;
+  layout: FieldLayout;
+  /** The plots a mound may stand on. */
+  plots: Plot[];
+  shapes: VoxelPlant[];
+}
+
+/**
+ * Hay mounds for some plots: on about `HAY_SHARE` of them one, now and then a
+ * pair, by chances seeded by the plot's place alone. A mound stands near a
+ * corner or along an edge, its body and shadow `HAY_INSET` inside the plot, and
+ * clear of every tree and bush (at the farthest any of the tile's shapes reach).
+ * A plot with no such place goes without.
+ */
+export function placeMounds({ seed, layout, plots, shapes }: MoundConfig): Mound[] {
+  const reachOf = (kind: Planting['kind']) => {
+    const plants = blockShapes(kind, Random.createRandom(`${seed}-blocks-${kind}`));
+    return Math.max(...plants.map(spriteReach));
+  };
+  const plantReach = { tree: reachOf('tree'), bush: reachOf('bush') };
+  const reaches = shapes.map(spriteReach);
+  // The two of a pair stand closer: only their footprints keep apart.
+  const feet = shapes.map(
+    ({ voxels }) => Math.max(...voxels.map(({ i, j }) => Math.hypot(i, j))) + 1,
+  );
+
+  const fits = (plot: Plot, { x, y, shape }: Mound, others: Mound[]) => {
+    const room = reaches[shape] + HAY_INSET;
+    const inside =
+      x - plot.x >= room &&
+      plot.x + plot.w - x >= room &&
+      y - plot.y >= room &&
+      plot.y + plot.h - y >= room;
+    const clear = (other: Coord, reach: number) =>
+      Math.hypot(other.x - x, other.y - y) >= reaches[shape] + reach + HAY_CLEAR;
+    return (
+      inside &&
+      layout.plantings.every((planting) => clear(planting, plantReach[planting.kind])) &&
+      others.every(
+        (other) => Math.hypot(other.x - x, other.y - y) >= feet[shape] + feet[other.shape],
+      )
+    );
+  };
+
+  return plots.flatMap((plot) => {
+    const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/hay`);
+    if (!rng.chance(HAY_SHARE)) return [];
+    const pair = rng.chance(HAY_PAIR);
+    const pickShape = () => rng.rangeFloor(0, shapes.length);
+    for (let attempt = 0; attempt < HAY_TRIES; attempt++) {
+      const shape = pickShape();
+      const room = reaches[shape] + HAY_INSET;
+      // Near a corner, or anywhere along one edge, `room` in from it.
+      const corner = rng.chance(0.5);
+      const [right, bottom] = [rng.chance(0.5), rng.chance(0.5)];
+      const alongX = plot.w >= plot.h;
+      const [nearX, nearY] = [
+        right ? plot.x + plot.w - room : plot.x + room,
+        bottom ? plot.y + plot.h - room : plot.y + room,
+      ];
+      const first: Mound = corner
+        ? { x: nearX, y: nearY, shape }
+        : alongX
+          ? { x: rng.range(plot.x + room, plot.x + plot.w - room), y: nearY, shape }
+          : { x: nearX, y: rng.range(plot.y + room, plot.y + plot.h - room), shape };
+      if (!fits(plot, first, [])) continue;
+      if (!pair) return [first];
+      // The second sits beside the first, along the plot's longer side.
+      const other = pickShape();
+      const step = (feet[shape] + feet[other] + HAY_CLEAR) * (rng.chance(0.5) ? 1 : -1);
+      const second: Mound = alongX
+        ? { x: first.x + step, y: first.y, shape: other }
+        : { x: first.x, y: first.y + step, shape: other };
+      return fits(plot, second, [first]) ? [first, second] : [first];
+    }
+    return [];
+  });
 }
 
 /** A sprite painted once at one canvas pixel per sprite pixel, kept under `key`. */

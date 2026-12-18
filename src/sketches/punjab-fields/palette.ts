@@ -67,6 +67,11 @@ const DERIVED = {
   roadEarth: formatHex(interpolate([OK.asphalt, OK.woodgrain], 'oklab')(0.35)),
   /** Dry straw, halfway from Caramel Essence to Woodgrain in OKLab: the pale trees' lit side. */
   straw: formatHex(interpolate([OK.caramelEssence, OK.woodgrain], 'oklab')(0.5)),
+  /**
+   * Hay, halfway from Vinaigrette to Caramel Essence in OKLab: the mounds' tops.
+   * Vinaigrette itself read as white in the export.
+   */
+  hay: formatHex(interpolate([OK.vinaigrette, OK.caramelEssence], 'oklab')(0.5)),
 };
 
 export interface PlotColors {
@@ -240,6 +245,8 @@ export interface BlockTones {
   straw: Tones;
   bush: Tones;
   trunk: Tones;
+  /** Hay mounds: paler than the straw trees, still clearly not white. */
+  hay: Tones;
 }
 
 export const overlayPalette: OverlayPalette = {
@@ -255,5 +262,6 @@ export const overlayPalette: OverlayPalette = {
     straw: { top: OK.caramelEssence, lit: DERIVED.straw, shade: OK.woodgrain },
     bush: { top: OK.rosemarried, lit: OK.lusciousLemongrass, shade: OK.overgrownTemple },
     trunk: { top: OK.caramelEssence, lit: OK.woodgrain, shade: DERIVED.roadEarth },
+    hay: { top: DERIVED.hay, lit: OK.caramelEssence, shade: OK.creamedCaramel },
   },
 };

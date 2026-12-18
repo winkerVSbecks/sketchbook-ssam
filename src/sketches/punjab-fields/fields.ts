@@ -19,7 +19,9 @@
  * Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
- * stacks of cubes (`voxels.ts`); `LAYERS` turns each off.
+ * stacks of cubes (`voxels.ts`), and on about one plain green or earth plot in
+ * twelve a low dome of hay, or a pair, near a corner or an edge; `LAYERS` turns
+ * each off.
  * `panel.ts` changes the seed, turns the grow-in on and off, and zooms and moves
  * the view; `gestures.ts` does so from the canvas. `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
@@ -43,6 +45,7 @@ import {
   buildNow,
   createFillWorkers,
   drawPatch,
+  isPlainGround,
   LINE_REACH,
   overlap,
   patchesToBuild,
@@ -79,6 +82,7 @@ const LAYERS = {
   roads: true,
   laneways: true,
   bushes: true,
+  hayMounds: true,
   trees: true,
 };
 
@@ -139,6 +143,9 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
         cell: PLAN_CELL,
         palette: overlayPalette,
         plants: 'blocks',
+        hay: LAYERS.hayMounds
+          ? tile.layout.plots.filter((plot) => isPlainGround(plot, tile.seed, fieldPalette))
+          : undefined,
       }),
     };
     sceneTiles.set(tile, scene);
@@ -183,6 +190,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
     roads.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
     plots.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
     drawOverlay('bushes');
+    drawOverlay('hayMounds');
     drawOverlay('trees');
   };
 

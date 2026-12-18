@@ -92,6 +92,61 @@ export function voxelBush(rng: typeof Random): VoxelPlant {
 }
 
 /**
+ * A hay mound: a low dome of straw straight off the ground, two levels high and
+ * wider than that. Most are round; some are drawn out one way into a ridge. Its blocks are `leaf`, the material that takes the
+ * plant's own tones, which for a mound are the straw ones.
+ */
+export function voxelMound(rng: typeof Random): VoxelPlant {
+  const shape = rng.pick(['round', 'round', 'long']) as 'round' | 'long';
+  const r = rng.range(1.5, 1.85);
+  const across = rng.chance(0.5);
+  const [long, short] = [r * 1.2, r * 0.75];
+  const [rx, ry] = { round: [r, r], long: across ? [long, short] : [short, long] }[shape];
+  const reach = Math.ceil(Math.max(rx, ry));
+  const base = new Set<string>();
+  for (let j = -reach; j <= reach; j++) {
+    for (let i = -reach; i <= reach; i++) {
+      const d = Math.hypot(i / rx, j / ry);
+      // Only the rim is ever nicked, and rarely, so the dome stays whole.
+      if (d <= 1.15 && !(d > 0.9 && rng.chance(0.15))) base.add(`${i},${j}`);
+    }
+  }
+  const voxels: Voxel[] = [...base].map((key) => {
+    const [i, j] = key.split(',').map(Number);
+    return { i, j, k: 0, material: 'leaf' };
+  });
+  // The cap is the base less its rim: every block with all four sides covered.
+  const covered = ({ i, j }: Voxel) =>
+    [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ].every(([di, dj]) => base.has(`${i + di},${j + dj}`));
+  const cap = voxels.filter(covered).map((voxel): Voxel => ({ ...voxel, k: 1 }));
+  return plantOf([...voxels, ...cap]);
+}
+
+/**
+ * How far a plant's body or shadow reaches from its foot, in any direction, in
+ * blocks: the radius of the smallest circle round the foot that holds both.
+ */
+export function spriteReach({ voxels }: VoxelPlant): number {
+  let reach = 0;
+  [rasterise(voxels), rasteriseShadow(voxels)].forEach(({ width, left, top, pixels }) =>
+    pixels.forEach((tone, index) => {
+      if (tone === 0) return;
+      const [x, y] = [left + (index % width), top + Math.floor(index / width)];
+      // The pixel's farthest corner from the foot.
+      const dx = Math.max(Math.abs(x), Math.abs(x + 1));
+      const dy = Math.max(Math.abs(y), Math.abs(y + 1));
+      reach = Math.max(reach, Math.hypot(dx, dy) / EDGE);
+    }),
+  );
+  return reach;
+}
+
+/**
  * Leaf blocks inside an ellipsoid of `radius` blocks across and `levels` high,
  * starting `base` levels up. Some edge blocks are knocked off, so no two match;
  * the middle column always stays, so nothing floats.

@@ -1,7 +1,8 @@
 /**
  * Node smoke test for the pure logic of `src/sketches/punjab-fields/`, no canvas
  * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
- * `land.ts`, which sets many side by side, `voxels.ts`, the block trees and bushes,
+ * `land.ts`, which sets many side by side, `voxels.ts`, the block trees, bushes and hay mounds
+ * (placed by `overlays.ts`),
  * and `fills.ts`, the Nalee lines of
  * each plot and road (with the canola field's blossoms, the speckled field's flecks, the patchy field's tints, the edge strips, and which plots
  * `patches.ts` gives them), and `gestures.ts`, which moves the view (on a stand-in canvas).
@@ -10,6 +11,7 @@
 import assert from 'node:assert/strict';
 
 import Random from 'canvas-sketch-util/random';
+import { formatHex, oklch } from 'culori';
 
 import { clipDomain, makeDomain } from '../src/sketches/nalee/domain';
 import {
@@ -37,11 +39,19 @@ import type {
   WayKind,
 } from '../src/sketches/punjab-fields/layout';
 import { lineFit, plantSize, ZOOM } from '../src/sketches/punjab-fields/zoom';
-import { blockShapes, blockUnit } from '../src/sketches/punjab-fields/overlays';
+import {
+  blockShapes,
+  blockUnit,
+  HAY_SHARE,
+  moundShapes,
+  placeMounds,
+} from '../src/sketches/punjab-fields/overlays';
+import type { Mound } from '../src/sketches/punjab-fields/overlays';
 import {
   fieldPalette,
   fieldsPalette,
   canolaFieldPalette,
+  overlayPalette,
   canolaPlot,
   edgeStrip,
   patchyPlot,
@@ -51,6 +61,7 @@ import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
 import {
   CANOLA_SHARE,
   EDGE_SHARE,
+  isPlainGround,
   PATCHY_SHARE,
   plotPatches,
   SPECKLED_SHARE,
@@ -61,6 +72,7 @@ import {
   grownTo,
   rasterise,
   rasteriseShadow,
+  spriteReach,
   TONES,
 } from '../src/sketches/punjab-fields/voxels';
 import type { VoxelPlant } from '../src/sketches/punjab-fields/voxels';
@@ -1551,6 +1563,146 @@ test('block plants: a tree shows the top, lit and shaded tone of its leaves', ()
     const tone = 1 + TONES.findIndex(([material, f]) => material === 'leaf' && f === face);
     assert.ok(shown.has(tone), `leaf ${face} shows`);
   });
+});
+
+// --- Hay mounds (voxels.ts, overlays.ts) ---
+
+/** The default seed's land, about as far as the view pans, with each tile's mounds. */
+const hayTiles = createLand({ seed: 'punjab', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+  .tilesIn({ x: -2 * COLS, y: -2 * ROWS, w: 5 * COLS, h: 5 * ROWS })
+  .map((tile) => {
+    const ground = tile.layout.plots.filter((plot) =>
+      isPlainGround(plot, tile.seed, fieldsPalette()),
+    );
+    const shapes = moundShapes(tile.seed);
+    const mounds = placeMounds({ seed: tile.seed, layout: tile.layout, plots: ground, shapes });
+    return { tile, ground, shapes, mounds };
+  });
+const holder = (plots: Plot[], { x, y }: Mound) => plots.find((plot) => strictlyInside(plot, x, y));
+
+test('hay mounds: the same seed and plots give the same mounds, and each plot its own', () => {
+  hayTiles.slice(0, 8).forEach(({ tile, ground, shapes, mounds }) => {
+    const again = placeMounds({
+      seed: tile.seed,
+      layout: tile.layout,
+      plots: ground,
+      shapes: moundShapes(tile.seed),
+    });
+    assert.deepEqual(again, mounds);
+    assert.deepEqual(moundShapes(tile.seed).map(signature), shapes.map(signature));
+    // A plot's mounds do not hang on the plots before it: alone it gets the same.
+    ground.forEach((plot) => {
+      const alone = placeMounds({ seed: tile.seed, layout: tile.layout, plots: [plot], shapes });
+      assert.deepEqual(
+        alone,
+        mounds.filter((mound) => holder([plot], mound)),
+      );
+    });
+  });
+});
+
+test('hay mounds stand inside their plot, clear of its edges, the ways and every plant', () => {
+  let count = 0;
+  hayTiles.forEach(({ tile, ground, shapes, mounds }) => {
+    const plantReach = {
+      tree: Math.max(...shapesOf('tree', tile.seed).map(spriteReach)),
+      bush: Math.max(...shapesOf('bush', tile.seed).map(spriteReach)),
+    };
+    mounds.forEach((mound) => {
+      count++;
+      const plot = holder(ground, mound);
+      assert.ok(plot, `${tile.seed}: a mound off its plots`);
+      // Body and shadow, as a circle round the foot, a cell or more inside the plot.
+      const reach = spriteReach(shapes[mound.shape]) + 1;
+      const { x, y } = mound;
+      assert.ok(x - plot.x >= reach && plot.x + plot.w - x >= reach, `${tile.seed} x`);
+      assert.ok(y - plot.y >= reach && plot.y + plot.h - y >= reach, `${tile.seed} y`);
+      tile.layout.ways.forEach((way) =>
+        assert.ok(!overlaps(way, { x: x - reach, y: y - reach, w: 2 * reach, h: 2 * reach })),
+      );
+      tile.layout.plantings.forEach((planting) => {
+        const apart = Math.hypot(planting.x - x, planting.y - y);
+        assert.ok(apart > reach - 1 + plantReach[planting.kind], `${tile.seed}: under a plant`);
+      });
+      // Near a corner or an edge: no farther in than the widest mound's reach and a cell (a
+      // pair's second keeps the first one's line).
+      const nearest = Math.min(x - plot.x, plot.x + plot.w - x, y - plot.y, plot.y + plot.h - y);
+      const widest = Math.max(...shapes.map(spriteReach)) + 1;
+      assert.ok(nearest <= widest + 0.01, `${tile.seed}: in the middle of the plot`);
+    });
+    // The two of a pair do not stand on each other.
+    mounds.forEach((a, i) =>
+      mounds.slice(i + 1).forEach((b) => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 3)),
+    );
+  });
+  assert.ok(count > 50, `${count} mounds`);
+});
+
+test('hay mounds stand only on plain green and earth plots, never canola, speckled or patchy', () => {
+  const kinds = new Set<string>();
+  hayTiles.forEach(({ tile, mounds }) => {
+    const patches = plotPatches(tile, lattice.toWorld, fieldsPalette());
+    mounds.forEach((mound) => {
+      const plot = holder(tile.layout.plots, mound)!;
+      const patch = patches[tile.layout.plots.indexOf(plot)];
+      assert.ok(plot.kind === 'green' || plot.kind === 'earth', plot.kind);
+      kinds.add(plot.kind);
+      [canolaPlot, speckledPlot, patchyPlot].forEach((textured) =>
+        assert.notEqual(patch.underlay, textured.underlay),
+      );
+    });
+  });
+  assert.deepEqual([...kinds].sort(), ['earth', 'green']);
+});
+
+test('hay mounds: about HAY_SHARE of the plots they may stand on have them, a few a pair', () => {
+  const ground = sum(hayTiles.map(({ ground }) => ground.length));
+  const held = sum(
+    hayTiles.map(
+      ({ ground, mounds }) => new Set(mounds.map((mound) => holder(ground, mound))).size,
+    ),
+  );
+  const mounds = sum(hayTiles.map(({ mounds }) => mounds.length));
+  const share = held / ground;
+  assert.ok(share > HAY_SHARE * 0.75 && share < HAY_SHARE * 1.25, `${held} of ${ground}`);
+  assert.ok(mounds > held && mounds < held * 1.4, `${mounds} mounds on ${held} plots`);
+});
+
+test('hay mounds: low domes, wider than tall, lower than every tree and smaller than a crown', () => {
+  const trees = SEEDS.flatMap((seed) => shapesOf('tree', seed));
+  const mounds = SEEDS.flatMap((seed) => moundShapes(seed));
+  const shortestTree = Math.min(...trees.map(({ height }) => height));
+  const footprint = ({ voxels }: VoxelPlant, level: (k: number) => boolean) =>
+    new Set(voxels.filter(({ k }) => level(k)).map(({ i, j }) => `${i},${j}`)).size;
+  const crowns = trees.map((tree) => {
+    const levels = new Set(tree.voxels.filter((v) => v.material === 'leaf').map(({ k }) => k));
+    return Math.max(...[...levels].map((k) => footprint(tree, (l) => l === k)));
+  });
+  mounds.forEach((mound) => {
+    assert.ok(mound.height < shortestTree, `mound ${mound.height} vs tree ${shortestTree}`);
+    const across = Math.max(...mound.voxels.map(({ i, j }) => Math.max(i, j))) * 2 + 1;
+    assert.ok(across > mound.height, 'wider than tall');
+    // A dome: each level sits within the one below.
+    const below = new Set(mound.voxels.map(({ i, j, k }) => `${i},${j},${k}`));
+    mound.voxels.forEach(({ i, j, k }) => k === 0 || assert.ok(below.has(`${i},${j},${k - 1}`)));
+    assert.ok(footprint(mound, (k) => k === 1) < footprint(mound, (k) => k === 0));
+  });
+  // About two thirds of a crown's widest level.
+  const ratio = mean(mounds.map((m) => footprint(m, () => true))) / mean(crowns);
+  console.log(`    mound footprint ${ratio.toFixed(2)} of a crown`);
+  assert.ok(ratio > 0.5 && ratio < 0.8, `footprint ${ratio.toFixed(2)} of a crown`);
+});
+
+test('hay tones: paler than the straw trees, clearly not white', () => {
+  const { hay, straw } = overlayPalette.blocks;
+  (['top', 'lit', 'shade'] as const).forEach((face) => {
+    const { l, c } = oklch(hay[face])!;
+    // Creamed Caramel, the shade, is a dusty colour: only the lighter faces need the chroma.
+    assert.ok(l < 0.9 && (face === 'shade' || c > 0.04), `${face} ${hay[face]} is too near white`);
+    assert.ok(l > oklch(straw[face])!.l, `${face} ${hay[face]} not paler than ${straw[face]}`);
+  });
+  assert.equal(formatHex(hay.lit), '#dfb269');
+  assert.equal(formatHex(hay.shade), '#b69993');
 });
 
 console.log(`\n${passed} tests passed`);

@@ -210,14 +210,26 @@ function optionsFor(plot: Plot, seed: string, palette: FieldPalette): PlotColors
  * nothing changes. Crop plots drawn in the green colours stay plain.
  */
 function textured(picked: PlotColors, plot: Plot, seed: string, palette: FieldPalette) {
-  if (plot.kind !== 'green') return picked;
+  return plot.kind === 'green' ? (textureOf(plot, seed, palette) ?? picked) : picked;
+}
+
+/** The speckled or patchy colours a green plot takes, if any. */
+function textureOf(plot: Plot, seed: string, palette: FieldPalette): PlotColors | undefined {
   const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/texture`);
   // Both are drawn every time, so either palette entry leaves the other's plots alone.
   const [speckled, patchy] = [rng.chance(SPECKLED_SHARE), rng.chance(PATCHY_SHARE)];
   if (speckled && palette.speckled) return palette.speckled;
   if (patchy && palette.patchy) return palette.patchy;
-  return picked;
+  return undefined;
 }
+
+/**
+ * Whether a plot is plain ground: an earth plot, or a green one that is neither
+ * speckled nor patchy. Crop plots never are, canola or not. Hay mounds stand
+ * only on these.
+ */
+export const isPlainGround = (plot: Plot, seed: string, palette: FieldPalette) =>
+  plot.kind === 'earth' || (plot.kind === 'green' && !textureOf(plot, seed, palette));
 
 /**
  * Gives some plain green plots, by a chance seeded by the plot's place alone, a
