@@ -7,12 +7,11 @@
  * place, so it looks the same however it came into view. Under its lines each
  * plot is solid in a deeper shade of their colour, so bare dirt shows only in the
  * bunds and along the ways. Some crop plots are canola fields: yellow lines on
- * dark olive, thick with square blossoms (`canolaFieldPalette`); the panel
- * switches them to Varun's second colouring, B. About one green plot in six is
- * speckled: mottled with flecks, thick in places and thin in others; about one
- * plain green plot in eight is patchy, its lines lighter (or darker) in a
- * rectangle or two. Roads are
- * filled too, by finer lines that keep turning. Laneways are too narrow.
+ * dark olive, thick with square blossoms (`canolaFieldPalette`). About one green
+ * plot in six is speckled: mottled with flecks, thick in places and thin in
+ * others; about one plain green plot in eight is patchy, its lines lighter (or
+ * darker) in a rectangle or two. Roads are filled too, by finer lines that keep
+ * turning. Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
  * stacks of cubes (`voxels.ts`); `LAYERS` turns each off.
@@ -47,13 +46,10 @@ import {
 } from './patches';
 import type { Bounds, FillWorkers, Patch } from './patches';
 import { fieldsPalette, overlayPalette } from './palette';
-import type { CanolaColouring } from './palette';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
 /** The seed the panel starts from. */
 const SEED = 'punjab';
-/** The canola colouring the panel starts with: Varun's A or B. */
-const CANOLA: CanolaColouring = 'A';
 /** Where the panel's switch starts: true grows the picture in, false shows it finished at once. */
 const ANIMATE = false;
 /** Angle of the whole patchwork, in degrees. */
@@ -110,14 +106,9 @@ interface Scene {
   finish(view: View): void;
 }
 
-function createScene(
-  props: SketchProps,
-  seed: string,
-  workers: FillWorkers,
-  canola: CanolaColouring,
-): Scene {
+function createScene(props: SketchProps, seed: string, workers: FillWorkers): Scene {
   const { context, width, height, pixelRatio } = props;
-  const fieldPalette = fieldsPalette(canola);
+  const fieldPalette = fieldsPalette();
 
   const tilt = (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
@@ -241,7 +232,6 @@ function createScene(
 export const sketch = (props: SketchProps) => {
   const { wrap, canvas, width, height } = props;
   const params: PanelParams = { seed: SEED, animate: ANIMATE };
-  const colouring = { canola: CANOLA };
   const pan: Pt = { x: 0, y: 0 };
   const view: View = { pan, zoom: 1 };
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
@@ -254,7 +244,7 @@ export const sketch = (props: SketchProps) => {
   };
 
   const workers = createFillWorkers(redraw);
-  let scene = createScene(props, params.seed, workers, colouring.canola);
+  let scene = createScene(props, params.seed, workers);
   scene.finish(view);
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
@@ -287,17 +277,8 @@ export const sketch = (props: SketchProps) => {
     params,
     onSeed: () => {
       panTo({ x: 0, y: 0 });
-      scene = createScene(props, params.seed, workers, colouring.canola);
+      scene = createScene(props, params.seed, workers);
       restart();
-    },
-    // Only the canola plots change colour; the view stays where it is.
-    canola: {
-      params: colouring,
-      onChange: () => {
-        scene = createScene(props, params.seed, workers, colouring.canola);
-        scene.finish(view);
-        restart();
-      },
     },
     onAnimate: restart,
     zoom: { view, ...ZOOM, onZoom: redraw },

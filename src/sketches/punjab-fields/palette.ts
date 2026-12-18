@@ -41,27 +41,6 @@ const CANOLA = {
   canolaEarth: '#504813',
 } as const;
 
-/**
- * Varun's named colours (2026-12-18): the second canola colouring, B, uses
- * Quince, Walking on Sunshine, Matcha Mecha and Ficus. The pale blues are sky
- * colours; Fields is seen from above and has no sky, so they go unused.
- */
-const NAMED = {
-  darkSerpent: '#1D371E',
-  ficus: '#345536',
-  jurassicPark: '#3C6840',
-  illuminatiGreen: '#578E6F',
-  matchaMecha: '#99AD70',
-  quince: '#DAD061',
-  walkingOnSunshine: '#EFF59A',
-  // Sky: unused.
-  diamondWhite: '#E7F7FD',
-  freezeUp: '#DAE7F1',
-  snowySummit: '#CBDCEB',
-  winterScene: '#BDCFDE',
-  stormyOceans: '#708596',
-} as const;
-
 // --- Varun's greens for speckled and patchy fields (2026-12-18) ---
 /**
  * Ten named greens: the speckled and patchy plots in Fields use these and no
@@ -144,39 +123,24 @@ export const fieldPalette: FieldPalette = {
   },
 };
 
-/** Varun's two canola colourings, for him to compare. */
-export type CanolaColouring = 'A' | 'B';
-
-/** A canola field, thick with blossoms, in either colouring. */
-export const canolaPlots: Record<CanolaColouring, PlotColors> = {
-  // Main yellow lines and blossoms, gold shade, on dark olive.
-  A: {
-    underlay: CANOLA.canolaEarth,
-    lines: [CANOLA.canola, CANOLA.canolaGold],
-    blossoms: [CANOLA.canola, CANOLA.canola, CANOLA.canolaGold],
-  },
-  // Quince lines and blossoms, Walking on Sunshine highlights, Matcha Mecha shade, on Ficus.
-  B: {
-    underlay: NAMED.ficus,
-    lines: [NAMED.quince, NAMED.matchaMecha],
-    blossoms: [NAMED.quince, NAMED.quince, NAMED.walkingOnSunshine, NAMED.matchaMecha],
-  },
+/** A canola field, thick with blossoms: main yellow lines and blossoms, gold shade, on dark olive. */
+export const canolaPlot: PlotColors = {
+  underlay: CANOLA.canolaEarth,
+  lines: [CANOLA.canola, CANOLA.canolaGold],
+  blossoms: [CANOLA.canola, CANOLA.canola, CANOLA.canolaGold],
 };
-
-/** The default canola field. */
-export const canolaPlot = canolaPlots.A;
 
 /**
  * Fields' own plots: `fieldPalette` with its pale yellow on Caramel Essence crop
  * swapped for a canola field. It keeps its place in the list, so the same
- * plots get it and its share is unchanged, whichever the colouring. Weave and
- * Irrigation read `fieldPalette` itself and stay as they were.
+ * plots get it and its share is unchanged. Weave and Irrigation read
+ * `fieldPalette` itself and stay as they were.
  */
-export const canolaFieldPalette = (colouring: CanolaColouring = 'A'): FieldPalette => ({
+export const canolaFieldPalette = (): FieldPalette => ({
   ...fieldPalette,
   plots: {
     ...fieldPalette.plots,
-    crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? canolaPlots[colouring] : colors)),
+    crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? canolaPlot : colors)),
   },
 });
 
@@ -219,8 +183,8 @@ export const patchyPlot: PlotColors = {
  * Fields' own palette: the canola field (`canolaFieldPalette`) plus the
  * speckled and patchy green plots. Weave and Irrigation read `fieldPalette` itself.
  */
-export const fieldsPalette = (colouring: CanolaColouring = 'A'): FieldPalette => ({
-  ...canolaFieldPalette(colouring),
+export const fieldsPalette = (): FieldPalette => ({
+  ...canolaFieldPalette(),
   speckled: speckledPlot,
   patchy: patchyPlot,
 });

@@ -38,7 +38,6 @@ import {
   fieldsPalette,
   canolaFieldPalette,
   canolaPlot,
-  canolaPlots,
   patchyPlot,
   speckledPlot,
 } from '../src/sketches/punjab-fields/palette';
@@ -875,42 +874,6 @@ test('canola plots exist for the default seed, exactly where the pale crop was',
   });
 });
 
-test('canola B is Quince and Walking on Sunshine with Matcha Mecha on Ficus, no sky blues', () => {
-  const { B } = canolaPlots;
-  const used = new Set([B.underlay, ...B.lines, ...(B.blossoms ?? [])]);
-  assert.deepEqual([...used].sort(), ['#345536', '#99AD70', '#DAD061', '#EFF59A']);
-  assert.equal(B.underlay, '#345536');
-});
-
-/** A spec with its colours left out. */
-const withoutColours = (spec: FillSpec) => {
-  const { colors: _, ...rest } = spec;
-  return { ...rest, blossoms: undefined };
-};
-
-test('the canola switch changes the canola plots only, and leaves every other plot as it was', () => {
-  const [a, b] = (['A', 'B'] as const).map((colouring) =>
-    fieldsPlots(canolaFieldPalette(colouring)),
-  );
-  assert.equal(a.length, b.length);
-  let canolaCount = 0;
-  a.forEach((patch, i) => {
-    const other = b[i];
-    if (isCanola(patch)) {
-      canolaCount++;
-      assert.equal(other.underlay, canolaPlots.B.underlay);
-      assert.notDeepEqual(other.wanted.spec, patch.wanted.spec);
-      // The same place, size and seed: only the colours differ.
-      assert.deepEqual(withoutColours(other.wanted.spec), withoutColours(patch.wanted.spec));
-      return;
-    }
-    assert.equal(other.underlay, patch.underlay);
-    assert.deepEqual(other.wanted.spec, patch.wanted.spec);
-  });
-  assert.ok(canolaCount > 0);
-  assert.equal(b.filter((patch) => patch.underlay === canolaPlots.B.underlay).length, canolaCount);
-});
-
 const canolaSpecs = (spacing: number) =>
   fieldsPlots(canolaFieldPalette())
     .filter(isCanola)
@@ -987,9 +950,7 @@ const fleckCount = ({ blossoms }: Fill) => sum((blossoms ?? []).map(({ opens }) 
 test("the speckled field is Fields only, in Varun's ten greens and nothing else", () => {
   assert.equal(fieldPalette.speckled, undefined);
   assert.equal(canolaFieldPalette().speckled, undefined);
-  (['A', 'B'] as const).forEach((colouring) =>
-    assert.equal(fieldsPalette(colouring).speckled, speckledPlot),
-  );
+  assert.equal(fieldsPalette().speckled, speckledPlot);
   const used = [
     speckledPlot.underlay,
     ...speckledPlot.lines,
@@ -1122,7 +1083,7 @@ const withPatches = fieldsPlots(fieldsPalette());
 test("the patchy field is Fields only, in Varun's ten greens and nothing else", () => {
   assert.equal(fieldPalette.patchy, undefined);
   assert.equal(canolaFieldPalette().patchy, undefined);
-  assert.equal(fieldsPalette('B').patchy, patchyPlot);
+  assert.equal(fieldsPalette().patchy, patchyPlot);
   [patchyPlot.underlay, ...patchyPlot.lines, ...(patchyPlot.tints ?? [])].forEach((color) =>
     assert.ok(TEN_GREENS.includes(color), color),
   );
