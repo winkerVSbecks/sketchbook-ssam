@@ -9,6 +9,9 @@
  *   earth  every other row, joined at alternate ends: a ploughman's path
  *   road   five fine rows of lines that keep turning
  *
+ * A plot whose colours bring blossoms (the marigold field) also has square
+ * blossoms dotted along its lines, about a line's spacing apart.
+ *
  * Everything is measured in plan cells, from the fill's own corner.
  */
 import Random from 'canvas-sketch-util/random';
@@ -28,6 +31,8 @@ interface PlotFillSpec {
   rows: number;
   /** The lines mix these. */
   colors: string[];
+  /** Blossoms along the lines pick from these; none if absent. */
+  blossoms?: string[];
 }
 
 interface RoadFillSpec {
@@ -49,6 +54,15 @@ export interface FillLine {
   length: number;
 }
 
+/** The blossoms of one colour. */
+export interface BlossomGroup {
+  color: string;
+  /** Their middles, as x, y, x, y, ... */
+  points: number[];
+  /** For each, how far along its line it sits, 0 to 1: it opens once the line has grown that far. */
+  opens: number[];
+}
+
 export interface Fill {
   /** Line width as a share of `step`. */
   weight: number;
@@ -56,6 +70,8 @@ export interface Fill {
   step: number;
   /** Grouped by colour. */
   lines: FillLine[];
+  /** Grouped by colour; only on plots whose spec asks for them. */
+  blossoms?: BlossomGroup[];
 }
 
 /** A stretch of road, placed on the plan, with the spec that fills it. */
@@ -95,6 +111,10 @@ const ROAD_NODES_PER_WALKER = 40;
  * with the square of its nodes, and a whole road would be the slowest fill.
  */
 const ROAD_STRETCH = 60;
+/** From one blossom to the next along a line, in steps, picked from this range each time. */
+const BLOSSOM_GAP: [number, number] = [0.55, 1.05];
+/** How far a blossom may sit off its line, either side, in steps: well short of the next line. */
+const BLOSSOM_DRIFT = 0.2;
 /** A plot with fewer rows than this has its furrows centred; with more, half a row does not show. */
 const CENTRED_FURROWS = 10;
 
@@ -110,7 +130,7 @@ export function buildFill(spec: FillSpec): Fill {
   return spec.kind === 'road' ? buildRoad(spec) : buildPlot(spec);
 }
 
-function buildPlot({ kind, w, h, columns, rows, colors }: PlotFillSpec): Fill {
+function buildPlot({ kind, seed, w, h, columns, rows, colors, blossoms }: PlotFillSpec): Fill {
   const area: LatticeRect = { x: 0, y: 0, w: columns, h: rows };
   const inside = clipDomain(makeDomain([area.w, area.h], onLattice), plotPolygon(area));
   const nodes = kind === 'earth' ? furrows(inside, area) : inside;
@@ -132,7 +152,59 @@ function buildPlot({ kind, w, h, columns, rows, colors }: PlotFillSpec): Fill {
     path: kind === 'earth' ? closeBreaks(path, along) : path,
   }));
   const [stepX, stepY] = [w / columns, h / rows];
-  return { weight, step: Math.min(stepX, stepY), lines: toLines(closed, stepX, stepY) };
+  const step = Math.min(stepX, stepY);
+  const lines = toLines(closed, stepX, stepY);
+  if (!blossoms?.length) return { weight, step, lines };
+  return { weight, step, lines, blossoms: blossomsAlong(lines, step, blossoms, `${seed}/blossoms`) };
+}
+
+/**
+ * Dots blossoms along the lines, a little more than every half step to every
+ * step, each nudged a little off its line. They have their own generator, so
+ * the lines are the same with them or without.
+ */
+function blossomsAlong(
+  lines: FillLine[],
+  step: number,
+  colors: string[],
+  seed: string,
+): BlossomGroup[] {
+  const rng = Random.createRandom(seed);
+  const groups = new Map<string, BlossomGroup>(
+    colors.map((color) => [color, { color, points: [], opens: [] }]),
+  );
+  const add = (x: number, y: number, opens: number) => {
+    const group = groups.get(rng.pick(colors))!;
+    const drift = () => rng.range(-BLOSSOM_DRIFT, BLOSSOM_DRIFT) * step;
+    group.points.push(x + drift(), y + drift());
+    group.opens.push(opens);
+  };
+
+  lines.forEach(({ points }) => {
+    const corners = points.length / 2;
+    const segments = Array.from({ length: corners - 1 }, (_, i) =>
+      Math.hypot(points[2 * i + 2] - points[2 * i], points[2 * i + 3] - points[2 * i + 1]),
+    );
+    const length = segments.reduce((a, b) => a + b, 0);
+    if (length === 0) {
+      add(points[0], points[1], 0);
+      return;
+    }
+    // Where along the line the next blossom goes, and the segment that holds it.
+    let at = rng.range(0, BLOSSOM_GAP[1]) * step;
+    let segment = 0;
+    let start = 0;
+    while (at <= length) {
+      while (segment < segments.length - 1 && start + segments[segment] < at) {
+        start += segments[segment++];
+      }
+      const t = segments[segment] === 0 ? 0 : Math.min(1, (at - start) / segments[segment]);
+      const [ax, ay, bx, by] = points.slice(2 * segment, 2 * segment + 4);
+      add(ax + (bx - ax) * t, ay + (by - ay) * t, at / length);
+      at += rng.range(...BLOSSOM_GAP) * step;
+    }
+  });
+  return [...groups.values()].filter(({ points }) => points.length > 0);
 }
 
 function buildRoad({ columns, rows, spacing, colors }: RoadFillSpec): Fill {
@@ -206,6 +278,7 @@ export function plotFillSpec(
   seed: string,
   colors: string[],
   spacing = 1,
+  blossoms?: string[],
 ): FillSpec {
   const steps = (length: number) => Math.max(2, Math.round(length / spacing));
   // Furrows run on every other row, so an even number leaves the same margin on both sides.
@@ -214,7 +287,8 @@ export function plotFillSpec(
       ? 2 * Math.round(steps(length) / 2)
       : steps(length);
   const [columns, rows] = w >= h ? [steps(w), across(h)] : [across(w), steps(h)];
-  return { kind, seed: `${seed}/plot/${x},${y}`, w, h, columns, rows, colors };
+  const spec: PlotFillSpec = { kind, seed: `${seed}/plot/${x},${y}`, w, h, columns, rows, colors };
+  return blossoms ? { ...spec, blossoms } : spec;
 }
 
 interface WalkedPath {

@@ -28,6 +28,19 @@ const OK = {
   blackStallion: '#031114',
 } as const;
 
+/**
+ * Varun's marigold additions (2026-12-18), from OKPalette, unnamed there: only
+ * the marigold field in Fields uses them.
+ */
+const MARIGOLD = {
+  /** Main yellow: the lines and most blossoms. */
+  marigold: '#ECE65A',
+  /** Deeper gold: shade among the blossoms and a second line tone. */
+  marigoldGold: '#AF8C2E',
+  /** Dark olive: the solid beneath the lines. */
+  marigoldEarth: '#504813',
+} as const;
+
 /** Derived: not one of Varun's 18, but mixed from them. */
 const DERIVED = {
   /** Road earth, 35% of the way from Asphalt to Woodgrain in OKLab: #3f2710. */
@@ -39,6 +52,11 @@ export interface PlotColors {
   underlay: string;
   /** The plot's lines mix these. */
   lines: string[];
+  /**
+   * Square blossoms dotted along the lines, each one of these picked evenly, so
+   * a colour given twice is twice as common. Only the marigold field has them.
+   */
+  blossoms?: string[];
 }
 
 export interface FieldPalette {
@@ -68,6 +86,27 @@ export const fieldPalette: FieldPalette = {
       { underlay: OK.creamedCaramel, lines: [OK.magnoliaPetal, OK.vinaigrette] },
       { underlay: OK.woodgrain, lines: [OK.vinaigrette, OK.caramelEssence] },
     ],
+  },
+};
+
+/** A marigold field: Varun's main yellow and gold on his dark olive, thick with blossoms. */
+export const marigoldPlot: PlotColors = {
+  underlay: MARIGOLD.marigoldEarth,
+  lines: [MARIGOLD.marigold, MARIGOLD.marigoldGold],
+  blossoms: [MARIGOLD.marigold, MARIGOLD.marigold, MARIGOLD.marigoldGold],
+};
+
+/**
+ * Fields' own plots: `fieldPalette` with its pale yellow on Caramel Essence crop
+ * swapped for the marigold field. It keeps its place in the list, so the same
+ * plots get it and its share is unchanged. Weave and Irrigation read
+ * `fieldPalette` itself and stay as they were.
+ */
+export const marigoldFieldPalette: FieldPalette = {
+  ...fieldPalette,
+  plots: {
+    ...fieldPalette.plots,
+    crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? marigoldPlot : colors)),
   },
 };
 

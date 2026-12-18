@@ -6,8 +6,9 @@
  * Each plot is filled by its own Nalee system (`fills.ts`), seeded by the plot's
  * place, so it looks the same however it came into view. Under its lines each
  * plot is solid in a deeper shade of their colour, so bare dirt shows only in the
- * bunds and along the ways. Roads are filled too, by finer lines that keep
- * turning. Laneways are too narrow.
+ * bunds and along the ways. Some crop plots are marigold fields: yellow lines on
+ * dark olive, thick with square blossoms (`marigoldFieldPalette`). Roads are
+ * filled too, by finer lines that keep turning. Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
  * stacks of cubes (`voxels.ts`); `LAYERS` turns each off.
@@ -41,7 +42,7 @@ import {
   roadPatches,
 } from './patches';
 import type { Bounds, FillWorkers, Patch } from './patches';
-import { fieldPalette, overlayPalette } from './palette';
+import { marigoldFieldPalette, overlayPalette } from './palette';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
 /** The seed the panel starts from. */
@@ -120,7 +121,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
     if (made) return made;
     const tileToWorld: DomainToWorld = (x, y) => toWorld(tile.x + x, tile.y + y);
     const scene: SceneTile = {
-      plots: plotPatches(tile, toWorld, fieldPalette),
+      plots: plotPatches(tile, toWorld, marigoldFieldPalette),
       roads: LAYERS.roads ? roadPatches(tile, toWorld, overlayPalette) : [],
       overlays: createOverlays({
         seed: tile.seed,
@@ -210,7 +211,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
       const missing = [...toBuild(shown, view), ...toBuild(inView(view, READY_MARGIN), view)];
       workers.want(missing);
 
-      context.fillStyle = fieldPalette.ground;
+      context.fillStyle = marigoldFieldPalette.ground;
       context.fillRect(0, 0, width, height);
       context.save();
       const origin = originOf(view);

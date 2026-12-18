@@ -63,6 +63,10 @@ const PLOT_SPAN = 0.45;
 const UNDERLAY_SPAN = 0.12;
 /** How far a plot's solid colour stays clear of its edge, in plan cells. */
 const UNDERLAY_INSET = 0.5;
+/** A blossom's side against the line width, before it is rounded to whole device pixels. */
+const BLOSSOM_SIZE = 1.5;
+/** No blossom is smaller than this many device pixels across. */
+const BLOSSOM_LEAST = 2;
 const MAX_WORKERS = 4;
 /** How far a patch's lines may reach outside it, in plan cells, at any zoom. */
 export const LINE_REACH = 4;
@@ -95,7 +99,7 @@ export function plotPatches(tile: LandTile, toWorld: DomainToWorld, palette: Fie
     const placed = place(plot, tile, toWorld);
     const fitAt = (spacing: number): PatchFit => ({
       at: placed,
-      spec: plotFillSpec(plot, seed, colors[i].lines, spacing),
+      spec: plotFillSpec(plot, seed, colors[i].lines, spacing, colors[i].blossoms),
     });
     const wanted = fitAt(1);
     // Plots start in a ragged wave down the tile.
@@ -309,8 +313,43 @@ export function drawPatch(
     // lines steps; but never so wide that lines kept from another zoom close up.
     const width = fill.weight * fit.coverage * Math.min(fill.step, spacing);
     context.lineWidth = Math.max(fit.leastWidth, width);
-    drawLines(context, fill, eases.sineInOut(progress(growth, delay, span)));
+    const grown = eases.sineInOut(progress(growth, delay, span));
+    drawLines(context, fill, grown);
+    drawBlossoms(context, fill, context.lineWidth, grown);
   }
+  context.restore();
+}
+
+/**
+ * Draws each blossom whose place on its line has grown in, as a square upright
+ * on the canvas, a whole number of device pixels across and on whole device
+ * pixels, as the block plants are. Expects the context in plan cells.
+ */
+function drawBlossoms(
+  context: CanvasRenderingContext2D,
+  { blossoms }: TracedFill,
+  lineWidth: number,
+  grown: number,
+) {
+  if (!blossoms || grown <= 0) return;
+  const m = context.getTransform();
+  const perCell = Math.hypot(m.a, m.b);
+  const size = Math.max(BLOSSOM_LEAST, Math.round(lineWidth * BLOSSOM_SIZE * perCell));
+  const half = size / 2;
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  blossoms.forEach(({ color, points, opens }) => {
+    context.beginPath();
+    opens.forEach((open, i) => {
+      if (open > grown) return;
+      const [x, y] = [points[2 * i], points[2 * i + 1]];
+      const left = Math.round(m.a * x + m.c * y + m.e - half);
+      const top = Math.round(m.b * x + m.d * y + m.f - half);
+      context.rect(left, top, size, size);
+    });
+    context.fillStyle = color;
+    context.fill();
+  });
   context.restore();
 }
 

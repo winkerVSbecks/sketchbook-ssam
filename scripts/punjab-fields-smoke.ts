@@ -3,7 +3,8 @@
  * needed: `layout.ts`, the seeded patchwork of plots, ways and plantings,
  * `land.ts`, which sets many side by side, `voxels.ts`, the block trees and bushes,
  * and `fills.ts`, the Nalee lines of
- * each plot and road, and `gestures.ts`, which moves the view (on a stand-in canvas).
+ * each plot and road (with the marigold field's blossoms, and which plots
+ * `patches.ts` gives them), and `gestures.ts`, which moves the view (on a stand-in canvas).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -32,6 +33,13 @@ import type {
 } from '../src/sketches/punjab-fields/layout';
 import { lineFit, plantSize, ZOOM } from '../src/sketches/punjab-fields/zoom';
 import { blockShapes, blockUnit } from '../src/sketches/punjab-fields/overlays';
+import {
+  fieldPalette,
+  marigoldFieldPalette,
+  marigoldPlot,
+} from '../src/sketches/punjab-fields/palette';
+import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
+import { plotPatches } from '../src/sketches/punjab-fields/patches';
 import {
   EDGE,
   grownTo,
@@ -804,6 +812,119 @@ test("Safari's pinch zooms about the pointer, but not on top of the fingers' own
   detach();
   finger('move', 1, [100, 100]);
   assert.deepEqual(view(), before);
+});
+
+// --- Marigold field (palette.ts, fills.ts, patches.ts) ---
+
+console.log('marigold field');
+
+/** The pale yellow on Caramel Essence crop that the marigold field replaces in Fields. */
+const PALE_ON_TAN = fieldPalette.plots.crop[1];
+/** Every plot of the land around the start of Fields' default seed, as Fields colours it. */
+const fieldsPlots = (palette: FieldPalette, seed = 'punjab') =>
+  createLand({ seed, cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+    .tilesIn(WIDE)
+    .flatMap((tile) => plotPatches(tile, lattice.toWorld, palette));
+const isMarigold = (patch: { underlay?: string }) => patch.underlay === marigoldPlot.underlay;
+
+test('Weave and Irrigation keep the pale yellow on Caramel Essence crop', () => {
+  assert.deepEqual(PALE_ON_TAN, {
+    underlay: '#DFB269',
+    lines: ['#EEF9A9', '#E4E561'],
+  });
+});
+
+test('Fields never draws the pale yellow on Caramel Essence crop', () => {
+  const crops = marigoldFieldPalette.plots.crop;
+  assert.ok(crops.every(({ underlay }) => underlay !== PALE_ON_TAN.underlay));
+  const patches = fieldsPlots(marigoldFieldPalette);
+  // Its yellow lines still run on another crop's green: it is the pair that goes.
+  assert.ok(patches.some(({ wanted }) => wanted.spec.colors === fieldPalette.plots.crop[2].lines));
+  patches.forEach(({ underlay }) => assert.notEqual(underlay, PALE_ON_TAN.underlay));
+});
+
+test('the marigold field is only new to Fields, in no other colours', () => {
+  const { green, earth, crop } = marigoldFieldPalette.plots;
+  assert.deepEqual([green, earth], [fieldPalette.plots.green, fieldPalette.plots.earth]);
+  assert.deepEqual(crop, [fieldPalette.plots.crop[0], marigoldPlot, fieldPalette.plots.crop[2]]);
+  const used = new Set([
+    marigoldPlot.underlay,
+    ...marigoldPlot.lines,
+    ...(marigoldPlot.blossoms ?? []),
+  ]);
+  assert.deepEqual([...used].sort(), ['#504813', '#AF8C2E', '#ECE65A']);
+});
+
+test('marigold plots exist for the default seed, exactly where the pale crop was', () => {
+  const before = fieldsPlots(fieldPalette);
+  const after = fieldsPlots(marigoldFieldPalette);
+  assert.equal(after.length, before.length);
+  const wasPale = before.map(({ underlay, wanted }) =>
+    underlay === PALE_ON_TAN.underlay && wanted.spec.kind !== 'road'
+      ? wanted.spec.colors === PALE_ON_TAN.lines
+      : false,
+  );
+  const marigold = after.map(isMarigold);
+  assert.ok(marigold.filter(Boolean).length > 0, 'some marigold plots');
+  assert.deepEqual(marigold, wasPale);
+  // Every other plot is coloured as before, and has no blossoms.
+  after.forEach((patch, i) => {
+    if (marigold[i]) return;
+    assert.equal(patch.underlay, before[i].underlay);
+    assert.deepEqual(patch.wanted.spec, before[i].wanted.spec);
+  });
+});
+
+const marigoldSpecs = (spacing: number) =>
+  fieldsPlots(marigoldFieldPalette)
+    .filter(isMarigold)
+    .slice(0, 6)
+    .map((patch) => patch.fitAt(spacing).spec);
+
+test('a marigold plot is thick with blossoms, and the same seed gives the same ones', () => {
+  for (const spec of marigoldSpecs(1)) {
+    const fill = buildFill(spec);
+    const count = sum((fill.blossoms ?? []).map(({ opens }) => opens.length));
+    // About one or more per node the lines pass through.
+    assert.ok(count >= 0.8 * nodesOf(spec, fill).length, `${count} blossoms`);
+    Random.value();
+    assert.deepEqual(buildFill(spec), fill);
+    assert.deepEqual(structuredClone(fill), fill);
+    // The lines are the same as they would be with no blossoms.
+    const { blossoms: _, ...lines } = fill;
+    assert.deepEqual(buildFill({ ...spec, blossoms: undefined }), lines);
+  }
+});
+
+test('blossoms stay inside their plot and open along their line, at any zoom', () => {
+  for (const spacing of FITS) {
+    for (const spec of marigoldSpecs(spacing)) {
+      if (spec.kind === 'road') continue;
+      const fill = buildFill(spec);
+      assert.ok(fill.blossoms && fill.blossoms.length > 0);
+      for (const { points, opens } of fill.blossoms) {
+        assert.equal(points.length, 2 * opens.length);
+        opens.forEach((open) => assert.ok(open >= 0 && open <= 1));
+        // Clear of the edge by a half step, more than a blossom's half width.
+        const margin = fill.step / 2;
+        points.forEach((v, i) => {
+          const side = i % 2 === 0 ? spec.w : spec.h;
+          assert.ok(v > margin && v < side - margin, `${v} in ${side}`);
+        });
+      }
+    }
+  }
+});
+
+test('zoomed out, blossoms are packed closer on the canvas, as the lines are', () => {
+  /** Blossoms of each plot per unit of canvas area, at a zoom. */
+  const density = (zoom: number) =>
+    marigoldSpecs(lineFit(zoom).spacing).map((spec) => {
+      const count = sum((buildFill(spec).blossoms ?? []).map(({ opens }) => opens.length));
+      return count / (spec.kind === 'road' ? 1 : spec.w * spec.h * zoom ** 2);
+    });
+  const [near, far] = [density(1), density(ZOOM.min)];
+  near.forEach((atOne, i) => assert.ok(far[i] > 2 * atOne, `${far[i]} against ${atOne}`));
 });
 
 // --- Block plants (voxels.ts) ---
