@@ -98,6 +98,11 @@ export interface FieldPalette {
   speckled?: PlotColors;
   /** If given, some of the other green plots take this: plain, with a lighter patch or two. */
   patchy?: PlotColors;
+  /**
+   * If given, the crop colours go unused: some crop plots are this instead and
+   * the rest take the green colours, so it is the only bright yellow.
+   */
+  canola?: PlotColors;
 }
 
 export const fieldPalette: FieldPalette = {
@@ -131,18 +136,12 @@ export const canolaPlot: PlotColors = {
 };
 
 /**
- * Fields' own plots: `fieldPalette` with its pale yellow on Caramel Essence crop
- * swapped for a canola field. It keeps its place in the list, so the same
- * plots get it and its share is unchanged. Weave and Irrigation read
- * `fieldPalette` itself and stay as they were.
+ * Fields' own plots: `fieldPalette` with a canola field among the crop plots and
+ * green colours on the rest, so none of the light crop colourings (Yellow Chalk,
+ * Honeysuckle, Juicy Lime lines) shows. Weave and Irrigation read `fieldPalette`
+ * itself, crop colours and all, and stay as they were.
  */
-export const canolaFieldPalette = (): FieldPalette => ({
-  ...fieldPalette,
-  plots: {
-    ...fieldPalette.plots,
-    crop: fieldPalette.plots.crop.map((colors, i) => (i === 1 ? canolaPlot : colors)),
-  },
-});
+export const canolaFieldPalette = (): FieldPalette => ({ ...fieldPalette, canola: canolaPlot });
 
 /**
  * A speckled field: green lines on a deep green, mottled with flecks of lighter

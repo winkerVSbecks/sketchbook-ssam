@@ -71,6 +71,8 @@ const FLECK_SIZE = 1;
 export const SPECKLED_SHARE = 1 / 6;
 /** Share of the other green plots that are patchy, where the palette has a patchy field. */
 export const PATCHY_SHARE = 1 / 8;
+/** Share of crop plots that are canola fields, where the palette has one; the rest are drawn green. */
+export const CANOLA_SHARE = 1 / 3;
 /** No blossom is smaller than this many device pixels across. */
 const BLOSSOM_LEAST = 2;
 const MAX_WORKERS = 4;
@@ -176,7 +178,7 @@ function colorPlots(plots: Plot[], seed: string, palette: FieldPalette): PlotCol
   const rng = Random.createRandom(seed);
   const picked: PlotColors[] = [];
   plots.forEach((plot) => {
-    const options = palette.plots[plot.kind];
+    const options = optionsFor(plot, seed, palette);
     const taken = picked.filter((_, i) => areNeighbours(plot, plots[i]));
     const uses = options.map((option) => taken.filter((other) => other === option).length);
     const fewest = Math.min(...uses);
@@ -186,10 +188,21 @@ function colorPlots(plots: Plot[], seed: string, palette: FieldPalette): PlotCol
 }
 
 /**
+ * The colours a plot may take. Where the palette has a canola field, a crop plot
+ * is one by a chance seeded by its place alone, and otherwise takes the green
+ * colours, kept apart from its green neighbours like any green plot.
+ */
+function optionsFor(plot: Plot, seed: string, palette: FieldPalette): PlotColors[] {
+  if (plot.kind !== 'crop' || !palette.canola) return palette.plots[plot.kind];
+  const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/canola`);
+  return rng.chance(CANOLA_SHARE) ? [palette.canola] : palette.plots.green;
+}
+
+/**
  * Swaps some green plots' colours for the palette's speckled field, and some of
  * the rest for its patchy field, by chances seeded by the plot's place alone, so
  * neither the order nor the other plots matter. Without them in the palette
- * nothing changes.
+ * nothing changes. Crop plots drawn in the green colours stay plain.
  */
 function textured(picked: PlotColors, plot: Plot, seed: string, palette: FieldPalette) {
   if (plot.kind !== 'green') return picked;

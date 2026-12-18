@@ -42,7 +42,13 @@ import {
   speckledPlot,
 } from '../src/sketches/punjab-fields/palette';
 import type { FieldPalette } from '../src/sketches/punjab-fields/palette';
-import { PATCHY_SHARE, plotPatches, SPECKLED_SHARE } from '../src/sketches/punjab-fields/patches';
+import {
+  CANOLA_SHARE,
+  PATCHY_SHARE,
+  plotPatches,
+  SPECKLED_SHARE,
+} from '../src/sketches/punjab-fields/patches';
+import type { Patch } from '../src/sketches/punjab-fields/patches';
 import {
   EDGE,
   grownTo,
@@ -821,57 +827,73 @@ test("Safari's pinch zooms about the pointer, but not on top of the fingers' own
 
 console.log('canola field');
 
-/** The pale yellow on Caramel Essence crop that the canola field replaces in Fields. */
-const PALE_ON_TAN = fieldPalette.plots.crop[1];
 /** Every plot of the land around the start of Fields' default seed, as Fields colours it. */
 const fieldsPlots = (palette: FieldPalette, seed = 'punjab') =>
   createLand({ seed, cols: COLS, rows: ROWS, plantingDensity: 0.06 })
     .tilesIn(WIDE)
     .flatMap((tile) => plotPatches(tile, lattice.toWorld, palette));
 const isCanola = (patch: { underlay?: string }) => patch.underlay === canolaPlot.underlay;
+const isSpeckledOrPatchy = (patch: { underlay?: string }) =>
+  patch.underlay === speckledPlot.underlay || patch.underlay === patchyPlot.underlay;
 
-test('Weave and Irrigation keep the pale yellow on Caramel Essence crop', () => {
-  assert.deepEqual(PALE_ON_TAN, {
-    underlay: '#DFB269',
-    lines: ['#EEF9A9', '#E4E561'],
-  });
+test('Weave and Irrigation keep the three crop colourings that Fields no longer draws', () => {
+  assert.deepEqual(fieldPalette.plots.crop, [
+    { underlay: '#819B48', lines: ['#E4E561', '#B7D570'] },
+    { underlay: '#DFB269', lines: ['#EEF9A9', '#E4E561'] },
+    { underlay: '#819B48', lines: ['#EEF9A9', '#E4E561'] },
+  ]);
 });
 
-test('Fields never draws the pale yellow on Caramel Essence crop', () => {
-  const crops = canolaFieldPalette().plots.crop;
-  assert.ok(crops.every(({ underlay }) => underlay !== PALE_ON_TAN.underlay));
-  const patches = fieldsPlots(canolaFieldPalette());
-  // Its yellow lines still run on another crop's green: it is the pair that goes.
-  assert.ok(patches.some(({ wanted }) => wanted.spec.colors === fieldPalette.plots.crop[2].lines));
-  patches.forEach(({ underlay }) => assert.notEqual(underlay, PALE_ON_TAN.underlay));
+/** The light crop colourings' line colours: Yellow Chalk, Honeysuckle and Juicy Lime. */
+const LIGHT_CROP_LINES = ['#EEF9A9', '#E4E561', '#B7D570'];
+const linesOf = (patch: Patch) =>
+  patch.wanted.spec.kind === 'road' ? [] : patch.wanted.spec.colors;
+const greenLines = new Set(fieldPalette.plots.green.map(({ lines }) => lines));
+const fieldsAll = fieldsPlots(fieldsPalette());
+
+test('no Fields plot has Yellow Chalk, Honeysuckle or Juicy Lime lines, and canola plots exist', () => {
+  fieldsAll.forEach((patch) =>
+    linesOf(patch).forEach((color) => assert.ok(!LIGHT_CROP_LINES.includes(color), color)),
+  );
+  assert.ok(fieldsAll.some(isCanola), 'some canola plots');
 });
 
 test('the canola field is only new to Fields, in no other colours', () => {
-  const { green, earth, crop } = canolaFieldPalette().plots;
-  assert.deepEqual([green, earth], [fieldPalette.plots.green, fieldPalette.plots.earth]);
-  assert.deepEqual(crop, [fieldPalette.plots.crop[0], canolaPlot, fieldPalette.plots.crop[2]]);
+  const palette = canolaFieldPalette();
+  assert.deepEqual(palette.plots, fieldPalette.plots);
+  assert.equal(palette.canola, canolaPlot);
+  assert.equal(fieldPalette.canola, undefined);
   const used = new Set([canolaPlot.underlay, ...canolaPlot.lines, ...(canolaPlot.blossoms ?? [])]);
   assert.deepEqual([...used].sort(), ['#504813', '#AF8C2E', '#ECE65A']);
 });
 
-test('canola plots exist for the default seed, exactly where the pale crop was', () => {
-  const before = fieldsPlots(fieldPalette);
-  const after = fieldsPlots(canolaFieldPalette());
-  assert.equal(after.length, before.length);
-  const wasPale = before.map(({ underlay, wanted }) =>
-    underlay === PALE_ON_TAN.underlay && wanted.spec.kind !== 'road'
-      ? wanted.spec.colors === PALE_ON_TAN.lines
-      : false,
-  );
-  const canola = after.map(isCanola);
-  assert.ok(canola.filter(Boolean).length > 0, 'some canola plots');
-  assert.deepEqual(canola, wasPale);
-  // Every other plot is coloured as before, and has no blossoms.
-  after.forEach((patch, i) => {
-    if (canola[i]) return;
-    assert.equal(patch.underlay, before[i].underlay);
-    assert.deepEqual(patch.wanted.spec, before[i].wanted.spec);
+test('in Fields a crop plot is canola or takes a green colouring; only crop plots are canola', () => {
+  const crops = fieldsAll.filter(({ kind }) => kind === 'crop');
+  assert.ok(crops.length > 50, `${crops.length} crop plots`);
+  crops.forEach((patch) => {
+    if (isCanola(patch)) return;
+    assert.ok(greenLines.has(linesOf(patch)), `${patch.underlay} is a green colouring`);
   });
+  fieldsAll.filter(({ kind }) => kind !== 'crop').forEach((patch) => assert.ok(!isCanola(patch)));
+  // Earth plots are coloured as Weave colours them.
+  const before = fieldsPlots(fieldPalette);
+  fieldsAll.forEach((patch, i) => {
+    if (patch.kind === 'earth') assert.deepEqual(patch.wanted.spec, before[i].wanted.spec);
+  });
+});
+
+test('about CANOLA_SHARE of crop plots are canola for the default seed', () => {
+  const crops = fieldsAll.filter(({ kind }) => kind === 'crop');
+  const share = crops.filter(isCanola).length / crops.length;
+  assert.ok(Math.abs(share - CANOLA_SHARE) < 0.25 * CANOLA_SHARE, `${share}`);
+});
+
+test('crop plots drawn green are never speckled or patchy', () => {
+  fieldsAll
+    .filter(({ kind }) => kind === 'crop')
+    .forEach((patch) => {
+      assert.ok(!isSpeckledOrPatchy(patch), `${patch.x},${patch.y}`);
+    });
 });
 
 const canolaSpecs = (spacing: number) =>
