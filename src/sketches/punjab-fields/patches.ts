@@ -30,10 +30,28 @@ interface PatchFit {
   spec: FillSpec;
 }
 
+/** Lines of one colour, traced as one path. */
+interface ColorPath {
+  color: string;
+  path: Path2D;
+}
+
 /** A fill with its finished lines traced, one path for each colour. */
 interface TracedFill extends Fill, PatchFit {
-  paths: { color: string; path: Path2D }[];
+  paths: ColorPath[];
+  /** The same lines without their tints, where some are tinted. */
+  untintedPaths?: ColorPath[];
 }
+
+/**
+ * The marks a plot may carry over its lines, each of which can be left off:
+ * the canola field's blossoms, the speckled field's flecks with the patchy
+ * field's tinted rectangles, and the edge strips.
+ */
+export type Texture = 'canola' | 'speckles' | 'edges';
+
+/** Which textures are drawn. One left out is drawn. */
+export type TextureSwitches = Partial<Record<Texture, boolean>>;
 
 /** A plot or a stretch of road. Its place is on the whole land's lattice. */
 export interface Patch extends LatticeRect {
@@ -205,11 +223,11 @@ function optionsFor(plot: Plot, seed: string, palette: FieldPalette): PlotColors
  * nothing changes. Crop plots drawn in the green colours stay plain.
  */
 function textured(picked: PlotColors, plot: Plot, seed: string, palette: FieldPalette) {
-  return plot.kind === 'green' ? (textureOf(plot, seed, palette) ?? picked) : picked;
+  return plot.kind === 'green' ? (plotTexture(plot, seed, palette) ?? picked) : picked;
 }
 
 /** The speckled or patchy colours a green plot takes, if any. */
-function textureOf(plot: Plot, seed: string, palette: FieldPalette): PlotColors | undefined {
+function plotTexture(plot: Plot, seed: string, palette: FieldPalette): PlotColors | undefined {
   const rng = Random.createRandom(`${seed}/plot/${plot.x},${plot.y}/texture`);
   // Both are drawn every time, so either palette entry leaves the other's plots alone.
   const [speckled, patchy] = [rng.chance(SPECKLED_SHARE), rng.chance(PATCHY_SHARE)];
@@ -224,7 +242,7 @@ function textureOf(plot: Plot, seed: string, palette: FieldPalette): PlotColors 
  * only on these.
  */
 export const isPlainGround = (plot: Plot, seed: string, palette: FieldPalette) =>
-  plot.kind === 'earth' || (plot.kind === 'green' && !textureOf(plot, seed, palette));
+  plot.kind === 'earth' || (plot.kind === 'green' && !plotTexture(plot, seed, palette));
 
 /**
  * Gives some plain green plots, by a chance seeded by the plot's place alone, a
@@ -354,13 +372,34 @@ export function createFillWorkers(onFill: () => void): FillWorkers {
 }
 
 function traceFill(fill: Fill, fit: PatchFit): TracedFill {
+  const traced = { ...fill, ...fit, paths: tracePaths(fill.lines, (line) => line.color) };
+  if (!fill.lines.some((line) => line.untinted)) return traced;
+  return { ...traced, untintedPaths: tracePaths(fill.lines, lineColor(false)) };
+}
+
+/** Traces lines into one path per colour, as `colorOf` has them. */
+function tracePaths(lines: FillLine[], colorOf: (line: FillLine) => string): ColorPath[] {
   const paths = new Map<string, Path2D>();
-  fill.lines.forEach((line) => {
-    const path = paths.get(line.color) ?? new Path2D();
-    paths.set(line.color, path);
+  lines.forEach((line) => {
+    const color = colorOf(line);
+    const path = paths.get(color) ?? new Path2D();
+    paths.set(color, path);
     traceLine(path, line);
   });
-  return { ...fill, ...fit, paths: [...paths].map(([color, path]) => ({ color, path })) };
+  return [...paths].map(([color, path]) => ({ color, path }));
+}
+
+/** A line's colour, with its tint or without. */
+const lineColor = (tinted: boolean) => (line: FillLine) =>
+  tinted ? line.color : (line.untinted ?? line.color);
+
+/** The texture a fill's spec gives it, if any. */
+export function textureOf(spec: FillSpec): Texture | undefined {
+  if (spec.kind === 'road') return undefined;
+  if (spec.edge) return 'edges';
+  if (spec.tints || spec.speckle) return 'speckles';
+  if (spec.blossoms) return 'canola';
+  return undefined;
 }
 
 function traceLine(path: Path2D, { points }: FillLine) {
@@ -374,15 +413,22 @@ function traceLine(path: Path2D, { points }: FillLine) {
  * Drawing patches
  */
 
-/** Draws a patch as far as it is grown and built, its lines as wide as `fit` has them. */
+/**
+ * Draws a patch as far as it is grown and built, its lines as wide as `fit` has
+ * them. A plot whose texture `textures` switches off keeps its lines and solid,
+ * in their own colours, without the texture's marks, tints or strip.
+ */
 export function drawPatch(
   context: CanvasRenderingContext2D,
   patch: Patch,
   toWorld: DomainToWorld,
   growth: number,
   fit: LineFit,
+  textures: TextureSwitches = {},
 ) {
   const { kind, w, h, underlay, fill, delay, span } = patch;
+  const texture = fill && textureOf(fill.spec);
+  const textured = !texture || textures[texture] !== false;
   context.save();
   enterPatch(context, fill?.at ?? patch, toWorld);
   if (underlay) {
@@ -393,7 +439,7 @@ export function drawPatch(
     context.fillStyle = underlay;
     context.fill();
     // An edge strip's solid, inside the underlay's edge.
-    if (fill?.band) {
+    if (fill?.band && textured) {
       context.save();
       context.clip();
       context.fillStyle = fill.band.color;
@@ -411,8 +457,8 @@ export function drawPatch(
     const width = fill.weight * fit.coverage * Math.min(fill.step, spacing);
     context.lineWidth = Math.max(fit.leastWidth, width);
     const grown = eases.sineInOut(progress(growth, delay, span));
-    drawLines(context, fill, grown);
-    drawBlossoms(context, fill, context.lineWidth, grown);
+    drawLines(context, fill, grown, textured);
+    if (textured) drawBlossoms(context, fill, context.lineWidth, grown);
   }
   context.restore();
 }
@@ -469,25 +515,32 @@ function enterPatch(context: CanvasRenderingContext2D, { x, y }: Coord, toWorld:
   );
 }
 
-/** Draws each line up to `grown` of its length. Expects the context in plan cells. */
-function drawLines(context: CanvasRenderingContext2D, fill: TracedFill, grown: number) {
+/** Draws each line up to `grown` of its length, tinted or not. Expects the context in plan cells. */
+function drawLines(
+  context: CanvasRenderingContext2D,
+  fill: TracedFill,
+  grown: number,
+  tinted: boolean,
+) {
   if (grown <= 0) return;
   context.lineCap = 'round';
   context.lineJoin = 'round';
 
   if (grown === 1) {
     context.setLineDash([]);
-    fill.paths.forEach(({ color, path }) => {
+    const paths = tinted ? fill.paths : (fill.untintedPaths ?? fill.paths);
+    paths.forEach(({ color, path }) => {
       context.strokeStyle = color;
       context.stroke(path);
     });
     return;
   }
+  const colorOf = lineColor(tinted);
   fill.lines.forEach((line) => {
     const path = new Path2D();
     traceLine(path, line);
     const length = Math.max(1, line.length);
-    context.strokeStyle = line.color;
+    context.strokeStyle = colorOf(line);
     context.setLineDash([length * grown, length * 2]);
     context.stroke(path);
   });

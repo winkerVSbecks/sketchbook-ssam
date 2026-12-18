@@ -1,7 +1,8 @@
 /**
  * Control panel for the fields: the seed, a button for a new one, and whether
  * the picture grows in. A sketch that zooms and pans also gets a slider and a pad
- * to move the view with, and a button to reset it. It is a page element over the
+ * to move the view with, and a button to reset it; one with layers gets a folder
+ * of checkboxes to show and hide them. It is a page element over the
  * canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
@@ -22,6 +23,16 @@ interface PanelConfig {
   zoom?: ZoomControl;
   /** Left out, the panel has no pan controls. */
   pan?: PanControl;
+  /** Left out, the panel has no layers folder. */
+  layers?: LayerControl;
+}
+
+interface LayerControl {
+  /** One checkbox each, in this order. The checkboxes write to this object. */
+  shown: Record<string, boolean>;
+  /** A checkbox's label; its key if left out. */
+  labels?: Record<string, string>;
+  onChange: () => void;
 }
 
 interface ZoomControl {
@@ -56,6 +67,7 @@ export function createPanel({
   onAnimate,
   zoom,
   pan,
+  layers,
 }: PanelConfig): Panel {
   const container = document.createElement('div');
   Object.assign(container.style, {
@@ -126,6 +138,15 @@ export function createPanel({
       pan.onPan();
     });
     pane.addButton({ title: 'reset view' }).on('click', pan.onReset);
+  }
+
+  if (layers) {
+    const folder = pane.addFolder({ title: 'layers' });
+    Object.keys(layers.shown).forEach((name) =>
+      folder
+        .addBinding(layers.shown, name, { label: layers.labels?.[name] ?? name })
+        .on('change', layers.onChange),
+    );
   }
 
   const remove = () => {

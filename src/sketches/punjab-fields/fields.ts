@@ -20,15 +20,16 @@
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
  * stacks of cubes (`voxels.ts`), and on about one plain green or earth plot in
- * twelve a low dome of hay, or a pair, near a corner or an edge; `LAYERS` turns
- * each off.
+ * twelve a low dome of hay, or a pair, near a corner or an edge. Each of these,
+ * the shadows and the three field textures can be hidden from the panel's
+ * layers folder, which starts from the table in `layers.ts`.
  * With the grow-in on, everything keeps one clock: every plot's solid comes up
  * and its lines draw from the start to the finish of the growth, whatever its
  * size or place, as do the roads and laneways; trees, bushes and hay mounds rise
  * all at once, with their shadows, in the last third. A tile that comes into
  * view part way is as grown as the rest.
- * `panel.ts` changes the seed, turns the grow-in on and off, and zooms and moves
- * the view; `gestures.ts` does so from the canvas. `zoom.ts` says how the lines change with the zoom: they are redrawn for
+ * `panel.ts` changes the seed, turns the grow-in on and off, shows and hides
+ * layers, and zooms and moves the view; `gestures.ts` does so from the canvas. `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  */
 import { ssam } from 'ssam';
@@ -41,8 +42,10 @@ import type { View } from './gestures';
 import { createLand } from './land';
 import type { LandTile } from './land';
 import { createTiltedLattice } from './layout';
+import { layerNames, LAYERS, paintSteps, startingLayers } from './layers';
+import type { LayerSwitches, PaintStep } from './layers';
 import { createOverlays, drawShadowLayer } from './overlays';
-import type { BlockLayerName, Overlays } from './overlays';
+import type { Overlays } from './overlays';
 import { createPanel } from './panel';
 import type { PanelParams } from './panel';
 import {
@@ -82,18 +85,6 @@ const PAN_REACH = 2;
 const READY_MARGIN = 400;
 /** How much is planted, 0 to 1: the share of boundary stretches and plot corners with trees or bushes. */
 const PLANTING_DENSITY = 0.06;
-/** Switch a layer off here. A plant's shadow goes with it. */
-const LAYERS = {
-  roads: true,
-  laneways: true,
-  bushes: true,
-  hayMounds: true,
-  trees: true,
-};
-
-/** The layers of blocks, each with a shadow. */
-const PLANT_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'trees'];
-
 /** The picture is finished at this playhead and holds for the rest of the loop. */
 const GROWN_AT = 0.7;
 /** Room for a tree and its long shadow, in plan cells: plants this far off may reach into view. */
@@ -123,7 +114,16 @@ interface Scene {
   finish(view: View): void;
 }
 
-function createScene(props: SketchProps, seed: string, workers: FillWorkers): Scene {
+/**
+ * The scene reads `layers` each time it draws, so a switch takes effect at the
+ * next frame, with nothing rebuilt.
+ */
+function createScene(
+  props: SketchProps,
+  seed: string,
+  workers: FillWorkers,
+  layers: LayerSwitches,
+): Scene {
   const { context, width, height, pixelRatio } = props;
   const fieldPalette = fieldsPalette();
 
@@ -143,7 +143,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
     const tileToWorld: DomainToWorld = (x, y) => toWorld(tile.x + x, tile.y + y);
     const scene: SceneTile = {
       plots: plotPatches(tile, toWorld, fieldPalette),
-      roads: LAYERS.roads ? roadPatches(tile, toWorld, overlayPalette) : [],
+      roads: roadPatches(tile, toWorld, overlayPalette),
       overlays: createOverlays({
         seed: tile.seed,
         layout: tile.layout,
@@ -152,9 +152,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
         palette: overlayPalette,
         plants: 'blocks',
         timing: 'together',
-        hay: LAYERS.hayMounds
-          ? tile.layout.plots.filter((plot) => isPlainGround(plot, tile.seed, fieldPalette))
-          : undefined,
+        hay: tile.layout.plots.filter((plot) => isPlainGround(plot, tile.seed, fieldPalette)),
       }),
     };
     sceneTiles.set(tile, scene);
@@ -191,21 +189,27 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
   const paint = ({ tiles, plots, roads }: Content, growth: number, zoom: number) => {
     const fit = lineFit(zoom);
     const plants = plantSize(zoom);
-    const drawOverlay = (layer: keyof typeof LAYERS) => {
-      if (LAYERS[layer]) tiles.forEach(({ overlays }) => overlays[layer](context, growth, plants));
+    // Every plant's shadow comes before the plants, as one layer, so none falls on a plant.
+    const paintStep = (step: PaintStep) => {
+      switch (step.draw) {
+        case 'overlay':
+          tiles.forEach(({ overlays }) => overlays[step.layer](context, growth, plants));
+          return;
+        case 'roadLines':
+          roads.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
+          return;
+        case 'plots':
+          plots.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit, step.textures));
+          return;
+        case 'shadows':
+          drawShadowLayer(context, overlayPalette.blockShadowAlpha, (scratch) =>
+            tiles.forEach(({ overlays }) =>
+              overlays.shadows(scratch, context, growth, plants, step.layers),
+            ),
+          );
+      }
     };
-    drawOverlay('laneways');
-    drawOverlay('roads');
-    roads.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
-    plots.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
-    // Every plant's shadow first, as one layer, so none falls on a plant.
-    const shaded = PLANT_LAYERS.filter((layer) => LAYERS[layer]);
-    drawShadowLayer(context, overlayPalette.blockShadowAlpha, (scratch) =>
-      tiles.forEach(({ overlays }) => overlays.shadows(scratch, context, growth, plants, shaded)),
-    );
-    drawOverlay('bushes');
-    drawOverlay('hayMounds');
-    drawOverlay('trees');
+    paintSteps(layers).forEach(paintStep);
   };
 
   // Whole device pixels, so nothing shimmers as it moves.
@@ -224,10 +228,11 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
       h: height / view.zoom + 2 * margin,
     });
   };
-  /** What needs new lines for this zoom, from the middle of the view out. */
+  /** What needs new lines for this zoom, from the middle of the view out. Hidden roads wait. */
   const toBuild = ({ plots, roads }: Content, { pan, zoom }: View) => {
     const [middleX, middleY] = [width / 2 + pan.x, height / 2 + pan.y];
-    return patchesToBuild([...plots, ...roads], lineFit(zoom).spacing)
+    const shown = layers.roads ? [...plots, ...roads] : plots;
+    return patchesToBuild(shown, lineFit(zoom).spacing)
       .map((patch) => {
         const { x, y, w, h } = patch.bounds;
         return { patch, distance: Math.hypot(x + w / 2 - middleX, y + h / 2 - middleY) };
@@ -259,6 +264,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
 export const sketch = (props: SketchProps) => {
   const { wrap, canvas, width, height } = props;
   const params: PanelParams = { seed: SEED, animate: ANIMATE };
+  const layers = startingLayers();
   const pan: Pt = { x: 0, y: 0 };
   const view: View = { pan, zoom: 1 };
   /** Whether the finished picture is already on the canvas, with nothing left to draw. */
@@ -271,7 +277,7 @@ export const sketch = (props: SketchProps) => {
   };
 
   const workers = createFillWorkers(redraw);
-  let scene = createScene(props, params.seed, workers);
+  let scene = createScene(props, params.seed, workers, layers);
   scene.finish(view);
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
@@ -304,10 +310,15 @@ export const sketch = (props: SketchProps) => {
     params,
     onSeed: () => {
       panTo({ x: 0, y: 0 });
-      scene = createScene(props, params.seed, workers);
+      scene = createScene(props, params.seed, workers, layers);
       restart();
     },
     onAnimate: restart,
+    layers: {
+      shown: layers,
+      labels: Object.fromEntries(layerNames().map((name) => [name, LAYERS[name].label])),
+      onChange: redraw,
+    },
     zoom: { view, ...ZOOM, onZoom: redraw },
     pan: {
       value: pan,

@@ -117,6 +117,8 @@ export type FillSpec = PlotFillSpec | RoadFillSpec;
 
 export interface FillLine {
   color: string;
+  /** A tinted piece's colour before the tint, so it can be drawn without it. */
+  untinted?: string;
   /** Its corners, as x, y, x, y, ... */
   points: number[];
   length: number;
@@ -628,21 +630,34 @@ function placeEdge(
   return { ...colors, side, depth, rows };
 }
 
+/** A piece of a line in one colour, and the colour it had before any tint. */
+interface Piece {
+  color: string;
+  untinted?: string;
+  points: number[];
+}
+
 /**
  * Cuts each line where it crosses the edge of a tint, and gives the pieces
  * inside a tint its colour; where tints overlap the first wins. The pieces of
- * one colour in a row stay one line.
+ * one colour in a row stay one line. A tinted piece keeps its colour from
+ * before as `untinted`, so the tint can be left off when drawing.
  */
 function tintLines(lines: FillLine[], tints: Tint[]): FillLine[] {
   const colorAt = (x: number, y: number, color: string) =>
     tints.find((t) => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h)?.color ?? color;
-  const pieces: { color: string; points: number[] }[] = [];
-  lines.forEach(({ color, points }) => {
+  const pieces: Piece[] = [];
+  lines.forEach(({ color, points, untinted }) => {
+    const base = untinted ?? color;
+    const pieceOf = (pieceColor: string, from: number[]): Piece =>
+      pieceColor === color
+        ? { color, untinted, points: from }
+        : { color: pieceColor, untinted: base, points: from };
     if (points.length === 2) {
-      pieces.push({ color: colorAt(points[0], points[1], color), points });
+      pieces.push(pieceOf(colorAt(points[0], points[1], color), points));
       return;
     }
-    let piece: { color: string; points: number[] } | undefined;
+    let piece: Piece | undefined;
     for (let i = 2; i < points.length; i += 2) {
       const [ax, ay, bx, by] = points.slice(i - 2, i + 2);
       const at = (t: number) => [ax + (bx - ax) * t, ay + (by - ay) * t];
@@ -657,7 +672,7 @@ function tintLines(lines: FillLine[], tints: Tint[]): FillLine[] {
         const [mx, my] = at((stops[j - 1] + stops[j]) / 2);
         const pieceColor = colorAt(mx, my, color);
         if (piece?.color !== pieceColor) {
-          piece = { color: pieceColor, points: at(stops[j - 1]) };
+          piece = pieceOf(pieceColor, at(stops[j - 1]));
           pieces.push(piece);
         }
         piece.points.push(...at(stops[j]));
@@ -665,12 +680,12 @@ function tintLines(lines: FillLine[], tints: Tint[]): FillLine[] {
     }
   });
   return pieces
-    .map(({ color, points }): FillLine => {
+    .map(({ color, untinted, points }): FillLine => {
       let length = 0;
       for (let i = 2; i < points.length; i += 2) {
         length += Math.hypot(points[i] - points[i - 2], points[i + 1] - points[i - 1]);
       }
-      return { color, points, length };
+      return untinted ? { color, untinted, points, length } : { color, points, length };
     })
     .sort((a, b) => Number(a.color > b.color) - Number(a.color < b.color));
 }

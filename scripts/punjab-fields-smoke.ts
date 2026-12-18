@@ -6,7 +6,8 @@
  * and `fills.ts`, the Nalee lines of
  * each plot and road (with the canola field's blossoms, the speckled field's flecks, the patchy field's tints, the edge strips, and which plots
  * `patches.ts` gives them), `gestures.ts`, which moves the view (on a stand-in canvas),
- * and the grow-in's one clock (`patches.ts` drawn on a recording stand-in context).
+ * the grow-in's one clock (`patches.ts` drawn on a recording stand-in context),
+ * and the layers the panel shows and hides (`layers.ts`, and the textures on the same stand-in).
  * Run: `npx tsx scripts/punjab-fields-smoke.ts` — exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
@@ -24,6 +25,13 @@ import {
 import type { Fill, FillSpec } from '../src/sketches/punjab-fields/fills';
 import { attachGestures } from '../src/sketches/punjab-fields/gestures';
 import type { View } from '../src/sketches/punjab-fields/gestures';
+import {
+  layerNames,
+  LAYERS,
+  paintSteps,
+  startingLayers,
+} from '../src/sketches/punjab-fields/layers';
+import type { LayerName, PaintStep } from '../src/sketches/punjab-fields/layers';
 import { createLand } from '../src/sketches/punjab-fields/land';
 import type { Land, LandTile } from '../src/sketches/punjab-fields/land';
 import {
@@ -72,8 +80,9 @@ import {
   plotPatches,
   roadPatches,
   SPECKLED_SHARE,
+  textureOf,
 } from '../src/sketches/punjab-fields/patches';
-import type { Patch } from '../src/sketches/punjab-fields/patches';
+import type { Patch, Texture } from '../src/sketches/punjab-fields/patches';
 import {
   EDGE,
   grownTo,
@@ -1869,6 +1878,180 @@ test("Weave's staggered timing is as it was: ways early and in turn, plants down
     const expected = 0.2 * (way.along === 'x' ? way.y / rows : way.x / COLS);
     assert.ok(Math.abs(delay - expected) < 1e-12 && span === 0.45);
     assert.equal(wayGrownAt(way, layout), delay + span);
+  });
+});
+
+console.log('layers: show and hide');
+
+const ALL_TEXTURES = { canola: true, speckles: true, edges: true };
+
+test('the table lists every layer the panel shows, all shown to start', () => {
+  assert.deepEqual(layerNames(), [
+    'roads',
+    'laneways',
+    'trees',
+    'bushes',
+    'hayMounds',
+    'shadows',
+    'canola',
+    'speckles',
+    'edges',
+  ]);
+  const shown = startingLayers();
+  layerNames().forEach((name) => {
+    assert.equal(shown[name], true, name);
+    assert.ok(LAYERS[name].label.length > 0);
+  });
+  // A fresh object each time: one sketch's switches are not another's.
+  assert.notEqual(startingLayers(), shown);
+});
+
+test("with every layer shown, the paint order is the picture's as it was", () => {
+  assert.deepEqual(paintSteps(startingLayers()), [
+    { draw: 'overlay', layer: 'laneways' },
+    { draw: 'overlay', layer: 'roads' },
+    { draw: 'roadLines' },
+    { draw: 'plots', textures: ALL_TEXTURES },
+    { draw: 'shadows', layers: ['bushes', 'hayMounds', 'trees'] },
+    { draw: 'overlay', layer: 'bushes' },
+    { draw: 'overlay', layer: 'hayMounds' },
+    { draw: 'overlay', layer: 'trees' },
+  ]);
+});
+
+test('each checkbox hides its own layer and nothing else', () => {
+  const all = paintSteps(startingLayers());
+  const without = (...drop: PaintStep[]) =>
+    all.filter((step) => !drop.some((d) => JSON.stringify(d) === JSON.stringify(step)));
+  const withShadows = (layers: string[]) =>
+    all.map((step) => (step.draw === 'shadows' ? { ...step, layers } : step));
+  const withTextures = (off: Texture) =>
+    all.map((step) =>
+      step.draw === 'plots' ? { ...step, textures: { ...ALL_TEXTURES, [off]: false } } : step,
+    );
+  const block = (layer: 'trees' | 'bushes' | 'hayMounds') =>
+    withShadows(['bushes', 'hayMounds', 'trees'].filter((l) => l !== layer)).filter(
+      (step) => !(step.draw === 'overlay' && step.layer === layer),
+    );
+  const expected: Record<LayerName, PaintStep[]> = {
+    roads: without({ draw: 'overlay', layer: 'roads' }, { draw: 'roadLines' }),
+    laneways: without({ draw: 'overlay', layer: 'laneways' }),
+    trees: block('trees'),
+    bushes: block('bushes'),
+    hayMounds: block('hayMounds'),
+    shadows: all.filter((step) => step.draw !== 'shadows'),
+    canola: withTextures('canola'),
+    speckles: withTextures('speckles'),
+    edges: withTextures('edges'),
+  };
+  layerNames().forEach((name) => {
+    assert.deepEqual(paintSteps({ ...startingLayers(), [name]: false }), expected[name], name);
+  });
+});
+
+test('with no plants shown, no shadow layer is drawn', () => {
+  const steps = paintSteps({ ...startingLayers(), trees: false, bushes: false, hayMounds: false });
+  assert.ok(steps.every((step) => step.draw !== 'shadows'));
+});
+
+/** Plot patches of the default seed with lines built: some of each texture, and plain ones. */
+const texturedPatches = (() => {
+  const byTexture = new Map<Texture | 'plain', Patch[]>();
+  createLand({ seed: 'punjab', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+    .tilesIn(WIDE)
+    .flatMap((tile) => plotPatches(tile, lattice.toWorld, fieldsPalette()))
+    .forEach((patch) => {
+      const key = textureOf(patch.wanted.spec) ?? 'plain';
+      const list = byTexture.get(key) ?? [];
+      if (list.length < 4) list.push(patch);
+      byTexture.set(key, list);
+    });
+  const patches = [...byTexture.values()].flat();
+  buildNow(patches);
+  return byTexture;
+})();
+
+test('the default seed has plots of every texture to switch off', () => {
+  (['canola', 'speckles', 'edges', 'plain'] as const).forEach((key) =>
+    assert.ok((texturedPatches.get(key) ?? []).length > 0, key),
+  );
+  // Speckles and patches share one checkbox: both kinds are among them.
+  const all = createLand({ seed: 'punjab', cols: COLS, rows: ROWS, plantingDensity: 0.06 })
+    .tilesIn(WIDE)
+    .flatMap((tile) => plotPatches(tile, lattice.toWorld, fieldsPalette()))
+    .map(({ wanted }) => wanted.spec);
+  assert.ok(all.some((spec) => spec.kind !== 'road' && spec.tints));
+  assert.ok(all.some((spec) => spec.kind !== 'road' && spec.speckle));
+});
+
+test('a tinted piece of line keeps the colour it had before the tint', () => {
+  [...(texturedPatches.get('speckles') ?? []), ...(texturedPatches.get('edges') ?? [])].forEach(
+    ({ fill }) => {
+      const spec = fill!.spec;
+      if (spec.kind === 'road' || !(spec.tints || spec.edge)) return;
+      const tinted = fill!.lines.filter((line) => line.untinted);
+      assert.ok(tinted.length > 0);
+      tinted.forEach((line) => {
+        assert.notEqual(line.color, line.untinted);
+        assert.ok(spec.colors.includes(line.untinted!));
+      });
+      fill!.lines
+        .filter((line) => !line.untinted)
+        .forEach((line) => assert.ok(spec.colors.includes(line.color)));
+    },
+  );
+});
+
+/** What a patch draws, finished, with these textures. */
+const drawnWith = (patch: Patch, textures?: Partial<Record<Texture, boolean>>) => {
+  const { context, log } = recordingContext();
+  drawPatch(context, patch, lattice.toWorld, 1, lineFit(1), textures);
+  return log as unknown[][];
+};
+/** Every corner of every stroked line, in a fixed order, whatever path it was in. */
+const strokedCorners = (log: unknown[][]) =>
+  log
+    .filter(([op]) => op === 'stroke')
+    .flatMap(([, ops]) => ops as unknown[][])
+    .map((op) => JSON.stringify(op))
+    .sort();
+const strokeColors = (log: unknown[][]) =>
+  log.filter(([op, key]) => op === 'set' && key === 'strokeStyle').map(([, , color]) => color);
+
+test('every texture shown draws each plot exactly as before', () => {
+  [...texturedPatches.values()].flat().forEach((patch) => {
+    assert.deepEqual(drawnWith(patch, ALL_TEXTURES), drawnWith(patch));
+  });
+});
+
+test('a texture off keeps its plots’ lines and solid, and drops only its marks', () => {
+  (['canola', 'speckles', 'edges'] as const).forEach((texture) => {
+    const off = { ...ALL_TEXTURES, [texture]: false };
+    texturedPatches.get(texture)!.forEach((patch) => {
+      const [on, hidden] = [drawnWith(patch), drawnWith(patch, off)];
+      const spec = patch.fill!.spec;
+      if (spec.kind === 'road') throw new Error('a plot');
+      // The same lines, corner for corner, in the plot's own colours only.
+      assert.deepEqual(strokedCorners(hidden), strokedCorners(on));
+      strokeColors(hidden).forEach((color) => assert.ok(spec.colors.includes(color as string)));
+      // No blossoms or flecks, and no strip's solid.
+      assert.equal(hidden.filter(([op]) => op === 'rect').length, 0);
+      assert.equal(hidden.filter(([op]) => op === 'fillRect').length, 0);
+      // The solid is still there.
+      const fills = (log: unknown[][]) =>
+        log.filter(([op, key]) => op === 'set' && key === 'fillStyle')[0];
+      assert.deepEqual(fills(hidden), fills(on));
+      // Some mark was there to drop.
+      const marks = (log: unknown[][]) =>
+        log.filter(([op]) => op === 'rect' || op === 'fillRect').length;
+      const tinted = patch.fill!.lines.some((line) => line.untinted);
+      assert.ok(marks(on) > 0 || tinted, `${texture} plot has something to hide`);
+    });
+    // Plots of the other textures, and plain ones, are drawn as before.
+    [...texturedPatches]
+      .filter(([key]) => key !== texture)
+      .flatMap(([, patches]) => patches)
+      .forEach((patch) => assert.deepEqual(drawnWith(patch, off), drawnWith(patch)));
   });
 });
 

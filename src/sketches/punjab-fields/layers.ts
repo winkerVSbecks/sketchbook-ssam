@@ -1,0 +1,82 @@
+/**
+ * The layers of the Fields picture that can be shown or hidden, in one table:
+ * each has its label in the panel and whether it starts shown. A new layer is
+ * one entry here, and a step in `paintSteps` that draws it.
+ *
+ *   roads, laneways  the dark ways; a road's turning lines go with it
+ *   trees, bushes    the block plants
+ *   hay mounds       the straw domes on plain plots
+ *   shadows          every block's shadow, as one layer
+ *   canola blossoms  the square blossoms on canola fields
+ *   speckles ...     the speckled fields' flecks and the patchy fields' rectangles
+ *   edge highlights  the light strips along one side of some green plots
+ *
+ * A texture left off keeps its plots' lines and solids, in their own colours.
+ */
+import type { BlockLayerName } from './overlays';
+import type { Texture, TextureSwitches } from './patches';
+
+interface LayerEntry {
+  label: string;
+  shown: boolean;
+}
+
+export const LAYERS = {
+  roads: { label: 'roads', shown: true },
+  laneways: { label: 'laneways', shown: true },
+  trees: { label: 'trees', shown: true },
+  bushes: { label: 'bushes', shown: true },
+  hayMounds: { label: 'hay mounds', shown: true },
+  shadows: { label: 'shadows', shown: true },
+  canola: { label: 'canola blossoms', shown: true },
+  speckles: { label: 'speckles and patches', shown: true },
+  edges: { label: 'edge highlights', shown: true },
+} satisfies Record<string, LayerEntry>;
+
+export type LayerName = keyof typeof LAYERS;
+
+/** Which layers are shown. The panel's checkboxes write to it. */
+export type LayerSwitches = Record<LayerName, boolean>;
+
+/** The layer names in the table's order. */
+export const layerNames = () => Object.keys(LAYERS) as LayerName[];
+
+/** A fresh set of switches, as the table starts them. */
+export const startingLayers = (): LayerSwitches =>
+  Object.fromEntries(layerNames().map((name) => [name, LAYERS[name].shown])) as LayerSwitches;
+
+/** An overlay drawn whole, by its layer's name. */
+type OverlayLayer = 'roads' | 'laneways' | BlockLayerName;
+
+/** One thing drawn, in the order the picture is painted. */
+export type PaintStep =
+  | { draw: 'overlay'; layer: OverlayLayer }
+  /** The roads' turning lines. */
+  | { draw: 'roadLines' }
+  | { draw: 'plots'; textures: Required<TextureSwitches> }
+  /** The shadows of these block layers, as one layer. */
+  | { draw: 'shadows'; layers: BlockLayerName[] };
+
+const BLOCK_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'trees'];
+const TEXTURES: Texture[] = ['canola', 'speckles', 'edges'];
+
+/**
+ * What is painted, in order, with these layers shown: the ways under their
+ * lines, the plots, every shadow, then the blocks, nearest last.
+ */
+export function paintSteps(shown: LayerSwitches): PaintStep[] {
+  const overlay = (layer: OverlayLayer): PaintStep[] =>
+    shown[layer] ? [{ draw: 'overlay', layer }] : [];
+  const blocks = BLOCK_LAYERS.filter((layer) => shown[layer]);
+  const textures = Object.fromEntries(
+    TEXTURES.map((texture) => [texture, shown[texture]]),
+  ) as Required<TextureSwitches>;
+  return [
+    ...overlay('laneways'),
+    ...overlay('roads'),
+    ...(shown.roads ? [{ draw: 'roadLines' } as const] : []),
+    { draw: 'plots', textures },
+    ...(shown.shadows && blocks.length ? [{ draw: 'shadows', layers: blocks } as const] : []),
+    ...blocks.flatMap(overlay),
+  ];
+}
