@@ -109,7 +109,12 @@ import {
 import {
   createDrift,
   DRIFT_DEFAULTS,
+  DRIFT_RANGES,
   driftedView,
+  GROWN_SECONDS,
+  growthAt,
+  loopsPerRun,
+  RUN_SECONDS,
   softLimit,
 } from '../src/sketches/punjab-fields/drift';
 import { convexHull } from '../src/sketches/punjab-fields/pind-draw';
@@ -2529,18 +2534,50 @@ const driftSteps = 2000;
 const offsetGap = (a: { x: number; y: number; zoom: number }, b: typeof a) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.zoom - b.zoom));
 
-test('the drift loop closes: the same at 0 and 1, no bigger a step across the seam', () => {
+test('the drift loop closes at every loop length: the same at 0 and 1, no bigger a step across the seam', () => {
   for (const seed of SEEDS.slice(0, 10)) {
     const drift = createDrift(seed);
-    for (const speed of [1, 2, 3]) {
-      const at = (i: number) => drift(i / driftSteps, speed);
-      assert.ok(offsetGap(at(0), at(driftSteps)) < 1e-9, `${seed} ×${speed} closes`);
+    for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+      const loops = loopsPerRun(loopSeconds);
+      const at = (i: number) => drift(i / driftSteps, loops);
+      assert.ok(offsetGap(at(0), at(driftSteps)) < 1e-9, `${seed} ${loopSeconds} s closes`);
+      // Each loop ends where it began, not only the run.
+      const loopEnd = drift(1 / loops, loops);
+      assert.ok(offsetGap(at(0), loopEnd) < 1e-9, `${seed} ${loopSeconds} s: one loop closes`);
       let most = 0;
       for (let i = 1; i < driftSteps; i++) most = Math.max(most, offsetGap(at(i), at(i - 1)));
       const seam = offsetGap(at(driftSteps - 1), at(0));
-      assert.ok(seam <= most * 1.0001, `${seed} ×${speed}: seam ${seam} against ${most}`);
-      assert.ok(most < 0.03 * speed, `${seed} ×${speed}: smooth, most step ${most}`);
+      assert.ok(seam <= most * 1.0001, `${seed} ${loopSeconds} s: seam ${seam} against ${most}`);
+      assert.ok(most < 0.03 * loops, `${seed} ${loopSeconds} s: smooth, most step ${most}`);
     }
+  }
+});
+
+test('the run is 40 s; loops of 40, 20 and 10 s divide it, 40 s by default', () => {
+  assert.equal(RUN_SECONDS, 40);
+  assert.deepEqual(DRIFT_RANGES.loopSeconds, [40, 20, 10]);
+  assert.equal(DRIFT_DEFAULTS.loopSeconds, 40);
+  for (const loopSeconds of DRIFT_RANGES.loopSeconds) {
+    const loops = loopsPerRun(loopSeconds);
+    assert.ok(Number.isInteger(RUN_SECONDS / loopSeconds), `${loopSeconds} s divides the run`);
+    assert.equal(loops * loopSeconds, RUN_SECONDS);
+  }
+  // The pan and zoom amounts are as they were.
+  assert.equal(DRIFT_DEFAULTS.panAmount, 1 / 3);
+  assert.equal(DRIFT_DEFAULTS.zoomAmount, 0.2);
+});
+
+test('the grow-in still takes 5.6 s (0.7 of the old 8 s run) and then holds', () => {
+  assert.equal(GROWN_SECONDS, 0.7 * 8);
+  const playheadAt = (seconds: number) => seconds / RUN_SECONDS;
+  assert.equal(growthAt(0), 0);
+  assert.ok(Math.abs(growthAt(playheadAt(2.8)) - 0.5) < 1e-12);
+  assert.ok(growthAt(playheadAt(5.59)) < 1);
+  assert.equal(growthAt(playheadAt(5.6)), 1);
+  for (const seconds of [6, 10, 20, 39.9]) assert.equal(growthAt(playheadAt(seconds)), 1);
+  // The same seconds as the old run's growth, playhead / 0.7 of 8 s.
+  for (const seconds of [0.5, 1, 3, 5]) {
+    assert.ok(Math.abs(growthAt(playheadAt(seconds)) - seconds / 8 / 0.7) < 1e-12);
   }
 });
 

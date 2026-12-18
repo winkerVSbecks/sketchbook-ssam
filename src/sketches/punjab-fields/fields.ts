@@ -46,7 +46,15 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import { clamp } from '../../ui';
 import type { Pt } from '../../ui';
 import type { DomainToWorld } from '../nalee';
-import { createDrift, DRIFT_DEFAULTS, DRIFT_RANGES, driftedView } from './drift';
+import {
+  createDrift,
+  DRIFT_DEFAULTS,
+  DRIFT_RANGES,
+  driftedView,
+  growthAt,
+  loopsPerRun,
+  RUN_SECONDS,
+} from './drift';
 import type { DriftParams } from './drift';
 import { attachGestures } from './gestures';
 import type { View } from './gestures';
@@ -99,8 +107,6 @@ const PAN_REACH = 2;
 const READY_MARGIN = 400;
 /** How much is planted, 0 to 1: the share of boundary stretches and plot corners with trees or bushes. */
 const PLANTING_DENSITY = 0.06;
-/** The picture is finished at this playhead and holds for the rest of the loop. */
-const GROWN_AT = 0.7;
 /** Room for a tree and its long shadow, in plan cells: plants this far off may reach into view. */
 const PLANT_REACH = 16;
 
@@ -327,7 +333,7 @@ export const sketch = (props: SketchProps) => {
   const driftLimits = { size: { x: width, y: height }, reach, zoomRange: ZOOM };
   /** The view drawn at a playhead: the user's own, or with the drift on, wandering round it. */
   const shownView = (playhead: number): View =>
-    drift.drift ? driftedView(view, driftAt(playhead, drift.speed), drift, driftLimits) : view;
+    drift.drift ? driftedView(view, driftAt(playhead, loopsPerRun(drift.loopSeconds)), drift, driftLimits) : view;
   /** Moves the view, as far as it goes. */
   const panTo = ({ x, y }: Pt) => {
     pan.x = clamp(x, -reach.x, reach.x);
@@ -409,7 +415,8 @@ export const sketch = (props: SketchProps) => {
   wrap.render = ({ playhead }: SketchProps) => {
     playheadNow = playhead;
     if (params.animate || drift.drift) {
-      const growth = params.animate ? Math.min(1, playhead / GROWN_AT) : 1;
+      // The grow-in takes `GROWN_SECONDS` of the 40 s run, then holds.
+      const growth = params.animate ? growthAt(playhead) : 1;
       // Lines and plants for the user's zoom: the drift's breathing scales them like
       // a camera, and rebuilds none.
       scene.draw(growth, shownView(playhead), view.zoom);
@@ -425,7 +432,8 @@ export const settings: SketchSettings = {
   pixelRatio: window.devicePixelRatio,
   // The loop always runs, so the panel can start the grow-in; a finished picture skips its frames.
   animate: true,
-  duration: 8_000,
+  // One slow drift loop; a video export is this long and holds one whole loop.
+  duration: RUN_SECONDS * 1000,
   framesFormat: ['mp4'],
   playFps: 60,
   exportFps: 60,

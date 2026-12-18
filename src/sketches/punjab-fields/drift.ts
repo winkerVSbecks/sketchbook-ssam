@@ -3,8 +3,10 @@
  * loop that comes back to where it began.
  *
  * Each of three channels (pan x, pan y, zoom) reads its own seeded simplex
- * noise round a circle in noise space, at angle `playhead × 2π × speed`. A
+ * noise round a circle in noise space, at angle `playhead × 2π × loops`. A
  * circle ends where it starts, heading the same way, so the loop has no seam.
+ * The run is `RUN_SECONDS` long and each loop length divides it exactly, so a
+ * whole number of loops fits the run and the run's own loop closes them.
  * The drift is an offset round the view the user has set (`View` from the pad,
  * slider and gestures), and the result eases into the pan and zoom limits
  * instead of stopping hard at them.
@@ -20,23 +22,41 @@ export interface DriftParams {
   panAmount: number;
   /** How far the zoom breathes either way, as a share of the user's zoom. */
   zoomAmount: number;
-  /** Loops per run of the sketch. */
-  speed: number;
+  /** Seconds one loop takes; one of `DRIFT_RANGES.loopSeconds`. */
+  loopSeconds: number;
 }
+
+/** Length of the sketch's run (ssam's `duration`), in seconds: one slow loop. */
+export const RUN_SECONDS = 40;
+/** With the grow-in on, the fields are finished this many seconds into the run and then hold. */
+export const GROWN_SECONDS = 5.6;
 
 export const DRIFT_DEFAULTS: DriftParams = {
   drift: false,
   panAmount: 1 / 3,
   zoomAmount: 0.2,
-  speed: 1,
+  loopSeconds: RUN_SECONDS,
 };
 
-/** The panel's ranges. */
+/** The panel's ranges. Every loop length divides `RUN_SECONDS` exactly. */
 export const DRIFT_RANGES = {
   panAmount: { min: 0, max: 1 },
   zoomAmount: { min: 0, max: 0.5 },
-  speeds: [1, 2, 3],
+  loopSeconds: [40, 20, 10],
 };
+
+/** How many loops of `loopSeconds` fit one run: a whole number, so the run's loop closes them. */
+export function loopsPerRun(loopSeconds: number, runSeconds = RUN_SECONDS): number {
+  return Math.max(1, Math.round(runSeconds / loopSeconds));
+}
+
+/**
+ * How grown the fields are at a playhead, 0 to 1: the grow-in takes
+ * `GROWN_SECONDS` however long the run is, then holds finished.
+ */
+export function growthAt(playhead: number, runSeconds = RUN_SECONDS): number {
+  return Math.min(1, (playhead * runSeconds) / GROWN_SECONDS);
+}
 
 /**
  * Radius of the circle in noise space. Larger wanders more within one loop;
@@ -59,7 +79,7 @@ export interface DriftOffset {
 }
 
 /** The drift for a seed: the same seed gives the same loop. */
-export function createDrift(seed: string): (playhead: number, speed?: number) => DriftOffset {
+export function createDrift(seed: string): (playhead: number, loops?: number) => DriftOffset {
   const channel = (name: string) => {
     const noise = Random.createRandom(`${seed}/drift/${name}`);
     return (angle: number) =>
@@ -71,8 +91,8 @@ export function createDrift(seed: string): (playhead: number, speed?: number) =>
       );
   };
   const [x, y, zoom] = ['x', 'y', 'zoom'].map(channel);
-  return (playhead, speed = 1) => {
-    const angle = 2 * Math.PI * speed * playhead;
+  return (playhead, loops = 1) => {
+    const angle = 2 * Math.PI * loops * playhead;
     return { x: x(angle), y: y(angle), zoom: zoom(angle) };
   };
 }

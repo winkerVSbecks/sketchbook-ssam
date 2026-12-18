@@ -32,11 +32,11 @@ interface PanelConfig {
 
 interface CameraControl {
   /** The folder's controls write to this object. */
-  params: { drift: boolean; panAmount: number; zoomAmount: number; speed: number };
+  params: { drift: boolean; panAmount: number; zoomAmount: number; loopSeconds: number };
   panAmount: { min: number; max: number };
   zoomAmount: { min: number; max: number };
-  /** The choices for loops per run. */
-  speeds: number[];
+  /** The choices of loop length, in seconds. */
+  loopSeconds: number[];
   onChange: () => void;
 }
 
@@ -174,9 +174,9 @@ export function createPanel({
       .addBinding(drift, 'zoomAmount', { label: 'zoom amount', ...camera.zoomAmount, step: 0.01 })
       .on('change', onChange);
     folder
-      .addBinding(drift, 'speed', {
-        label: 'speed',
-        options: Object.fromEntries(camera.speeds.map((speed) => [`${speed}×`, speed])),
+      .addBinding(drift, 'loopSeconds', {
+        label: 'loop',
+        options: Object.fromEntries(camera.loopSeconds.map((s) => [`${s} s`, s])),
       })
       .on('change', onChange);
   }
