@@ -1732,4 +1732,10 @@ test('block shadows are long: every plant casts 1.5 blocks per level, trees the 
   assert.ok(longestLow < shortestTree, `bush or mound ${longestLow} vs tree ${shortestTree}`);
 });
 
+test("block shadows are lighter than the dots' shadows, which Weave keeps as they were", () => {
+  const { shadowAlpha, blockShadowAlpha } = overlayPalette;
+  assert.equal(shadowAlpha, 0.7);
+  assert.ok(blockShadowAlpha >= 0.35 && blockShadowAlpha <= 0.5, `${blockShadowAlpha}`);
+});
+
 console.log(`\n${passed} tests passed`);

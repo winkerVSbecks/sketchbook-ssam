@@ -194,7 +194,7 @@ function createScene(props: SketchProps, seed: string, workers: FillWorkers): Sc
     plots.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
     // Every plant's shadow first, as one layer, so none falls on a plant.
     const shaded = PLANT_LAYERS.filter((layer) => LAYERS[layer]);
-    drawShadowLayer(context, overlayPalette.shadowAlpha, (scratch) =>
+    drawShadowLayer(context, overlayPalette.blockShadowAlpha, (scratch) =>
       tiles.forEach(({ overlays }) => overlays.shadows(scratch, context, growth, plants, shaded)),
     );
     drawOverlay('bushes');

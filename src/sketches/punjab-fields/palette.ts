@@ -230,6 +230,11 @@ export interface OverlayPalette {
   /** Laid over the fields at `shadowAlpha`, so the lines beneath still show. */
   shadow: string;
   shadowAlpha: number;
+  /**
+   * Block plants' shadows (Fields) are lighter than the dots' (Weave), so the
+   * field lines read clearly through their long shadows.
+   */
+  blockShadowAlpha: number;
   /** Block plants: three tones of each colour, for cube tops, lit west and shaded south sides. */
   blocks: BlockTones;
 }
@@ -257,6 +262,7 @@ export const overlayPalette: OverlayPalette = {
   bush: OK.lusciousLemongrass,
   shadow: OK.blackStallion,
   shadowAlpha: 0.7,
+  blockShadowAlpha: 0.4,
   blocks: {
     canopy: { top: OK.overgrownTemple, lit: OK.jungleJam, shade: OK.lindwormGreen },
     straw: { top: OK.caramelEssence, lit: DERIVED.straw, shade: OK.woodgrain },
