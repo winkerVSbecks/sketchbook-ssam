@@ -13,6 +13,8 @@
  *   canola           the square blossoms on canola fields
  *   speckles         the speckled fields' flecks and the patchy fields' rectangles
  *   edges            the light strips along one side of some green plots
+ *   tractors         the one or two tractors, their shadows and the stubble
+ *                    behind them; off, their plots are whole again
  *
  * A texture left off keeps its plots' lines and solids, in their own colours.
  */
@@ -35,6 +37,7 @@ export const LAYERS = {
   canola: { label: 'canola', shown: true },
   speckles: { label: 'speckles', shown: true },
   edges: { label: 'edges', shown: true },
+  tractors: { label: 'tractors', shown: true },
 } satisfies Record<string, LayerEntry>;
 
 export type LayerName = keyof typeof LAYERS;
@@ -79,7 +82,7 @@ export function paintSteps(shown: LayerSwitches): PaintStep[] {
   const textures = Object.fromEntries(
     TEXTURES.map((texture) => [texture, shown[texture]]),
   ) as Required<TextureSwitches>;
-  const tractors = true;
+  const { tractors } = shown;
   return [
     ...overlay('laneways'),
     ...overlay('roads'),

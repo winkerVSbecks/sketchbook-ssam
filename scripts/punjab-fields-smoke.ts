@@ -2046,11 +2046,14 @@ test('the table lists every layer the panel shows, all shown to start', () => {
     'canola',
     'speckles',
     'edges',
+    'tractors',
   ]);
   const shown = startingLayers();
   layerNames().forEach((name) => {
     assert.equal(shown[name], true, name);
     assert.ok(LAYERS[name].label.length > 0);
+    // One short word, no longer than the longest before the tractors, so none wraps.
+    assert.ok(!LAYERS[name].label.includes(' ') && LAYERS[name].label.length <= 8, name);
   });
   // A fresh object each time: one sketch's switches are not another's.
   assert.notEqual(startingLayers(), shown);
@@ -2097,6 +2100,14 @@ test('each checkbox hides its own layer and nothing else', () => {
     canola: withTextures('canola'),
     speckles: withTextures('speckles'),
     edges: withTextures('edges'),
+    // The tractors, their shadows and their stubble go; nothing else changes.
+    tractors: all
+      .filter((step) => step.draw !== 'tractors')
+      .map((step) => {
+        if (step.draw === 'plots') return { ...step, harvest: false };
+        if (step.draw === 'shadows') return { ...step, tractors: false };
+        return step;
+      }),
   };
   layerNames().forEach((name) => {
     assert.deepEqual(paintSteps({ ...startingLayers(), [name]: false }), expected[name], name);
@@ -2114,6 +2125,17 @@ test('with no plants shown, the shadow layer casts only the tractors', () => {
   assert.deepEqual(
     steps.filter((step) => step.draw === 'shadows'),
     [{ draw: 'shadows', layers: [], tractors: true }],
+  );
+  // With the tractors off as well, there is no shadow layer at all.
+  assert.ok(
+    paintSteps({
+      ...startingLayers(),
+      trees: false,
+      bushes: false,
+      hayMounds: false,
+      pind: false,
+      tractors: false,
+    }).every((step) => step.draw !== 'shadows'),
   );
 });
 
