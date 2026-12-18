@@ -6,12 +6,13 @@
  * Each plot is filled by its own Nalee system (`fills.ts`), seeded by the plot's
  * place, so it looks the same however it came into view. Under its lines each
  * plot is solid in a deeper shade of their colour, so bare dirt shows only in the
- * bunds and along the ways. Some crop plots are canola fields: yellow lines on
- * dark olive, thick with square blossoms (`canolaFieldPalette`). About one green
- * plot in six is speckled: mottled with flecks, thick in places and thin in
- * others; about one plain green plot in eight is patchy, its lines lighter (or
- * darker) in a rectangle or two. Roads are filled too, by finer lines that keep
- * turning. Laneways are too narrow.
+ * bunds and along the ways. About one crop plot in eight is a canola field:
+ * yellow lines on dark olive, thick with square blossoms (`canolaFieldPalette`);
+ * the other crop plots take the green colours. About one green plot in six is
+ * speckled: mottled with flecks, thick in places and thin in others; about one
+ * plain green plot in eight is patchy, its lines lighter (or darker) in a
+ * rectangle or two. Roads are filled too, by finer lines that keep turning.
+ * Laneways are too narrow.
  *
  * `overlays.ts` lays roads, laneways, bushes and trees over them, the plants as
  * stacks of cubes (`voxels.ts`); `LAYERS` turns each off.

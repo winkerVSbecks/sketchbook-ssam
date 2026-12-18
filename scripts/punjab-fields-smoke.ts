@@ -888,6 +888,23 @@ test('about CANOLA_SHARE of crop plots are canola for the default seed', () => {
   assert.ok(Math.abs(share - CANOLA_SHARE) < 0.25 * CANOLA_SHARE, `${share}`);
 });
 
+test('canola is about one crop plot in eight, well below the old one in three', () => {
+  assert.equal(CANOLA_SHARE, 1 / 8);
+  const crops = fieldsAll.filter(({ kind }) => kind === 'crop');
+  const share = crops.filter(isCanola).length / crops.length;
+  assert.ok(share < 0.2, `${share}`);
+});
+
+test('the first tile of the default seed has canola plots', () => {
+  const [first] = createLand({
+    seed: 'punjab',
+    cols: COLS,
+    rows: ROWS,
+    plantingDensity: 0.06,
+  }).tilesIn({ x: 0, y: 0, w: COLS, h: ROWS });
+  assert.ok(plotPatches(first, lattice.toWorld, fieldsPalette()).some(isCanola));
+});
+
 test('crop plots drawn green are never speckled or patchy', () => {
   fieldsAll
     .filter(({ kind }) => kind === 'crop')

@@ -72,7 +72,7 @@ export const SPECKLED_SHARE = 1 / 6;
 /** Share of the other green plots that are patchy, where the palette has a patchy field. */
 export const PATCHY_SHARE = 1 / 8;
 /** Share of crop plots that are canola fields, where the palette has one; the rest are drawn green. */
-export const CANOLA_SHARE = 1 / 3;
+export const CANOLA_SHARE = 1 / 8;
 /** No blossom is smaller than this many device pixels across. */
 const BLOSSOM_LEAST = 2;
 const MAX_WORKERS = 4;
