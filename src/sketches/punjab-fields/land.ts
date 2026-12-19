@@ -28,7 +28,7 @@ export interface Land {
   tilesIn(bounds: LatticeRect): LandTile[];
 }
 
-const ROAD_WIDTH = 3;
+export const ROAD_WIDTH = 3;
 /**
  * Tiles kept at hand: more than a view zoomed all the way out takes in, with
  * the land built ahead of it, in the tall reel frame too (about 60 there, 36 in

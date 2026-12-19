@@ -351,3 +351,60 @@ export function createMistLayer(color: string, alpha: number): MistLayer {
     context.restore();
   };
 }
+
+/**
+ * The mist of a loop that wraps (trailer mode, `trailer.ts`): the same patches
+ * as `createMist`'s, but the noise is laid round a cylinder, so the density
+ * repeats every `period` land units down the land, as the land does, and the
+ * wind carries it once round a circle `WIND` long each turn of the clock, so at
+ * the end of a turn it is where it began. It does not burn off: the sketch
+ * holds its level at the panel's amount. Its own function, at the end of the
+ * file, so `createMist` is as it was.
+ */
+export function createLoopedMist(seed: string, period: number): Mist {
+  const random = Random.createRandom(`${seed}/mist`);
+  const wind = random.range(0, 2 * Math.PI);
+  const radius = WIND / (2 * Math.PI);
+  // Away from the noise's origin, where simplex noise is plainer.
+  const offsetX = random.range(-1e4, 1e4);
+  // A circle `period` round: its arc is the land's y, so a patch keeps its size.
+  const around = period / (2 * Math.PI);
+
+  const base = (u: number, v: number) => {
+    const angle = (2 * Math.PI * v) / period;
+    const [b, c] = [around * Math.cos(angle), around * Math.sin(angle)];
+    const n =
+      random.noise3D(u, b, c, 1 / PATCH) + FRAY_SHARE * random.noise3D(u, b, c, 1 / FRAY, 1);
+    return Math.min(1, Math.max(0, (n / (1 + FRAY_SHARE) + 1) / 2));
+  };
+  const density = (x: number, y: number, turn: number) => {
+    const t = 2 * Math.PI * (turn - Math.floor(turn));
+    return base(x - radius * Math.cos(wind + t) + offsetX, y - radius * Math.sin(wind + t));
+  };
+
+  // A stretch a few patches across and one period down: all the mist there is.
+  const span = { x: (3 * PATCH) / SAMPLES, y: period / SAMPLES };
+  const samples = Float64Array.from({ length: SAMPLES * SAMPLES }, (_, i) =>
+    base((i % SAMPLES) * span.x + offsetX, Math.floor(i / SAMPLES) * span.y),
+  );
+  const coverage = (level: number) => {
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += fillOf(samples[i], level);
+    return sum / samples.length;
+  };
+  const levels = new Map<number, number>();
+  const levelFor = (share: number) => {
+    if (share <= 0) return Infinity;
+    const known = levels.get(share);
+    if (known !== undefined) return known;
+    let [lo, hi] = [-SOFT, 1];
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      if (coverage(mid) > share) lo = mid;
+      else hi = mid;
+    }
+    levels.set(share, (lo + hi) / 2);
+    return (lo + hi) / 2;
+  };
+  return { density, coverage, levelFor };
+}

@@ -1,0 +1,362 @@
+/**
+ * Node smoke test for Fields of Punjab's trailer mode (`trailer.ts`, and the
+ * looped mist in `mist.ts`): the land that repeats along the flight, the
+ * camera that flies one period a loop, the copies of the band a frame draws,
+ * the mist that holds still in amount and comes back where it began, the
+ * title, the take's length, and what turning the mode on and off keeps.
+ * Run: `npx tsx scripts/punjab-trailer-smoke.ts` — exits non-zero on the first failure.
+ */
+import assert from 'node:assert/strict';
+
+import { growthAt, RUN_SECONDS } from '../src/sketches/punjab-fields/drift';
+import { FRAME_SIZES, visibleBounds } from '../src/sketches/punjab-fields/format';
+import type { Format } from '../src/sketches/punjab-fields/format';
+import { createLand, ROAD_WIDTH } from '../src/sketches/punjab-fields/land';
+import { createTiltedLattice } from '../src/sketches/punjab-fields/layout';
+import {
+  coverageAt,
+  createLoopedMist,
+  createMist,
+  mistCellPixels,
+  mistCells,
+} from '../src/sketches/punjab-fields/mist';
+import { fieldsPalette, overlayPalette } from '../src/sketches/punjab-fields/palette';
+import { isPlainGround, plotPatches, roadPatches } from '../src/sketches/punjab-fields/patches';
+import { chooseFarmsteads } from '../src/sketches/punjab-fields/pind';
+import {
+  EXPORT_FPS,
+  runPlayheadAt,
+  takeFrameCount,
+  takeFrameTimes,
+} from '../src/sketches/punjab-fields/take';
+import {
+  bandCopies,
+  bandRowsFor,
+  createTrailerLand,
+  enterTrailer,
+  leaveTrailer,
+  loopShare,
+  periodUnits,
+  REPEAT_MARGIN,
+  TRAILER_HYPOT,
+  TRAILER_ROWS,
+  TRAILER_SECONDS,
+  TRAILER_STEP,
+  TRAILER_TILT,
+  trailerFlight,
+  trailerTitleOpacity,
+  trailerTurn,
+} from '../src/sketches/punjab-fields/trailer';
+import { ZOOM } from '../src/sketches/punjab-fields/zoom';
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  fn();
+  passed++;
+  console.log(`  ✓ ${name}`);
+}
+
+/** As in `fields.ts`. */
+const CELL = 4;
+const LAND_SIDE = 1080;
+const lattice = createTiltedLattice({
+  width: LAND_SIDE,
+  height: LAND_SIDE,
+  cell: CELL,
+  tilt: TRAILER_TILT,
+});
+const SEEDS = ['punjab', 'trailer-1', 'trailer-2'];
+const ZOOMS = [0.25, 0.5, 0.73, 1, 1.37, 2];
+const FORMATS: Format[] = ['square', 'reel'];
+const landOf = (seed: string, bandRows: number) =>
+  createTrailerLand({ seed, cols: lattice.cols, bandRows, cell: CELL, plantingDensity: 0.06 });
+
+console.log('period');
+
+test('the step is a Pythagorean triple near 35°, a row deep plus its road', () => {
+  const { x, y } = TRAILER_STEP;
+  assert.equal(x * x + y * y, TRAILER_HYPOT * TRAILER_HYPOT);
+  const degrees = (TRAILER_TILT * 180) / Math.PI;
+  assert.ok(Math.abs(degrees - 35) < 0.6, `${degrees}`);
+  assert.equal(TRAILER_ROWS + ROAD_WIDTH, y);
+  // Rows meet at T-junctions: the shift is well away from a whole tile.
+  const stepX = lattice.cols + ROAD_WIDTH;
+  const shift = x % stepX;
+  assert.ok(shift > 40 && shift < stepX - 40, `${shift} of ${stepX}`);
+});
+
+test('one period points straight down the screen, a whole number of canvas units long', () => {
+  for (const bandRows of [1, 2, 3, 5]) {
+    const { period } = landOf('punjab', bandRows);
+    const [x0, y0] = lattice.toWorld(0, 0);
+    const [x1, y1] = lattice.toWorld(period.x, period.y);
+    assert.ok(Math.abs(x1 - x0) < 1e-9, `drift across ${x1 - x0}`);
+    assert.ok(Math.abs(y1 - y0 - periodUnits(bandRows, CELL)) < 1e-9);
+    assert.ok(Number.isInteger(periodUnits(bandRows, CELL)));
+  }
+  assert.equal(periodUnits(1, CELL), 1844);
+});
+
+test('a frame never shows the same land twice: rows a period by format and zoom', () => {
+  for (const format of FORMATS) {
+    for (const zoom of [...ZOOMS, ZOOM.min, ZOOM.max]) {
+      const height = FRAME_SIZES[format].y;
+      const rows = bandRowsFor(height, zoom, CELL);
+      assert.ok(height / zoom + REPEAT_MARGIN <= periodUnits(rows, CELL));
+      // And no more than that: the flight is as slow as it can be.
+      if (rows > 1) assert.ok(height / zoom + REPEAT_MARGIN > periodUnits(rows - 1, CELL));
+    }
+  }
+  assert.equal(bandRowsFor(1080, 1, CELL), 1);
+  assert.equal(bandRowsFor(1920, 1, CELL), 2);
+  assert.equal(bandRowsFor(1080, 0.25, CELL), 3);
+  assert.equal(bandRowsFor(1920, 0.25, CELL), 5);
+});
+
+console.log('land');
+
+test('the land one period on is the same land: plan, plantings, fills, farmsteads, hay', () => {
+  const palette = fieldsPalette();
+  for (const seed of SEEDS) {
+    for (const bandRows of [1, 2, 3]) {
+      const land = landOf(seed, bandRows);
+      for (let row = -bandRows; row < bandRows; row++) {
+        for (const column of [-2, -1, 0, 1, 2]) {
+          const a = land.tileAt(column, row);
+          const b = land.tileAt(column, row + bandRows);
+          assert.equal(b.x - a.x, land.period.x);
+          assert.equal(b.y - a.y, land.period.y);
+          assert.equal(a.seed, b.seed);
+          assert.deepEqual(a.layout, b.layout);
+          const specs = (tile: typeof a) => [
+            ...plotPatches(tile, lattice.toWorld, palette).map((patch) => patch.wanted.spec),
+            ...roadPatches(tile, lattice.toWorld, overlayPalette).map((p) => p.wanted.spec),
+          ];
+          assert.deepEqual(specs(a), specs(b));
+          const yards = (tile: typeof a) =>
+            chooseFarmsteads(tile.seed, tile.layout, palette).map(({ plot }) => plot);
+          assert.deepEqual(yards(a), yards(b));
+          const hay = (tile: typeof a) =>
+            tile.layout.plots.filter((plot) => isPlainGround(plot, tile.seed, palette));
+          assert.deepEqual(hay(a), hay(b));
+        }
+      }
+    }
+  }
+});
+
+test('the rows of a period differ, and so do the columns', () => {
+  const land = landOf('punjab', 3);
+  const seeds = new Set(
+    [0, 1, 2].flatMap((row) => [0, 1, 2].map((column) => land.tileAt(column, row).seed)),
+  );
+  assert.equal(seeds.size, 9);
+  assert.equal(land.tileAt(0, 0).seed, 'punjab');
+});
+
+test('tiles meet with a road between them and leave no gap', () => {
+  const land = landOf('punjab', 2);
+  const a = land.tileAt(0, 0);
+  const right = land.tileAt(1, 0);
+  const below = land.tileAt(0, 1);
+  assert.equal(right.x - a.x, a.layout.cols + ROAD_WIDTH);
+  assert.equal(below.y - a.y, a.layout.rows + ROAD_WIDTH);
+  assert.equal(a.layout.rows, TRAILER_ROWS);
+  // The road along a tile's bottom runs the whole step, so a shifted row meets it.
+  const bottom = a.layout.ways.find((way) => way.along === 'x' && way.y === a.layout.rows);
+  assert.equal(bottom?.w, a.layout.cols + ROAD_WIDTH);
+});
+
+test('tilesIn gives the band only, every tile in it that the bounds touch', () => {
+  const land = landOf('punjab', 2);
+  const found = land.tilesIn({ x: -500, y: -2000, w: 1500, h: 5000 });
+  assert.ok(found.length > 0);
+  assert.ok(found.every((tile) => tile.y === 0 || tile.y === TRAILER_STEP.y));
+  const rows = new Set(found.map((tile) => tile.y));
+  assert.equal(rows.size, 2);
+  assert.deepEqual(land.tilesIn({ x: 0, y: 2 * TRAILER_STEP.y + 10, w: 100, h: 100 }), []);
+});
+
+test('the bare seed has the same tile at the origin whatever the period', () => {
+  const one = landOf('punjab', 1).tileAt(0, 0);
+  const three = landOf('punjab', 3).tileAt(0, 0);
+  assert.deepEqual(one.layout, three.layout);
+});
+
+test('trailer off: the usual land is as it was (35°, the origin is the bare seed), rows as deep', () => {
+  const usual = createTiltedLattice({
+    width: LAND_SIDE,
+    height: LAND_SIDE,
+    cell: CELL,
+    tilt: (35 * Math.PI) / 180,
+  });
+  assert.equal(usual.rows, TRAILER_ROWS);
+  const land = createLand({ seed: 'punjab', cols: usual.cols, rows: usual.rows });
+  const [tile] = land.tilesIn({ x: 0, y: 0, w: 1, h: 1 });
+  assert.equal(tile.seed, 'punjab');
+  assert.equal(tile.layout.rows, usual.rows);
+});
+
+console.log('flight');
+
+test('one loop on the camera is exactly one period on, in whole device pixels', () => {
+  for (const format of FORMATS) {
+    const frame = FRAME_SIZES[format];
+    for (const zoom of ZOOMS) {
+      const rows = bandRowsFor(frame.y, zoom, CELL);
+      const period = periodUnits(rows, CELL);
+      for (const pixelRatio of [1, 2]) {
+        for (const pan of [
+          { x: 0, y: 0 },
+          { x: 123.4, y: -987.65 },
+        ]) {
+          const view = { pan, zoom };
+          for (const turn of [0, 0.3, 1, 5]) {
+            const a = trailerFlight(view, frame, turn, period, pixelRatio);
+            const b = trailerFlight(view, frame, turn + 1, period, pixelRatio);
+            assert.equal(b.origin.x, a.origin.x);
+            assert.equal(b.origin.y, a.origin.y + a.step);
+            assert.ok(Number.isInteger(a.step * pixelRatio));
+            assert.ok(Number.isInteger(a.origin.y * pixelRatio));
+          }
+          const { zoom: drawn, step } = trailerFlight(view, frame, 0, period, pixelRatio);
+          assert.ok(Math.abs(drawn * period - step) < 1e-9);
+          assert.ok(Math.abs(drawn - zoom) <= 0.5 / period + 1e-12, `${drawn} for ${zoom}`);
+        }
+      }
+    }
+  }
+});
+
+test('the flight goes straight up at a constant speed, over the user centre half-way', () => {
+  const frame = FRAME_SIZES.square;
+  const period = periodUnits(1, CELL);
+  const view = { pan: { x: 40, y: 10 }, zoom: 1 };
+  const ys = [0, 0.25, 0.5, 0.75].map((t) => trailerFlight(view, frame, t, period, 2).origin.y);
+  const steps = ys.slice(1).map((y, i) => y - ys[i]);
+  steps.forEach((d) => assert.ok(Math.abs(d - period / 4) <= 0.5));
+  const xs = [0, 0.5, 0.9].map((t) => trailerFlight(view, frame, t, period, 2).origin.x);
+  assert.equal(new Set(xs).size, 1);
+  const half = trailerFlight(view, frame, 0.5, period, 2);
+  const bounds = visibleBounds({ ...view, zoom: half.zoom }, frame, 0, half.origin);
+  assert.ok(Math.abs(bounds.x + bounds.w / 2 - (LAND_SIDE / 2 + 40)) < 1);
+  assert.ok(Math.abs(bounds.y + bounds.h / 2 - (LAND_SIDE / 2 + 10)) < 1);
+});
+
+test('the copies of the band drawn one loop on are the ones before, one period lower', () => {
+  const band = 2 * TRAILER_STEP.y;
+  const before = bandCopies(-300, 900, band, 20);
+  const after = bandCopies(-300 - band, 900 - band, band, 20);
+  assert.deepEqual(
+    after,
+    before.map((k) => k - 1),
+  );
+  // Every copy that reaches the rows is there, and none further off.
+  for (let k = -5; k <= 5; k++) {
+    const reaches = -300 - k * band <= band + 20 && 900 - k * band >= -20;
+    assert.equal(before.includes(k), reaches, `copy ${k}`);
+  }
+});
+
+console.log('clock, take and title');
+
+test('the take is one loop: 10 × fps frames, and the next would be frame 0 again', () => {
+  for (const fps of [...EXPORT_FPS, 24]) {
+    assert.equal(takeFrameCount(TRAILER_SECONDS, fps), TRAILER_SECONDS * fps);
+    const times = takeFrameTimes(TRAILER_SECONDS, fps);
+    const turns = times.map((ms) => trailerTurn(runPlayheadAt(ms), RUN_SECONDS));
+    assert.equal(turns[0], 0);
+    turns.forEach((turn) => assert.ok(turn >= 0 && turn < 1));
+    // The frame after the last is a whole loop on.
+    const next = times[times.length - 1] + 1000 / fps;
+    assert.ok(Math.abs(trailerTurn(runPlayheadAt(next), RUN_SECONDS) - 1) < 1e-9);
+  }
+});
+
+test('the live run holds a whole number of loops', () => {
+  assert.equal(RUN_SECONDS % TRAILER_SECONDS, 0);
+  assert.equal(trailerTurn(1, RUN_SECONDS), RUN_SECONDS / TRAILER_SECONDS);
+  assert.equal(loopShare(trailerTurn(0.5, RUN_SECONDS)), 0);
+  assert.equal(growthAt(0), 0);
+});
+
+test('the title is on at full strength for the whole loop', () => {
+  for (let i = 0; i <= 100; i++) assert.equal(trailerTitleOpacity(true), 1);
+  assert.equal(trailerTitleOpacity(false), 0);
+});
+
+test('turning it on turns the title on; off puts back every camera and mist setting', () => {
+  const camera = { drift: true, move: 'glide', title: false, titleStyle: 'pixel', loop: 40 };
+  const mist = { mist: true, amount: 0.3 };
+  const was = structuredClone({ camera, mist });
+  const saved = enterTrailer(camera, mist);
+  assert.equal(camera.title, true);
+  camera.titleStyle = 'font';
+  camera.drift = false;
+  mist.amount = 0.9;
+  leaveTrailer(camera, mist, saved);
+  assert.deepEqual({ camera, mist }, was);
+});
+
+console.log('mist');
+
+test('the looped mist repeats down the land with the period, and across a loop', () => {
+  for (const rows of [1, 3]) {
+    const period = periodUnits(rows, CELL);
+    const mist = createLoopedMist('punjab', period);
+    for (let i = 0; i < 200; i++) {
+      const [x, y, t] = [i * 37.3 - 2000, i * 91.7 - 5000, (i % 10) / 10];
+      const d = mist.density(x, y, t);
+      assert.ok(Math.abs(mist.density(x, y + period, t) - d) < 1e-9);
+      assert.ok(Math.abs(mist.density(x, y - 3 * period, t) - d) < 1e-9);
+      assert.ok(Math.abs(mist.density(x, y, t + 1) - d) < 1e-9);
+    }
+    assert.equal(mist.density(10, 20, 1), mist.density(10, 20, 0));
+  }
+});
+
+test('the looped mist drifts within the loop, and holds the amount set', () => {
+  const mist = createLoopedMist('punjab', periodUnits(1, CELL));
+  const moved = [0.25, 0.5].some((t) => mist.density(300, 400, t) !== mist.density(300, 400, 0));
+  assert.ok(moved);
+  for (const amount of [0.15, 0.4, 0.7]) {
+    const covered = mist.coverage(mist.levelFor(amount));
+    assert.ok(Math.abs(covered - amount) < 0.01, `${covered} for ${amount}`);
+  }
+  // The usual mist still burns off and is its own.
+  assert.equal(coverageAt(0.5, 0.9), 0);
+  assert.notEqual(createMist('punjab').density(0, 0, 0), mist.density(0, 0, 0));
+});
+
+test('the lit squares one loop on, a period lower, are the same squares', () => {
+  for (const format of FORMATS) {
+    const frame = FRAME_SIZES[format];
+    for (const zoom of [0.25, 1, 2]) {
+      const rows = bandRowsFor(frame.y, zoom, CELL);
+      const period = periodUnits(rows, CELL);
+      const mist = createLoopedMist('punjab', period);
+      const level = mist.levelFor(0.4);
+      for (const pixelRatio of [1, 2]) {
+        const view = { pan: { x: 0, y: 0 }, zoom };
+        const cell = mistCellPixels(zoom, pixelRatio);
+        const cellsAt = (turn: number) => {
+          const flight = trailerFlight(view, frame, turn, period, pixelRatio);
+          return mistCells(mist, level, loopShare(turn), {
+            width: frame.x * pixelRatio,
+            height: frame.y * pixelRatio,
+            cell,
+            origin: { x: flight.origin.x * pixelRatio, y: flight.origin.y * pixelRatio },
+            scale: flight.zoom * pixelRatio,
+          });
+        };
+        const first = cellsAt(0);
+        const next = cellsAt(1);
+        assert.ok(first.count > 0);
+        assert.equal(next.count, first.count);
+        assert.deepEqual(next.lit, first.lit);
+      }
+    }
+  }
+});
+
+console.log(`\n${passed} tests passed`);
