@@ -33,16 +33,19 @@ const cusp = {
 };
 
 /**
- * Grid sizes this fork draws from — the shared config's 5×5 and 4×4 grids
- * pack the windows too densely. A layout whose polygon reaches no window is
- * redrawn (up to `attempts` times) instead of rendering a bare title bar.
+ * Keeps the windows sparse. Grids come from this list (the shared config's
+ * 5×5 packs too many windows), and a layout with more than `maxWindows`
+ * windows, or whose polygon reaches none of them, is redrawn up to `attempts`
+ * times. 3×3 only ever merges down to two windows; 4×4 is what yields three.
  */
 const density = {
   res: [
+    [4, 4],
     [3, 3],
     [2, 2],
   ] as [number, number][],
-  attempts: 20,
+  maxWindows: 3,
+  attempts: 40,
 };
 const res: [number, number] = Random.pick(density.res);
 
@@ -214,15 +217,15 @@ function applyCuspChrome(p: CuspPalette): void {
   colors.shadow = withAlpha(p.tiers.high[k].css, 0.18);
 }
 
-// Draw layouts until one has a window the polygon actually reaches; the last
-// draw stands if none does within `density.attempts`.
+// Draw layouts until one is sparse enough and has a window the polygon
+// actually reaches; the last draw stands if none does within `density.attempts`.
 function generateReachingLayout(
   width: number,
   height: number,
   grid: { x: number; y: number; w: number; h: number }
 ): ReturnType<typeof generateDomainSystem> {
   let system = generateLayout(width, height, grid);
-  for (let i = 1; i < density.attempts && !reachesWindow(system); i++) {
+  for (let i = 1; i < density.attempts && !acceptable(system); i++) {
     system = generateLayout(width, height, grid);
   }
   return system;
@@ -248,7 +251,8 @@ function generateLayout(
   );
 }
 
-function reachesWindow({ domains, relativePolygon }: ReturnType<typeof generateDomainSystem>): boolean {
+function acceptable({ domains, relativePolygon }: ReturnType<typeof generateDomainSystem>): boolean {
+  if (domains.filter((d) => !isIsland(d)).length > density.maxWindows) return false;
   const polygon = relativePolygonToPolygon(relativePolygon, baseGrid, baseGrid, 0);
   const atBase = domains.map((d) => {
     const { rect, rectWithInset } = d.scale(baseGrid, baseGrid, 0);
