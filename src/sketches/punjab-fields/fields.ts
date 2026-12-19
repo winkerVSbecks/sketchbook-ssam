@@ -115,8 +115,9 @@ import {
   MIST_DEFAULTS,
   mistCellPixels,
   mistCells,
+  splitMist,
 } from './mist';
-import type { MistParams } from './mist';
+import type { DeviceRect, MistParams } from './mist';
 import { createPanel } from './panel';
 import { chooseFarmsteads, withYards } from './pind';
 import { drawFarmsteads } from './pind-draw';
@@ -386,9 +387,16 @@ function createScene(
   });
   let drewTractors = false;
   const mist = createMist(seed);
+  // One for each pass: rewriting a canvas already drawn from this frame would
+  // stall the frame until the drawing so far is done.
   const mistLayer = createMistLayer(mistTone.color, mistTone.alpha);
-  /** The mist over a view drawn at `origin`, its squares sized for `zoom`. */
-  const drawMist = (view: View, origin: Pt, zoom: number, turn: number) => {
+  const mistThinLayer = createMistLayer(mistTone.color, mistTone.alpha);
+  /**
+   * The mist over a view drawn at `origin`, its squares sized for `zoom`: lays
+   * what goes under the tall things and hands back the thin veil over them,
+   * which leaves `clear` (the tractors) alone.
+   */
+  const drawMist = (view: View, origin: Pt, zoom: number, turn: number, clear: DeviceRect[]) => {
     const { pixelRatio, canvas } = props;
     const level = mist.levelFor(coverageAt(mistParams.amount, turn));
     const cell = mistCellPixels(zoom, pixelRatio);
@@ -399,7 +407,9 @@ function createScene(
       origin: { x: origin.x * pixelRatio, y: origin.y * pixelRatio },
       scale: view.zoom * pixelRatio,
     });
-    mistLayer(context, cells, cell);
+    const { low, high } = splitMist(cells, cell, clear);
+    mistLayer(context, low, cell);
+    return () => mistThinLayer(context, high, cell);
   };
 
   const load = (bounds: Bounds): Content => {
@@ -434,8 +444,8 @@ function createScene(
     growth: number,
     zoom: number,
     time: number,
-    /** Lays the mist, if there is any. */
-    mistOver?: () => void,
+    /** Lays the mist, if there is any, clear of `clear`; hands back its thin veil. */
+    mistOver?: (clear: DeviceRect[]) => () => void,
   ) => {
     const fit = lineFit(zoom);
     const plants = plantSize(zoom);
@@ -444,6 +454,7 @@ function createScene(
       ? rigsIn(plots, growth, time, plants)
       : [];
     drewTractors = rigs.length > 0;
+    let mistThin: (() => void) | undefined;
     // Every plant's shadow comes before the plants, as one layer, so none falls on a plant.
     const paintStep = (step: PaintStep) => {
       switch (step.draw) {
@@ -471,7 +482,10 @@ function createScene(
           rigLayer.body(context, rigs, plants);
           return;
         case 'mist':
-          mistOver?.();
+          mistThin = mistOver?.(rigLayer.reach(context, rigs, plants));
+          return;
+        case 'mistThin':
+          mistThin?.();
       }
     };
     steps.forEach(paintStep);
@@ -582,7 +596,7 @@ function createScene(
       // when the lines do, not at every step of a glide's zoom.
       const mistOver =
         mistParams.mist && mistTurn !== undefined && !clips.length
-          ? () => drawMist(view, origin, buildZoom, mistTurn)
+          ? (clear: DeviceRect[]) => drawMist(view, origin, buildZoom, mistTurn, clear)
           : undefined;
       paint(shown, growth, fitZoom, time, mistOver);
       context.restore();

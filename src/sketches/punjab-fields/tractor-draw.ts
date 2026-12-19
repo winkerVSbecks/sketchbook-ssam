@@ -129,6 +129,25 @@ export function drawRigs({ toWorld, cell, tones, shadow }: RigConfig) {
       });
       context.restore();
     },
+    /** Where each rig is drawn, in device pixels: its boxes, risen, a pixel round. */
+    reach: (context: CanvasRenderingContext2D, rigs: RigDrawing[], size: number) =>
+      rigs
+        .filter(({ grown }) => grown > 0)
+        .map((rig) => {
+          const { boxes, unit } = place(context, rig, size);
+          const points = boxes.flatMap(({ ground, top }) => {
+            const rise = Math.round(top * RISE * unit) + 1;
+            return ground.flatMap(([x, y]): Point[] => [
+              [x, y],
+              [x + rise, y - rise],
+            ]);
+          });
+          const xs = points.map(([x]) => x);
+          const ys = points.map(([, y]) => y);
+          const [x0, y0] = [Math.floor(Math.min(...xs)) - 1, Math.floor(Math.min(...ys)) - 1];
+          const [x1, y1] = [Math.ceil(Math.max(...xs)) + 1, Math.ceil(Math.max(...ys)) + 1];
+          return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        }),
     cast: (
       scratch: CanvasRenderingContext2D,
       context: CanvasRenderingContext2D,

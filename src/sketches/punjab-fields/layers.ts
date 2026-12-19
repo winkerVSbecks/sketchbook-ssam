@@ -66,8 +66,12 @@ export type PaintStep =
   | { draw: 'shadows'; layers: BlockLayerName[]; tractors: boolean }
   /** The tractors. */
   | { draw: 'tractors' }
-  /** The mist (`mist.ts`): over the ground, its lines and the shadows, under all that stands. */
-  | { draw: 'mist' };
+  /**
+   * The mist (`mist.ts`): over the ground, its lines and the shadows, then,
+   * after all that stands, its thinner veil over them (`mistThin`).
+   */
+  | { draw: 'mist' }
+  | { draw: 'mistThin' };
 
 const BLOCK_LAYERS: BlockLayerName[] = ['bushes', 'hayMounds', 'pind', 'trees'];
 const TEXTURES: Texture[] = ['canola', 'speckles', 'edges'];
@@ -81,9 +85,10 @@ export interface PaintOptions {
 /**
  * What is painted, in order, with these layers shown: the ways under their
  * lines, the plots with their harvest, every shadow, the mist if it is on, the
- * tractors, then the blocks, nearest last. So the mist lies low: it covers the
- * ground, its lines, the ways and the shadows, while the tractors and every
- * block (trees, bushes, hay and the farmsteads) stand up through it.
+ * tractors, the blocks, nearest last, and the mist's thin veil. So the mist
+ * lies low: it covers the ground, its lines, the ways and the shadows, every
+ * block (trees, bushes, hay and the farmsteads) stands faded in it, and the
+ * tractors stay clear of it (the veil skips them).
  */
 export function paintSteps(shown: LayerSwitches, { mist = false }: PaintOptions = {}): PaintStep[] {
   const overlay = (layer: OverlayLayer): PaintStep[] =>
@@ -105,5 +110,6 @@ export function paintSteps(shown: LayerSwitches, { mist = false }: PaintOptions 
     // Under the plants: where a tree's crown reaches over a field, the tractor drives beneath it.
     ...(tractors ? [{ draw: 'tractors' } as const] : []),
     ...blocks.flatMap(overlay),
+    ...(mist ? [{ draw: 'mistThin' } as const] : []),
   ];
 }

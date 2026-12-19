@@ -60,10 +60,14 @@ import {
   createMistLayer,
   FILL_CAP,
   MIST_DEFAULTS,
+  splitMist,
+  THIN_CAP,
   mistCellPixels,
   mistCells,
 } from '../src/sketches/punjab-fields/mist';
-import type { MistContext, MistFrame } from '../src/sketches/punjab-fields/mist';
+import type { DeviceRect, MistContext, MistFrame } from '../src/sketches/punjab-fields/mist';
+import { drawRigs } from '../src/sketches/punjab-fields/tractor-draw';
+import type { RigPose } from '../src/sketches/punjab-fields/tractor';
 import type { Land, LandTile } from '../src/sketches/punjab-fields/land';
 import {
   createFieldLayout,
@@ -4607,20 +4611,21 @@ test('mist is on at the start, at amount 0.15', () => {
   assert.deepEqual(MIST_DEFAULTS, { mist: true, amount: 0.15 });
 });
 
-test('mist: with it off the paint steps are exactly as before; on, it lies after the shadows, under all that stands', () => {
+test('mist: with it off the paint steps are exactly as before; on, it lies after the shadows, its thin veil after all that stands', () => {
   const all = startingLayers();
   assert.deepEqual(paintSteps(all, { mist: false }), paintSteps(all));
   assert.deepEqual(paintSteps(all, {}), paintSteps(all));
   for (const name of layerNames()) {
     const shown = { ...all, [name]: false };
     assert.deepEqual(paintSteps(shown, { mist: false }), paintSteps(shown), name);
-    // On, it is one step more and nothing else moves.
+    // On, it is two steps more, the mist and its thin veil last, and nothing else moves.
     const withMist = paintSteps(shown, { mist: true });
     assert.deepEqual(
-      withMist.filter((step) => step.draw !== 'mist'),
+      withMist.filter((step) => step.draw !== 'mist' && step.draw !== 'mistThin'),
       paintSteps(shown),
       name,
     );
+    assert.deepEqual(withMist.at(-1), { draw: 'mistThin' }, name);
   }
   const steps = paintSteps(all, { mist: true }).map((step) =>
     step.draw === 'overlay' ? step.layer : step.draw,
@@ -4630,7 +4635,7 @@ test('mist: with it off the paint steps are exactly as before; on, it lies after
     assert.ok(at(below) < at('mist'), below);
   }
   for (const above of ['tractors', 'bushes', 'hayMounds', 'pind', 'trees']) {
-    assert.ok(at(above) > at('mist'), above);
+    assert.ok(at(above) > at('mist') && at(above) < at('mistThin'), above);
   }
 });
 
@@ -4747,6 +4752,152 @@ test('mist: never a solid sheet, at most the cap of any 8 × 8 tile lit at any d
       if (level === -10) assert.equal(fullest, most, `the thickest is the cap, zoom ${zoom}`);
     }
   }
+});
+
+test('mist over tall things: a thinner share than over the ground at every density, none where the ground has none', () => {
+  assert.ok(THIN_CAP > 0 && THIN_CAP < FILL_CAP, `${THIN_CAP}`);
+  const [most, thinMost] = [Math.round(64 * FILL_CAP), Math.round(64 * THIN_CAP) - 1];
+  // At every density, held level over a frame: thinner over tall things, none where the ground has none.
+  const frame1 = mistFrame(1, { x: 0, y: 0 });
+  for (let d = 0; d <= 0.16; d += 0.0005) {
+    const flat = { density: () => d } as unknown as ReturnType<typeof createMist>;
+    const { cols, lit, thin } = mistCells(flat, 0, 0, frame1);
+    let [n, t] = [0, 0];
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 8; x++) {
+        n += lit[y * cols + x];
+        t += thin[y * cols + x];
+      }
+    }
+    if (n === 0) assert.equal(t, 0, `${d}`);
+    else assert.ok(t < n, `density ${d}: ${t} of ${n}`);
+  }
+  const mist = createMist('punjab');
+  for (const zoom of [0.25, 1, 2]) {
+    const frame = mistFrame(zoom, { x: 0, y: 0 });
+    for (const level of [
+      -10,
+      mist.levelFor(1),
+      mist.levelFor(0.7),
+      mist.levelFor(0.15),
+      Infinity,
+    ]) {
+      const { cols, rows, lit, thin } = mistCells(mist, level, 0.1, frame);
+      // A square is thin only where it is lit.
+      for (let i = 0; i < lit.length; i++) assert.ok(thin[i] <= lit[i], `${zoom} ${level} ${i}`);
+      let [tiles, thinnest] = [0, 0];
+      for (let by = 0; by + 8 <= rows; by += 8) {
+        for (let bx = 0; bx + 8 <= cols; bx += 8) {
+          let [n, t] = [0, 0];
+          for (let y = by; y < by + 8; y++) {
+            for (let x = bx; x < bx + 8; x++) {
+              n += lit[y * cols + x];
+              t += thin[y * cols + x];
+            }
+          }
+          if (n === 0) assert.equal(t, 0);
+          else assert.ok(t <= n, `zoom ${zoom} level ${level}: ${t} of ${n}`);
+          assert.ok(t <= thinMost && n <= most);
+          if (n > 0) tiles++;
+          thinnest = Math.max(thinnest, t);
+        }
+      }
+      // The thickest still shows a veil over the tall things, never none.
+      if (level === -10) assert.equal(thinnest, thinMost, `zoom ${zoom}`);
+      if (level === Infinity) assert.equal(tiles, 0);
+    }
+  }
+});
+
+test('mist in two passes: every lit square once, the thin ones last, none of them over the tractor', () => {
+  const mist = createMist('punjab');
+  const frame = mistFrame(1, { x: 0, y: 0 });
+  const cells = mistCells(mist, mist.levelFor(0.7), 0.1, frame);
+  const { cols, rows, lit, thin } = cells;
+  const check = (clear: DeviceRect[]) => {
+    const { low, high } = splitMist(cells, frame.cell, clear);
+    let [l, h] = [0, 0];
+    for (let i = 0; i < lit.length; i++) {
+      assert.equal(low.lit[i] + high.lit[i], lit[i], `${i}`);
+      assert.ok(high.lit[i] <= thin[i]);
+      l += low.lit[i];
+      h += high.lit[i];
+    }
+    assert.equal(low.count, l);
+    assert.equal(high.count, h);
+    return high;
+  };
+  // With nothing kept clear, the thin squares are the last pass.
+  assert.deepEqual(check([]).lit, thin);
+  // Over the tractor none: a rectangle not on the squares' grid, and one off the canvas's edge.
+  const rects: DeviceRect[] = [
+    { x: 101.5, y: 203.25, w: 37, h: 29 },
+    { x: -10, y: frame.height - 12, w: 40, h: 40 },
+  ];
+  const high = check(rects);
+  let overTractor = 0;
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const [x0, y0] = [col * frame.cell, row * frame.cell];
+      const touches = rects.some(
+        ({ x, y, w, h }) => x0 < x + w && x0 + frame.cell > x && y0 < y + h && y0 + frame.cell > y,
+      );
+      if (touches) overTractor += high.lit[row * cols + col];
+    }
+  }
+  assert.equal(overTractor, 0);
+});
+
+test("mist: the tractor's reach holds every pixel it draws, at every heading", () => {
+  const ratio = 2;
+  const rigs = drawRigs({
+    toWorld: (x, y) => [x * 9, y * 9],
+    cell: 9,
+    tones: tractorTones,
+    shadow: '#000',
+  });
+  for (let k = 0; k < 16; k++) {
+    const angle = (k / 16) * 2 * Math.PI;
+    const pose = { tractor: { middle: [3, 4], heading: [Math.cos(angle), Math.sin(angle)] } };
+    const rig = { pose: pose as unknown as RigPose, at: { x: 10, y: 20 }, grown: 1 };
+    const points: [number, number][] = [];
+    const transform = { a: ratio, b: 0, c: 0, d: ratio, e: 5, f: 7 };
+    const context = {
+      getTransform: () => transform,
+      save() {},
+      restore() {},
+      setTransform() {},
+      beginPath() {},
+      closePath() {},
+      fill() {},
+      moveTo: (x: number, y: number) => points.push([x, y]),
+      lineTo: (x: number, y: number) => points.push([x, y]),
+      fillStyle: '',
+    } as unknown as CanvasRenderingContext2D;
+    for (const size of [0.5, 1, 2]) {
+      points.length = 0;
+      const [reach] = rigs.reach(context, [rig], size);
+      rigs.body(context, [rig], size);
+      assert.ok(points.length > 0);
+      for (const [x, y] of points) {
+        assert.ok(
+          x >= reach.x && x <= reach.x + reach.w && y >= reach.y && y <= reach.y + reach.h,
+          `${k} ${size}: ${x},${y} outside ${JSON.stringify(reach)}`,
+        );
+      }
+    }
+  }
+  // Not risen yet, nothing to keep clear.
+  assert.deepEqual(
+    rigs.reach(
+      {
+        getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+      } as unknown as CanvasRenderingContext2D,
+      [],
+      1,
+    ),
+    [],
+  );
 });
 
 test('mist: the same seed gives the same mist; another seed, another', () => {

@@ -15,6 +15,14 @@
  * density moves through them. Their size follows the zoom gently, as the lines
  * do (`mistCellPixels`).
  *
+ * What stands up through it (trees, bushes, hay, the farmsteads) gets a
+ * thinner veil of the same squares: those whose threshold beats the density
+ * scaled by `THIN_CAP` instead (`thin`), a subset of the lit ones. So the mist
+ * is laid in two passes (`splitMist`): before the tall things, the squares
+ * only the ground gets; after them, the thin ones, which over bare ground fall
+ * just where they always did. The tractor is kept clear: the squares over it
+ * go down in the first pass, under it.
+ *
  * It burns off: at the start of its clock it covers the share of the land the
  * panel's `mist amount` asks for, and that falls, eased, to nothing at
  * `CLEAR_AT` of the clock (`coverageAt`). The level rises to match
@@ -46,6 +54,14 @@ export const CLEAR_AT = 0.65;
  * read as a screen pattern more than fog.
  */
 export const FILL_CAP = 0.625;
+/**
+ * The most of the squares the mist lights over what stands up through it, in
+ * its thickest middle: 15 of every 64, so a tree or a house reads as a shape
+ * faded into the fog, never erased. Chosen from renders at amount 0.7 and 1:
+ * 0.3125 and 0.4375 all but lost a dark tree on the green mist, 0.1875 left
+ * the trees too near their clear colour.
+ */
+export const THIN_CAP = 0.25;
 /** Samples of the density the coverage is measured on: a square of this many a side. */
 const SAMPLES = 64;
 /** Square size on the screen at zoom 1, in canvas units, and how it follows the zoom. */
@@ -186,6 +202,54 @@ export interface MistCells {
   count: number;
 }
 
+/** The squares lit over a frame: over the ground, and the thinner veil over what stands. */
+export interface MistField extends MistCells {
+  /** Lit over the tall things too: always a lit square, never more than `THIN_CAP` of a tile. */
+  thin: Uint8Array;
+}
+
+/** A rectangle of the canvas, in device pixels. */
+export interface DeviceRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * The mist in its two passes: `low` goes down before the tall things, `high`
+ * after them. Together they are every lit square once. A thin square inside
+ * one of `clear` goes in `low`, so what is drawn there between the two (the
+ * tractor) stays clear of it.
+ */
+export function splitMist(
+  { cols, rows, lit, thin }: MistField,
+  cell: number,
+  clear: DeviceRect[] = [],
+): { low: MistCells; high: MistCells } {
+  const high = thin.slice();
+  for (const { x, y, w, h } of clear) {
+    const [c0, c1] = [Math.max(0, Math.floor(x / cell)), Math.min(cols, Math.ceil((x + w) / cell))];
+    const [r0, r1] = [Math.max(0, Math.floor(y / cell)), Math.min(rows, Math.ceil((y + h) / cell))];
+    for (let row = r0; row < r1; row++) {
+      high.fill(0, row * cols + c0, row * cols + Math.max(c0, c1));
+    }
+  }
+  const low = new Uint8Array(lit.length);
+  let [lowCount, highCount] = [0, 0];
+  for (let i = 0; i < lit.length; i++) {
+    if (high[i]) highCount++;
+    else if (lit[i]) {
+      low[i] = 1;
+      lowCount++;
+    }
+  }
+  return {
+    low: { cols, rows, lit: low, count: lowCount },
+    high: { cols, rows, lit: high, count: highCount },
+  };
+}
+
 /** The land point at the middle of square `col`, `row`. */
 export const cellLand = ({ cell, origin, scale }: MistFrame, col: number, row: number): Pt => ({
   x: ((col + 0.5) * cell - origin.x) / scale,
@@ -197,11 +261,12 @@ export const cellLand = ({ cell, origin, scale }: MistFrame, col: number, row: n
  * every `STRIDE` squares and interpolated between: it changes slowly across
  * a patch, and so one pass over the squares costs little.
  */
-export function mistCells(mist: Mist, level: number, turn: number, frame: MistFrame): MistCells {
+export function mistCells(mist: Mist, level: number, turn: number, frame: MistFrame): MistField {
   const cols = Math.ceil(frame.width / frame.cell);
   const rows = Math.ceil(frame.height / frame.cell);
   const lit = new Uint8Array(cols * rows);
-  if (!Number.isFinite(level)) return { cols, rows, lit, count: 0 };
+  const thin = new Uint8Array(cols * rows);
+  if (!Number.isFinite(level)) return { cols, rows, lit, thin, count: 0 };
   const nodeCols = Math.ceil(cols / STRIDE) + 1;
   const nodeRows = Math.ceil(rows / STRIDE) + 1;
   const nodes = new Float32Array(nodeCols * nodeRows);
@@ -222,14 +287,18 @@ export function mistCells(mist: Mist, level: number, turn: number, frame: MistFr
       const i = b * nodeCols + a;
       const top = nodes[i] + (nodes[i + 1] - nodes[i]) * fx;
       const bottom = nodes[i + nodeCols] + (nodes[i + nodeCols + 1] - nodes[i + nodeCols]) * fx;
-      const fill = top + (bottom - top) * fy;
-      if (Math.min(1, fill) * FILL_CAP > BAYER[bayerRow + (col & 7)]) {
+      const fill = Math.min(1, top + (bottom - top) * fy);
+      const threshold = BAYER[bayerRow + (col & 7)];
+      if (fill * FILL_CAP > threshold) {
         lit[row * cols + col] = 1;
         count++;
+        // Half a step of the dither behind, so even the faintest mist lights
+        // more of the ground than of what stands on it.
+        if (fill * THIN_CAP > threshold + 0.5 / 64) thin[row * cols + col] = 1;
       }
     }
   }
-  return { cols, rows, lit, count };
+  return { cols, rows, lit, thin, count };
 }
 
 /** What the mist is drawn on: the sketch's canvas, or a stand-in. */
@@ -266,15 +335,13 @@ export function createMistLayer(color: string, alpha: number): MistLayer {
       Object.assign(scratch.canvas, { width: cols, height: rows });
       image = null;
     }
-    image ??= scratch.context.createImageData(cols, rows);
-    const { data } = image;
-    for (let i = 0; i < lit.length; i++) {
-      const p = i * 4;
-      data[p] = r;
-      data[p + 1] = g;
-      data[p + 2] = b;
-      data[p + 3] = lit[i] ? 255 : 0;
+    if (!image) {
+      // The colour is set once; each pass writes only which squares show.
+      image = scratch.context.createImageData(cols, rows);
+      for (let p = 0; p < image.data.length; p += 4) image.data.set([r, g, b], p);
     }
+    const { data } = image;
+    for (let i = 0; i < lit.length; i++) data[i * 4 + 3] = lit[i] ? 255 : 0;
     scratch.context.putImageData(image, 0, 0);
     context.save();
     context.setTransform(1, 0, 0, 1, 0, 0);
