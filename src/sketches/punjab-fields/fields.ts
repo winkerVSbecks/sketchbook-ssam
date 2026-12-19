@@ -76,6 +76,12 @@
  * the middle of the frame; the widescreen bars are the square's only.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
+ * The camera folder's `trailer` makes a 10 s loop that wraps (`trailer.ts`):
+ * the camera flies straight up at the zoom set, one period a loop, over land
+ * that repeats along the flight (on a 34.48° tilt, every 1844 units or a
+ * whole number of times that, so a frame never shows the same land twice);
+ * the title stays on whole, the mist holds its amount and comes round, the
+ * tractors start again each loop, and a video take is that one loop.
  */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
@@ -110,6 +116,7 @@ import { createOverlays, drawShadowLayer, plantGrowth } from './overlays';
 import type { Overlays } from './overlays';
 import {
   coverageAt,
+  createLoopedMist,
   createMist,
   createMistLayer,
   MIST_DEFAULTS,
@@ -188,6 +195,21 @@ import {
   visibleBounds,
 } from './format';
 import type { Format } from './format';
+import {
+  bandCopies,
+  bandRowsFor,
+  createTrailerLand,
+  enterTrailer,
+  leaveTrailer,
+  loopShare,
+  periodUnits,
+  TRAILER_SECONDS,
+  TRAILER_TILT,
+  trailerFlight,
+  trailerTitleOpacity,
+  trailerTurn,
+} from './trailer';
+import type { Flight } from './trailer';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -257,6 +279,11 @@ interface DrawOptions {
   tractorsOnly?: boolean;
   /** Where the mist's clock is, 0 to 1, if it is on (`mist.ts`); left out, there is no mist. */
   mistTurn?: number;
+  /**
+   * The trailer's camera (`trailer.ts`), in a trailer scene only: the frame is
+   * drawn at its origin, a copy of the band for each period that shows.
+   */
+  flight?: Flight;
 }
 
 interface Scene {
@@ -266,7 +293,7 @@ interface Scene {
    */
   draw(growth: number, view: View, options?: DrawOptions): boolean;
   /** Builds all that shows, at `buildZoom` (the view's own if left out), before returning. */
-  finish(view: View, buildZoom?: number): void;
+  finish(view: View, buildZoom?: number, flight?: Flight): void;
   /** Whether the last draw had a tractor in it, which moves with the playhead. */
   moving(): boolean;
 }
@@ -284,20 +311,35 @@ function createScene(
   frame: Pt,
   /** The panel's mist settings, read each time it draws. */
   mistParams: MistParams,
+  /**
+   * Trailer mode's land (`trailer.ts`): it repeats every `bandRows` rows of
+   * tiles down the screen, on its own tilt, and its mist loops with it. Left
+   * out, the usual land.
+   */
+  trailer?: { bandRows: number },
 ): Scene {
   const { context } = props;
   // The plan is laid on the square in every format, so a seed is the same land.
   const { x: width, y: height } = LAND;
   const fieldPalette = fieldsPalette();
 
-  const tilt = (TILT * Math.PI) / 180;
+  const tilt = trailer ? TRAILER_TILT : (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
   const toLattice = (x: number, y: number): Point => {
     const [originX, originY] = toWorld(0, 0);
     const [u, v] = [(x - originX) / PLAN_CELL, (y - originY) / PLAN_CELL];
     return [u * Math.cos(tilt) + v * Math.sin(tilt), v * Math.cos(tilt) - u * Math.sin(tilt)];
   };
-  const land = createLand({ seed, cols, rows, plantingDensity: PLANTING_DENSITY });
+  const periodic =
+    trailer &&
+    createTrailerLand({
+      seed,
+      cols,
+      bandRows: trailer.bandRows,
+      cell: PLAN_CELL,
+      plantingDensity: PLANTING_DENSITY,
+    });
+  const land = periodic || createLand({ seed, cols, rows, plantingDensity: PLANTING_DENSITY });
 
   /** The tractors by their plots, once placed: their plots are filled with straight rows. */
   let tractorOn = new Map<string, Tractor>();
@@ -386,7 +428,7 @@ function createScene(
     shadow: overlayPalette.shadow,
   });
   let drewTractors = false;
-  const mist = createMist(seed);
+  const mist = periodic ? createLoopedMist(seed, periodic.periodUnits) : createMist(seed);
   // One for each pass: rewriting a canvas already drawn from this frame would
   // stall the frame until the drawing so far is done.
   const mistLayer = createMistLayer(mistTone.color, mistTone.alpha);
@@ -398,7 +440,8 @@ function createScene(
    */
   const drawMist = (view: View, origin: Pt, zoom: number, turn: number, clear: DeviceRect[]) => {
     const { pixelRatio, canvas } = props;
-    const level = mist.levelFor(coverageAt(mistParams.amount, turn));
+    // The trailer's mist does not burn off: it holds the amount set.
+    const level = mist.levelFor(periodic ? mistParams.amount : coverageAt(mistParams.amount, turn));
     const cell = mistCellPixels(zoom, pixelRatio);
     const cells = mistCells(mist, level, turn, {
       width: canvas.width,
@@ -439,8 +482,17 @@ function createScene(
     };
   };
 
+  /**
+   * What one paint covers: the content of the view, or in trailer mode one
+   * copy of the band, with `enter` setting the context's transform for it.
+   */
+  interface PaintCopy {
+    content: Content;
+    enter?: () => void;
+  }
+
   const paint = (
-    { tiles, plots, roads }: Content,
+    copies: PaintCopy[],
     growth: number,
     zoom: number,
     time: number,
@@ -450,40 +502,62 @@ function createScene(
     const fit = lineFit(zoom);
     const plants = plantSize(zoom);
     const steps = paintSteps(layers, { mist: mistOver !== undefined });
-    const rigs = steps.some(({ draw }) => draw === 'tractors')
-      ? rigsIn(plots, growth, time, plants)
-      : [];
-    drewTractors = rigs.length > 0;
+    const drawsTractors = steps.some(({ draw }) => draw === 'tractors');
+    const painted = copies.map((copy) => ({
+      ...copy,
+      rigs: drawsTractors ? rigsIn(copy.content.plots, growth, time, plants) : [],
+    }));
+    drewTractors = painted.some(({ rigs }) => rigs.length > 0);
     let mistThin: (() => void) | undefined;
+    /** Each copy in turn, entered: so every layer is whole before the next starts. */
+    const each = (draw: (content: Content, rigs: RigDrawing[]) => void) =>
+      painted.forEach(({ content, enter, rigs }) => {
+        enter?.();
+        draw(content, rigs);
+      });
     // Every plant's shadow comes before the plants, as one layer, so none falls on a plant.
     const paintStep = (step: PaintStep) => {
       switch (step.draw) {
         case 'overlay':
-          tiles.forEach(({ overlays }) => overlays[step.layer](context, growth, plants));
+          each(({ tiles }) =>
+            tiles.forEach(({ overlays }) => overlays[step.layer](context, growth, plants)),
+          );
           return;
         case 'roadLines':
-          roads.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit));
+          each(({ roads }) =>
+            roads.forEach((patch) => drawPatch(context, patch, toWorld, growth, fit)),
+          );
           return;
         case 'plots':
-          plots.forEach((patch) => {
-            const harvest = step.harvest ? harvestFor(patch, time) : undefined;
-            drawPatch(context, patch, toWorld, growth, fit, step.textures, harvest);
-          });
+          each(({ plots }) =>
+            plots.forEach((patch) => {
+              const harvest = step.harvest ? harvestFor(patch, time) : undefined;
+              drawPatch(context, patch, toWorld, growth, fit, step.textures, harvest);
+            }),
+          );
           return;
         case 'shadows':
-          drawShadowLayer(context, overlayPalette.blockShadowAlpha, (scratch) => {
-            tiles.forEach(({ overlays }) =>
-              overlays.shadows(scratch, context, growth, plants, step.layers),
-            );
-            if (step.tractors) rigLayer.cast(scratch, context, rigs, plants);
-          });
+          drawShadowLayer(context, overlayPalette.blockShadowAlpha, (scratch) =>
+            each(({ tiles }, rigs) => {
+              tiles.forEach(({ overlays }) =>
+                overlays.shadows(scratch, context, growth, plants, step.layers),
+              );
+              if (step.tractors) rigLayer.cast(scratch, context, rigs, plants);
+            }),
+          );
           return;
         case 'tractors':
-          rigLayer.body(context, rigs, plants);
+          each((_, rigs) => rigLayer.body(context, rigs, plants));
           return;
-        case 'mist':
-          mistThin = mistOver?.(rigLayer.reach(context, rigs, plants));
+        case 'mist': {
+          // The tractors' room, from every copy at its own place on the frame.
+          const clear = painted.flatMap(({ enter, rigs }) => {
+            enter?.();
+            return rigLayer.reach(context, rigs, plants);
+          });
+          mistThin = mistOver?.(clear);
           return;
+        }
         case 'mistThin':
           mistThin?.();
       }
@@ -499,8 +573,28 @@ function createScene(
     const { x, y } = viewOrigin(view, frame);
     return { x: snap(x), y: snap(y) };
   };
-  const inView = (view: View, margin = 0) =>
-    load(visibleBounds(view, frame, margin, originOf(view)));
+  const inView = (view: View, margin = 0, origin = originOf(view)) =>
+    load(visibleBounds(view, frame, margin, origin));
+  /**
+   * Trailer mode: the band's copies that show in the frame `flight` draws, in
+   * order down the land, each at its own origin (a whole number of periods
+   * lower) with the band's land that shows through it.
+   */
+  const flightCopies = (view: View, { origin, step }: Flight, margin = 0) => {
+    if (!periodic) return [];
+    const { x, y, w, h } = visibleBounds(view, frame, margin, origin);
+    const rowsOf = [toLattice(x, y), toLattice(x + w, y), toLattice(x, y + h)];
+    const ys = [...rowsOf, toLattice(x + w, y + h)].map(([, row]) => row);
+    const band = periodic.period.y;
+    return bandCopies(Math.min(...ys), Math.max(...ys), band, PLANT_REACH + LINE_REACH + 1)
+      .map((k) => {
+        const at: Pt = { x: origin.x, y: origin.y + k * step };
+        return { origin: at, content: inView(view, margin, at) };
+      })
+      .filter(({ content }) => content.tiles.length > 0);
+  };
+  /** Each patch once: the band's copies share them. */
+  const once = <T>(items: T[]) => [...new Set(items)];
   /** Nearest the middle of the view first. */
   const byDistance = <T>(items: T[], patchOf: (item: T) => Patch, { pan }: View) => {
     const [middleX, middleY] = [width / 2 + pan.x, height / 2 + pan.y];
@@ -536,10 +630,11 @@ function createScene(
         time = 0,
         tractorsOnly,
         mistTurn,
+        flight,
       } = {},
     ) => {
-      const all = inView(view);
-      const origin = originOf(view);
+      const origin = flight?.origin ?? originOf(view);
+      const all = inView(view, 0, origin);
       // Round each plot a tractor is on, wide enough for the tractor overhanging
       // its edge, its height and its shadow, in whole device pixels so the
       // clipped redraw meets the picture round it without a seam.
@@ -572,11 +667,18 @@ function createScene(
       const shown = clips.length
         ? { ...all, plots: all.plots.filter(near), roads: all.roads.filter(near) }
         : all;
-      const missing = [
-        ...toBuild(shown, view, buildZoom),
-        ...toBuild(inView(view, READY_MARGIN), view, buildZoom),
-        ...(ahead ? toBuild(inView(ahead, READY_MARGIN), view, buildZoom) : []),
-      ];
+      const copies = flight ? flightCopies(view, flight) : [{ origin, content: shown }];
+      const missing = flight
+        ? once(
+            [...copies, ...flightCopies(view, flight, READY_MARGIN)].flatMap(({ content }) =>
+              toBuild(content, view, buildZoom),
+            ),
+          )
+        : [
+            ...toBuild(shown, view, buildZoom),
+            ...toBuild(inView(view, READY_MARGIN), view, buildZoom),
+            ...(ahead ? toBuild(inView(ahead, READY_MARGIN), view, buildZoom) : []),
+          ];
       const prepared = prepare
         ? toPrepare(inView(prepare.view, READY_MARGIN), prepare.view, prepare.zoom)
         : [];
@@ -590,19 +692,43 @@ function createScene(
       }
       context.fillStyle = fieldPalette.ground;
       context.fillRect(0, 0, frame.x, frame.y);
-      context.translate(origin.x, origin.y);
-      context.scale(view.zoom, view.zoom);
+      // In trailer mode each copy of the band sets its own transform from the
+      // frame's, at an origin a whole number of device pixels lower than the
+      // last: so the same copy one period on lands on the same pixels.
+      const frameTransform = context.getTransform();
+      const enter = (at: Pt) => () => {
+        context.setTransform(frameTransform);
+        context.translate(at.x, at.y);
+        context.scale(view.zoom, view.zoom);
+      };
+      if (!flight) {
+        context.translate(origin.x, origin.y);
+        context.scale(view.zoom, view.zoom);
+      }
       // The squares follow the zoom the lines are built for, so they change size
       // when the lines do, not at every step of a glide's zoom.
       const mistOver =
         mistParams.mist && mistTurn !== undefined && !clips.length
           ? (clear: DeviceRect[]) => drawMist(view, origin, buildZoom, mistTurn, clear)
           : undefined;
-      paint(shown, growth, fitZoom, time, mistOver);
+      paint(
+        flight
+          ? copies.map(({ origin: at, content }) => ({ content, enter: enter(at) }))
+          : [{ content: shown }],
+        growth,
+        fitZoom,
+        time,
+        mistOver,
+      );
       context.restore();
       return missing.length === 0;
     },
-    finish: (view, buildZoom = view.zoom) => buildNow(toBuild(inView(view), view, buildZoom)),
+    finish: (view, buildZoom = view.zoom, flight) =>
+      buildNow(
+        flight
+          ? once(flightCopies(view, flight).flatMap(({ content }) => toBuild(content, view, buildZoom)))
+          : toBuild(inView(view), view, buildZoom),
+      ),
     moving: () => drewTractors,
   };
 }
@@ -633,6 +759,10 @@ export const sketch = (props: SketchProps) => {
   const exportOptions = { ...EXPORT_DEFAULTS };
   /** The panel's mist: on at the start, at amount 0.15. */
   const mistParams: MistParams = { ...MIST_DEFAULTS };
+  /** The camera folder's `trailer`: off at the start (`trailer.ts`). */
+  const trailer = { trailer: false };
+  /** The camera and mist settings from before trailer mode, put back when it goes off. */
+  let beforeTrailer: ReturnType<typeof enterTrailer<typeof drift, MistParams>> | null = null;
   /** The glide on each zoom path: the same for every seed. */
   const glides = Object.fromEntries(
     Object.values(DRIFT_RANGES.zoomPath).map((path) => [path, createGlide(path)]),
@@ -696,14 +826,18 @@ export const sketch = (props: SketchProps) => {
   };
 
   /** The title over the frame at `playhead`, as faded in as it is; nothing outside the glide. */
-  const drawTitleAt = (playhead: number) => {
+  const drawTitleAt = (playhead: number) =>
+    drawTitleWith(
+      titleOpacityAt(
+        { ...drift, ...shownShot },
+        driftLoops * playhead + driftPhase,
+        RUN_SECONDS / driftLoops,
+      ),
+    );
+  /** The title over the frame, in the panel's style, at `opacity`. */
+  const drawTitleWith = (opacity: number) => {
     // Laid out at the pixel ratio drawn, which a take may change.
     const title = titleLayout(frame.x, frame.y, props.pixelRatio);
-    const opacity = titleOpacityAt(
-      { ...drift, ...shownShot },
-      driftLoops * playhead + driftPhase,
-      RUN_SECONDS / driftLoops,
-    );
     if (drift.titleStyle === 'font') {
       if (opacity > 0) drawFontTitle(props.context, scratchOf(), title, props.pixelRatio, opacity);
     } else drawTitle(props.context, title, opacity);
@@ -733,6 +867,56 @@ export const sketch = (props: SketchProps) => {
   const workers = createFillWorkers(redraw);
   let scene = createScene(props, params.seed, workers, layers, frame, mistParams);
   scene.finish(view);
+  /** Trailer mode's scenes, one for each number of rows a period, made when first needed. */
+  const trailerScenes = new Map<number, Scene>();
+  const trailerScene = (bandRows: number) => {
+    const made = trailerScenes.get(bandRows);
+    if (made) return made;
+    const next = createScene(props, params.seed, workers, layers, frame, mistParams, { bandRows });
+    trailerScenes.set(bandRows, next);
+    return next;
+  };
+  /**
+   * Trailer mode's frame at `playhead`: the flight one period a loop
+   * (`trailer.ts`) over land with as many rows a period as keep the frame from
+   * showing any twice; finished, with the mist holding still in amount and
+   * coming round each loop, the tractors starting their run again each loop,
+   * and the title on at full strength. With `finished`, every line it shows is
+   * built first.
+   */
+  const drawTrailer = (playhead: number, finished: boolean) => {
+    const bandRows = bandRowsFor(frame.y, view.zoom, PLAN_CELL);
+    const trailerView = trailerScene(bandRows);
+    const turn = trailerTurn(playhead, RUN_SECONDS);
+    const period = periodUnits(bandRows, PLAN_CELL);
+    const flight = trailerFlight(view, frame, turn, period, props.pixelRatio);
+    const shown: View = { pan: view.pan, zoom: flight.zoom };
+    if (finished) trailerView.finish(shown, flight.zoom, flight);
+    const share = loopShare(turn);
+    trailerView.draw(1, shown, {
+      flight,
+      time: (share * TRAILER_SECONDS) / RUN_SECONDS,
+      mistTurn: share,
+    });
+    drawBars();
+    drawTitleWith(trailerTitleOpacity(drift.title));
+  };
+  /**
+   * Trailer mode on sets the title on, keeping every camera and mist setting
+   * as it was; off puts them all back, and the camera with them.
+   */
+  const onTrailer = () => {
+    if (trailer.trailer) beforeTrailer = enterTrailer(drift, mistParams);
+    else if (beforeTrailer) {
+      leaveTrailer(drift, mistParams, beforeTrailer);
+      beforeTrailer = null;
+      shownShot = shotOf(drift);
+      blend = null;
+      driftLoops = loopsPerRun(drift.loopSeconds);
+    }
+    panel.refreshAll();
+    redraw();
+  };
 
   const reach: Pt = { x: PAN_REACH * width, y: PAN_REACH * height };
   const driftLimits = { size: { x: width, y: height }, reach, zoomRange: ZOOM };
@@ -832,6 +1016,7 @@ export const sketch = (props: SketchProps) => {
     onSeed: () => {
       panTo({ x: 0, y: 0 });
       scene = createScene(props, params.seed, workers, layers, frame, mistParams);
+      trailerScenes.clear();
       wander = createDrift(params.seed);
       restart();
     },
@@ -864,6 +1049,7 @@ export const sketch = (props: SketchProps) => {
       sizeLabel: (format, size) => sizeLabel(format as Format, size),
       onChange: onFormat,
     },
+    trailer: { params: trailer, onChange: onTrailer },
   });
 
   const detachGestures = attachGestures(canvas, {
@@ -889,6 +1075,11 @@ export const sketch = (props: SketchProps) => {
   // With animate on, the shared runner (`src/index.ts`) also writes a second,
   // part-grown export about two seconds later.
   import.meta.hot?.on('mcp:export', () => {
+    if (trailer.trailer) {
+      drawTrailer(playheadNow, true);
+      props.exportFrame();
+      return;
+    }
     const shown = shownView(playheadNow);
     const options = drift.drift ? driftDraw(playheadNow, shown) : {};
     scene.finish(shown, options.buildZoom ?? options.fitZoom ?? view.zoom);
@@ -897,6 +1088,17 @@ export const sketch = (props: SketchProps) => {
     drawTitleAt(playheadNow);
     props.exportFrame();
   });
+
+  // Headless proofs only, on the dev server: the trailer's frame at `seconds` on
+  // the run's clock, not wrapped (10 is one loop on, not 0 again), fully built,
+  // with the loop paused so nothing draws over it before it is read.
+  if (import.meta.env.DEV) {
+    const trailerFrameAt = (seconds: number) => {
+      if (!wrap.states.paused) props.togglePlay();
+      drawTrailer(seconds / RUN_SECONDS, true);
+    };
+    Object.assign(window, { __punjabFields: { trailerFrameAt } });
+  }
 
   // A video export (ssam's record hotkey) starts the drift from the top of its
   // loop: ssam has just set its clock back to 0, so with the phase and any
@@ -919,6 +1121,22 @@ export const sketch = (props: SketchProps) => {
   }
   let takeChanges: TakeChanges | null = null;
   wrap.preExport = () => {
+    // A trailer take is one loop, `TRAILER_SECONDS` from its first frame, and
+    // leaves the camera alone: trailer mode has its own.
+    if (trailer.trailer) {
+      takeChanges = {
+        duration: true,
+        exportFps: props.exportFps,
+        pixelRatio: props.pixelRatio,
+        camera: null,
+      };
+      props.update({ duration: TRAILER_SECONDS * 1000 });
+      props.update({
+        exportFps: exportOptions.fps,
+        pixelRatio: takePixelRatio(exportOptions.size, frame.x),
+      });
+      return;
+    }
     const camera = takeCamera(drift);
     takeChanges = {
       duration: false,
@@ -969,6 +1187,11 @@ export const sketch = (props: SketchProps) => {
     // The run's playhead, read off ssam's time so a one-loop take keeps the run's scale.
     const playhead = runPlayheadAt(time);
     playheadNow = playhead;
+    // Trailer mode: every frame is drawn, and a take's fully built first.
+    if (trailer.trailer) {
+      drawTrailer(playhead, recording);
+      return;
+    }
     if (blend && blendShare(blend, playhead) >= 1) blend = null;
     // The mist moves and burns off, so with it on every frame is drawn.
     if (params.animate || drift.drift || mistParams.mist) {
