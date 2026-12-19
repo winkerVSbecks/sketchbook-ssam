@@ -60,7 +60,6 @@
     "sketches/nalee/sketches/bipolar-plot",
     "sketches/nalee/sketches/box-drawing",
     "sketches/nalee/sketches/pipes-3d",
-    "sketches/differential-growth/differential-growth",
     "sketches/differential-growth/nalee-whitespace",
     "sketches/differential-growth/one-line",
     "sketches/differential-growth/thick-nalee",
@@ -417,6 +416,7 @@
     "sketches/canvas-ui/curve-relief",
     "sketches/recursive-network",
     "sketches/differential-growth",
+    "sketches/differential-growth/differential-growth",
     "sketches/gears/haberdashery-train",
     "sketches/physarum/gpu-million",
     "sketches/tentacle/octopus"
