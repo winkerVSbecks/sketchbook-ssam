@@ -1171,13 +1171,39 @@ export const sketch = (props: SketchProps) => {
 
   // Headless proofs only, on the dev server: the trailer's frame at `seconds` on
   // the run's clock, not wrapped (10 is one loop on, not 0 again), fully built,
-  // with the loop paused so nothing draws over it before it is read.
+  // with the loop paused so nothing draws over it before it is read; it hands
+  // back how long the draw took, in milliseconds. `trailerSetup` sets what the
+  // panel would: trailer on, its pace, the format, zoom, mist and tractors.
   if (import.meta.env.DEV) {
     const trailerFrameAt = (seconds: number) => {
       if (!wrap.states.paused) props.togglePlay();
+      const started = performance.now();
       drawTrailer(seconds / RUN_SECONDS, true);
+      return performance.now() - started;
     };
-    Object.assign(window, { __punjabFields: { trailerFrameAt } });
+    interface TrailerSetup {
+      pace?: TrailerPace;
+      format?: Format;
+      zoom?: number;
+      mist?: number;
+      tractors?: boolean;
+    }
+    const trailerSetup = ({ pace, format, zoom, mist, tractors }: TrailerSetup) => {
+      if (!trailer.trailer) {
+        trailer.trailer = true;
+        onTrailer();
+      }
+      if (pace) trailer.pace = pace;
+      if (format && format !== shape.format) {
+        shape.format = format;
+        onFormat();
+      }
+      if (zoom !== undefined) view.zoom = zoom;
+      if (mist !== undefined) Object.assign(mistParams, { mist: mist > 0, amount: mist });
+      if (tractors !== undefined) layers.tractors = tractors;
+      panel.refreshAll();
+    };
+    Object.assign(window, { __punjabFields: { trailerFrameAt, trailerSetup } });
   }
 
   // A video export (ssam's record hotkey) starts the drift from the top of its
