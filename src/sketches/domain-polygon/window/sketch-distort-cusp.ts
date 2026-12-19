@@ -1,5 +1,4 @@
 import { ssam } from 'ssam';
-import PolyBool from 'polybooljs';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
@@ -10,84 +9,73 @@ import {
   polygonToParts,
   relativePolygonToPolygon,
 } from '../domain-polygon-system';
-import { applyShadow, drawWindow, drawPart, drawVectorNetwork, drawTopBar } from './ui';
+import { drawWindow, drawPart, drawVectorNetwork, drawTopBar } from './ui';
 import { config, colors } from './config';
-import type { Domain, RelativePolygon } from '../types';
 import { logColors } from '../../../colors';
 import { cuspPalette, type CuspPalette } from '../../../colors/cusphanger';
 import { toCss } from 'nutelch';
-import { devtools } from '../../../colors/found';
 
 const cycles = 12;
 
-// Fork of sketch-distort coloured by cusphanger instead of radix. The window
-// chrome keeps its light-mode greys, so the ground is always light: the tinted
-// paper becomes the desktop, the white windows sit on it, and each part takes
-// one hue's contrast tiers.
+// Fork of sketch-distort coloured by cusphanger instead of radix, pieces and
+// window chrome alike. The ground is always light: the tinted paper becomes
+// the desktop, the near-white windows sit on it, and each piece takes one
+// hue's contrast tiers.
 const params = new URLSearchParams(window.location.search);
 
 const cusp = {
-  /** 'cusp' builds a cusphanger palette; 'devtools' uses the DevTools box-model overlay colours. `?palette=` overrides. */
-  palette: (params.get('palette') ?? 'cusp') as 'cusp' | 'devtools',
   /** Foreground hues on the ring; parts cycle through them. */
   count: 4,
   /** Which tier fills a part: 'mid' (≈4.5:1, vivid) or 'low' (≈1.6:1, wash). `?fill=` overrides. */
   fill: (params.get('fill') ?? 'low') as 'mid' | 'low',
   /** 'cusp' colours the window chrome from the palette too; 'plain' keeps the radix greys. `?chrome=` overrides. */
   chrome: (params.get('chrome') ?? 'cusp') as 'cusp' | 'plain',
-  /**
-   * A vector-editor selection of the whole polygon, drawn over the windows:
-   * 'box' is the bounding box, handles and W × H label; 'outline' adds the
-   * path's hairline across the gutters; 'none' leaves it off. `?select=` overrides.
-   */
-  select: (params.get('select') ?? 'none') as 'none' | 'box' | 'outline',
-  /**
-   * Chance that a window the polygon reaches subtracts it instead of
-   * intersecting: the window body fills with the part's colour and the shape
-   * becomes a hole. At least one such window always subtracts. `?subtract=` overrides.
-   */
-  subtract: Number(params.get('subtract') ?? 0.5),
 };
 
-type BooleanOp = 'intersect' | 'subtract';
-type PartColor = (typeof colors.parts)[number];
-
-const selection = {
-  handle: 6,
-  label: { font: '500 11px ui-monospace, Menlo, monospace', height: 18, padX: 6, gap: 8 },
+/**
+ * Grid sizes this fork draws from — the shared config's 5×5 and 4×4 grids
+ * pack the windows too densely. A layout whose polygon reaches no window is
+ * redrawn (up to `attempts` times) instead of rendering a bare title bar.
+ */
+const density = {
+  res: [
+    [3, 3],
+    [2, 2],
+  ] as [number, number][],
+  attempts: 20,
 };
+const res: [number, number] = Random.pick(density.res);
 
 // To do:
 // - Combine thin areas into a single cell
-// - If all islands, then convert one to a window
 
 const distort = () => {
   const xs = [0];
-  for (let i = 1; i < config.res[0]; i++) {
+  for (let i = 1; i < res[0]; i++) {
     const next = Math.min(
       xs[i - 1] + Random.range(0.2, 1.8),
-      config.res[0] - 1
+      res[0] - 1
     );
     xs.push(next);
   }
-  xs.push(config.res[0]);
+  xs.push(res[0]);
 
   const ys = [0];
-  for (let i = 1; i < config.res[1]; i++) {
+  for (let i = 1; i < res[1]; i++) {
     const next = Math.min(
       ys[i - 1] + Random.range(0.2, 1.8),
-      config.res[1] - 1
+      res[1] - 1
     );
     ys.push(next);
   }
-  ys.push(config.res[0]);
+  ys.push(res[1]);
 
   return [xs, ys];
 };
 
 const baseGrid = [
-  Array.from({ length: config.res[0] + 1 }, (_, idx) => idx),
-  Array.from({ length: config.res[0] + 1 }, (_, idx) => idx),
+  Array.from({ length: res[0] + 1 }, (_, idx) => idx),
+  Array.from({ length: res[1] + 1 }, (_, idx) => idx),
 ];
 const grids = Array.from({ length: cycles - 1 }, () => distort());
 grids.unshift(baseGrid);
@@ -101,37 +89,13 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
     y: height * 0.125,
   };
 
-  const { domains, relativePolygon } = generateDomainSystem(
-    config.res,
-    config.gap,
-    width,
-    height,
-    {
-      inset: [
-        config.window.toolbar + config.inset,
-        config.inset,
-        config.inset,
-        config.inset,
-      ],
-      doCombineSmallRegions: true,
-      doCombineNarrowRegions: true,
-      doReduceNarrowRegions: true,
-    },
-    grid
-  );
+  const { domains, relativePolygon } = generateReachingLayout(width, height, grid);
 
   const windows = domains.filter((d) => !isIsland(d));
 
-  // Drawn after the layout so a `?seed=` gives the same windows as sketch-distort.
-  if (cusp.palette === 'devtools') {
-    applyDevtoolsColors();
-    logColors(devtools);
-  } else {
-    const palette = cuspPalette({ ground: 'light', count: cusp.count });
-    applyCuspColors(palette);
-    logColors(palette.colors);
-  }
-  const ops = pickBooleanOps(domains, relativePolygon);
+  const palette = cuspPalette({ ground: 'light', count: cusp.count });
+  applyCuspColors(palette);
+  logColors(palette.colors);
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
     context.fillStyle = colors.background;
@@ -176,29 +140,15 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
       drawWindow(context, x, y, width, height, d.debug);
     });
 
-    // render solid parts with button style aesthetic; a subtracting window
-    // draws its body minus the polygon instead
+    // render solid parts with button style aesthetic
     solidParts.forEach((part, idx) => {
-      const color = colors.parts[idx % colors.parts.length];
-      if (ops.get(part.domain.id) === 'subtract') {
-        const field = PolyBool.difference(
-          { regions: [part.domain.rectWithInset], inverted: false },
-          { regions: [polygon], inverted: false }
-        );
-        drawField(context, field.regions as Point[][], color);
-      } else {
-        drawPart(context, part.area, color);
-      }
+      drawPart(context, part.area, colors.parts[idx % colors.parts.length]);
     });
 
     // render islands with vector network aesthetic
     islands.forEach((part) => {
       drawVectorNetwork(context, part /* { ...part, area: scaledArea } */);
     });
-
-    if (cusp.select !== 'none') {
-      drawSelection(context, polygon, cusp.select === 'outline');
-    }
 
     if (config.debug) {
       context.fillStyle = 'red';
@@ -264,128 +214,45 @@ function applyCuspChrome(p: CuspPalette): void {
   colors.shadow = withAlpha(p.tiers.high[k].css, 0.18);
 }
 
-// Parts take the box-model colours translucent, as DevTools paints them over a
-// page (content, padding, border, margin), with a solid edge. The chrome stays
-// plain: the three buttons become margin, border and padding (a softened
-// red–amber–green) and the vector handles take the content blue.
-function applyDevtoolsColors(): void {
-  const alpha = [0.66, 0.55, 0.66, 0.66];
-  colors.parts = devtools.map((hex, i) => {
-    const fill = hexWithAlpha(hex, alpha[i]);
-    return { base: [fill, fill, fill], border: hex, accent: hex };
-  });
-  colors.window.buttons = [devtools[3], devtools[2], devtools[1]];
-  colors.vector.fg = devtools[0];
-}
-
-function hexWithAlpha(hex: string, a: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
-}
-
-// The editor's selection of the whole polygon: it ignores the windows, so it
-// spans the gutters the windows cut the shape along. Hairlines sit on the
-// half-pixel so they stay one pixel wide.
-function drawSelection(
-  context: CanvasRenderingContext2D,
-  polygon: Point[],
-  outline: boolean,
-): void {
-  const ink = colors.vector.fg;
-  const paper = colors.window.background;
-  const xs = polygon.map((p) => p[0]);
-  const ys = polygon.map((p) => p[1]);
-  const x0 = Math.round(Math.min(...xs)) + 0.5;
-  const y0 = Math.round(Math.min(...ys)) + 0.5;
-  const x1 = Math.round(Math.max(...xs)) + 0.5;
-  const y1 = Math.round(Math.max(...ys)) + 0.5;
-
-  context.save();
-  context.lineWidth = 1;
-  context.strokeStyle = ink;
-
-  if (outline) {
-    drawPath(context, polygon, true);
-    context.stroke();
+// Draw layouts until one has a window the polygon actually reaches; the last
+// draw stands if none does within `density.attempts`.
+function generateReachingLayout(
+  width: number,
+  height: number,
+  grid: { x: number; y: number; w: number; h: number }
+): ReturnType<typeof generateDomainSystem> {
+  let system = generateLayout(width, height, grid);
+  for (let i = 1; i < density.attempts && !reachesWindow(system); i++) {
+    system = generateLayout(width, height, grid);
   }
-
-  context.strokeRect(x0, y0, x1 - x0, y1 - y0);
-
-  const xm = (x0 + x1) / 2;
-  const ym = (y0 + y1) / 2;
-  const h = selection.handle;
-  context.fillStyle = paper;
-  [
-    [x0, y0], [xm, y0], [x1, y0],
-    [x0, ym], [x1, ym],
-    [x0, y1], [xm, y1], [x1, y1],
-  ].forEach(([x, y]) => {
-    context.fillRect(x - h / 2, y - h / 2, h, h);
-    context.strokeRect(x - h / 2, y - h / 2, h, h);
-  });
-
-  const { font, height, padX, gap } = selection.label;
-  const text = `${Math.round(x1 - x0)} × ${Math.round(y1 - y0)}`;
-  context.font = font;
-  const w = context.measureText(text).width + padX * 2;
-  const ly = y1 + h / 2 + gap;
-  context.fillStyle = ink;
-  context.beginPath();
-  context.roundRect(xm - w / 2, ly, w, height, 3);
-  context.fill();
-  context.fillStyle = paper;
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillText(text, xm, ly + height / 2 + 0.5);
-  context.restore();
+  return system;
 }
 
-// Which windows the polygon reaches is fixed for the whole loop (its points
-// ride the grid), so resolve it once on the undistorted grid and give each of
-// those windows an operation. If the draw left every one intersecting, one
-// is flipped so the loop always shows both.
-function pickBooleanOps(
-  domains: Domain[],
-  relativePolygon: RelativePolygon
-): Map<number, BooleanOp> {
+function generateLayout(
+  width: number,
+  height: number,
+  grid: { x: number; y: number; w: number; h: number }
+): ReturnType<typeof generateDomainSystem> {
+  return generateDomainSystem(
+    res,
+    config.gap,
+    width,
+    height,
+    {
+      inset: [config.window.toolbar + config.inset, config.inset, config.inset, config.inset],
+      doCombineSmallRegions: true,
+      doCombineNarrowRegions: true,
+      doReduceNarrowRegions: true,
+    },
+    grid
+  );
+}
+
+function reachesWindow({ domains, relativePolygon }: ReturnType<typeof generateDomainSystem>): boolean {
   const polygon = relativePolygonToPolygon(relativePolygon, baseGrid, baseGrid, 0);
   const atBase = domains.map((d) => {
     const { rect, rectWithInset } = d.scale(baseGrid, baseGrid, 0);
     return { ...d, rect, rectWithInset };
   });
-  const reached = polygonToParts(atBase, polygon)
-    .filter((part) => part.area.length > 2 && !part.island)
-    .map((part) => part.domain.id);
-
-  const ops = new Map<number, BooleanOp>(
-    reached.map((id) => [id, Random.chance(cusp.subtract) ? 'subtract' : 'intersect'])
-  );
-  if (reached.length > 0 && ![...ops.values()].includes('subtract')) {
-    ops.set(Random.pick(reached), 'subtract');
-  }
-  return ops;
-}
-
-// A window body with the polygon cut out: every ring of the boolean result in
-// one path, filled even-odd so holes stay open, stroked like drawPart.
-function drawField(
-  context: CanvasRenderingContext2D,
-  regions: Point[][],
-  color: PartColor
-): void {
-  applyShadow(context, () => {
-    context.beginPath();
-    regions.forEach((ring) => {
-      ring.forEach(([x, y], i) => (i === 0 ? context.moveTo(x, y) : context.lineTo(x, y)));
-      context.closePath();
-    });
-    context.strokeStyle = color.border;
-    context.lineWidth = 6;
-    context.stroke();
-    context.strokeStyle = color.accent;
-    context.lineWidth = 3;
-    context.stroke();
-    context.fillStyle = color.base[0];
-    context.fill('evenodd');
-  });
+  return polygonToParts(atBase, polygon).some((part) => part.area.length > 2 && !part.island);
 }
