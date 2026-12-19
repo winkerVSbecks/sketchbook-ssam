@@ -47,6 +47,13 @@ const CASES: RenderCase[] = [
     sketch: 'sketches/_test/cloud-render-webgl',
     budgetMs: BUDGETS.switchRenderMs,
   },
+  {
+    // A sketch whose setup awaits something (a web font) after ssam has made
+    // the canvas: the export must wait for ssam to finish setup, not 504.
+    label: 'async setup render (2D)',
+    sketch: 'sketches/_test/cloud-render-async-setup',
+    budgetMs: BUDGETS.switchRenderMs,
+  },
 ];
 
 type RenderResult = {

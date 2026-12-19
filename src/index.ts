@@ -9,8 +9,35 @@ type ReadyWindow = Window & { __ssam_ready?: boolean };
 
 const EXPORT_WARMUP_MS = 2_000;
 
+// ssam's own module URL as it appears in a stack frame: the Vite prebundle in
+// dev, or the package itself if it is ever excluded from optimizeDeps.
+const SSAM_MODULE_URL = /\/node_modules\/(?:\.vite\/deps\/ssam\.js|ssam\/)/;
+
+// True once ssam has attached its Cmd+S keydown listener: the point at which
+// the global `mcp:export` handler below can actually export a frame.
+let ssamSetupDone = false;
+
 if (import.meta.env.DEV) {
   (window as ReadyWindow).__ssam_ready = false;
+
+  // ssam creates the canvas, then awaits the sketch's own setup (a web-font
+  // load, a long warm-up), and only then attaches its export hotkey and draws
+  // the first frame. A canvas existing is therefore not "ready": an export sent
+  // in that gap is a keypress nobody hears. ssam exposes no hook for the end of
+  // setup, so watch for the keydown listener it adds right at that point,
+  // recognised by ssam's module in the call stack (sketches add keydown
+  // listeners of their own, sometimes before they await).
+  const addEventListener: EventTarget['addEventListener'] = window.addEventListener.bind(window);
+  window.addEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ) => {
+    if (type === 'keydown' && !ssamSetupDone && SSAM_MODULE_URL.test(new Error().stack ?? '')) {
+      ssamSetupDone = true;
+    }
+    addEventListener(type, listener, options);
+  }) as typeof window.addEventListener;
 }
 
 const params = new URLSearchParams(location.search);
@@ -50,7 +77,7 @@ if (import.meta.env.DEV) {
   const w = window as ReadyWindow;
   const armReadySignal = () => {
     const canvas = document.querySelector('canvas');
-    if (canvas && canvas.width > 0 && canvas.height > 0) {
+    if (ssamSetupDone && canvas && canvas.width > 0 && canvas.height > 0) {
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           w.__ssam_ready = true;
@@ -65,6 +92,7 @@ if (import.meta.env.DEV) {
   if (import.meta.hot) {
     import.meta.hot.on('vite:beforeUpdate', () => {
       w.__ssam_ready = false;
+      ssamSetupDone = false;
       requestAnimationFrame(armReadySignal);
     });
   }
