@@ -39,6 +39,12 @@ const cusp = {
    * wireframes, 'titlebar' paints the smallest piece's window bar; 'none'
    * leaves it out. `?neon=` overrides.
    */
+  /**
+   * How neon hues relate to the ground's hue: 'classic' picks from the fixed
+   * neon hues, farthest first; 'complement' is the exact complement (h + 180)
+   * then the ground's own hue; 'split' is h + 150 and h + 210. `?neonHue=` overrides.
+   */
+  neonHue: (params.get('neonHue') ?? 'classic') as 'classic' | 'complement' | 'split',
   /** Most neon hues in one piece; with 'mixed', pieces alternate between them. */
   neonColors: 2,
   neon: (params.get('neon') ?? 'mixed') as 'none' | 'all' | 'mixed' | 'piece' | 'outline' | 'titlebar',
@@ -317,17 +323,22 @@ function fits(windows: Domain[], g: number[][]): boolean {
 
 type PartColor = (typeof colors.parts)[number];
 
-// The neons: the neon hues ordered from farthest to nearest the ground's hue
-// round the wheel, dropping any within 60° of it, each at the lightness where
-// its P3 chroma peaks. The edge is the same hue a step darker so a piece keeps
+// The neons: by default the fixed neon hues ordered from farthest to nearest
+// the ground's hue round the wheel, dropping any within 60° of it; or exact
+// complements of the ground (see `cusp.neonHue`). Each sits at the lightness
+// where its P3 chroma peaks. The edge is the same hue a step darker so a piece keeps
 // its outline.
 function neonsFor(groundHue: number): { fill: string; edge: string }[] {
   const gap = (h: number): number => Math.abs((((h - groundHue) % 360) + 540) % 360 - 180);
   const lut = lutFor('p3');
-  return [...neonHues]
-    .sort((a, b) => gap(b) - gap(a))
-    .filter((h, i) => i === 0 || gap(h) >= 60)
-    .map((h) => {
+  const wrap = (h: number): number => ((h % 360) + 360) % 360;
+  const hues =
+    cusp.neonHue === 'complement'
+      ? [wrap(groundHue + 180), wrap(groundHue)]
+      : cusp.neonHue === 'split'
+        ? [wrap(groundHue + 150), wrap(groundHue + 210)]
+        : [...neonHues].sort((a, b) => gap(b) - gap(a)).filter((h, i) => i === 0 || gap(h) >= 60);
+  return hues.map((h) => {
       let l = 0.5;
       for (let li = 0.5; li <= 0.97; li += 0.01) {
         if (maxChromaAt(h, li, lut) > maxChromaAt(h, l, lut)) l = li;
