@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-27T16:57:17.907Z",
+  "generatedAt": "2026-12-19T19:11:50.908Z",
   "sketches": [
     {
       "id": "sketches/42-loc",
@@ -4242,6 +4242,22 @@
       }
     },
     {
+      "id": "sketches/nalee/sketches/pipes-3d",
+      "name": "pipes-3d",
+      "path": "src/sketches/nalee/sketches/pipes-3d.ts",
+      "firstCommitDate": "2026-11-28T09:27:11-05:00",
+      "year": 2026,
+      "lastCommitSha": "ee355cf65be89543eccfb0c159eeed04f1644dd0",
+      "archivedAt": "2026-12-19T19:10:18.343Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/nalee-sketches-pipes-3d",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707417/sketchbook/2026/nalee-sketches-pipes-3d.png",
+        "version": 1797707417,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/nalee/sketches/polar",
       "name": "polar",
       "path": "src/sketches/nalee/sketches/polar.ts",
@@ -4663,12 +4679,12 @@
       "path": "src/sketches/paint-without-thinking/arcs-reduction-rounded.ts",
       "firstCommitDate": "2025-09-26T23:02:32-04:00",
       "year": 2025,
-      "lastCommitSha": "03ce02b02f0e675c1921e68d57577ad162147e7d",
-      "archivedAt": "2026-05-25T15:42:18.849Z",
+      "lastCommitSha": "e98602027b61276535610e2768464b8c7fc72fa2",
+      "archivedAt": "2026-12-19T19:10:20.333Z",
       "cloudinary": {
         "publicId": "sketchbook/2025/paint-without-thinking-arcs-reduction-rounded",
-        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779723738/sketchbook/2025/paint-without-thinking-arcs-reduction-rounded.png",
-        "version": 1779723738,
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707419/sketchbook/2025/paint-without-thinking-arcs-reduction-rounded.png",
+        "version": 1797707419,
         "width": 1040,
         "height": 640
       }
@@ -4679,14 +4695,14 @@
       "path": "src/sketches/paint-without-thinking/arcs-reduction-rounded-animated.ts",
       "firstCommitDate": "2025-09-26T23:02:32-04:00",
       "year": 2025,
-      "lastCommitSha": "feff545ba1b159505c6447188b18d69354499af7",
-      "archivedAt": "2026-08-09T13:10:47.571Z",
+      "lastCommitSha": "e98602027b61276535610e2768464b8c7fc72fa2",
+      "archivedAt": "2026-12-19T19:10:24.240Z",
       "cloudinary": {
         "publicId": "sketchbook/2025/paint-without-thinking-arcs-reduction-rounded-animated",
-        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1786281047/sketchbook/2025/paint-without-thinking-arcs-reduction-rounded-animated.png",
-        "version": 1786281047,
-        "width": 1080,
-        "height": 1080
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707423/sketchbook/2025/paint-without-thinking-arcs-reduction-rounded-animated.png",
+        "version": 1797707423,
+        "width": 1040,
+        "height": 640
       }
     },
     {
@@ -4989,6 +5005,54 @@
         "publicId": "sketchbook/2024/pixel-noise",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779062331/sketchbook/2024/pixel-noise.png",
         "version": 1779062331,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/punjab-fields/fields",
+      "name": "fields",
+      "path": "src/sketches/punjab-fields/fields.ts",
+      "firstCommitDate": "2026-12-17T11:02:58-05:00",
+      "year": 2026,
+      "lastCommitSha": "89eda8f26ae7bf0fe6715fdf5aad43cce8be3d47",
+      "archivedAt": "2026-12-19T19:10:33.475Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/punjab-fields-fields",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707432/sketchbook/2026/punjab-fields-fields.png",
+        "version": 1797707432,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/punjab-fields/irrigation",
+      "name": "irrigation",
+      "path": "src/sketches/punjab-fields/irrigation.ts",
+      "firstCommitDate": "2026-12-17T16:10:04-05:00",
+      "year": 2026,
+      "lastCommitSha": "0e8b1f6d7e1741e5ab7fcd0568b433662f09a4e4",
+      "archivedAt": "2026-12-19T19:10:40.460Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/punjab-fields-irrigation",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707439/sketchbook/2026/punjab-fields-irrigation.png",
+        "version": 1797707439,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/punjab-fields/weave",
+      "name": "weave",
+      "path": "src/sketches/punjab-fields/weave.ts",
+      "firstCommitDate": "2026-12-17T11:02:58-05:00",
+      "year": 2026,
+      "lastCommitSha": "5dd3e59c233f9ef7df9a69b1846bd324f54bad98",
+      "archivedAt": "2026-12-19T19:10:45.990Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/punjab-fields-weave",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707445/sketchbook/2026/punjab-fields-weave.png",
+        "version": 1797707445,
         "width": 1080,
         "height": 1080
       }
@@ -5399,12 +5463,12 @@
       "path": "src/sketches/rubber-band-stipple/skeleton-line.ts",
       "firstCommitDate": "2026-05-19T10:30:18-04:00",
       "year": 2026,
-      "lastCommitSha": "ad4bef46c4177191cb370baacdcc82b3a8210471",
-      "archivedAt": "2026-05-25T15:42:45.072Z",
+      "lastCommitSha": "d4cf829b49537ceb5f888d1aaa988d3a235e6725",
+      "archivedAt": "2026-12-19T19:10:48.960Z",
       "cloudinary": {
         "publicId": "sketchbook/2026/rubber-band-stipple-skeleton-line",
-        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779723764/sketchbook/2026/rubber-band-stipple-skeleton-line.png",
-        "version": 1779723764,
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707448/sketchbook/2026/rubber-band-stipple-skeleton-line.png",
+        "version": 1797707448,
         "width": 1080,
         "height": 1080
       }
@@ -5618,6 +5682,22 @@
       }
     },
     {
+      "id": "sketches/sdf-hatch/jali-shafts",
+      "name": "jali-shafts",
+      "path": "src/sketches/sdf-hatch/jali-shafts.ts",
+      "firstCommitDate": "2026-10-08T11:42:52Z",
+      "year": 2026,
+      "lastCommitSha": "c27248fc3ef4f4ddfd135133ca4d4f93c1555f42",
+      "archivedAt": "2026-12-19T19:11:13.740Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/sdf-hatch-jali-shafts",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707473/sketchbook/2026/sdf-hatch-jali-shafts.png",
+        "version": 1797707473,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/sdf-hatch/jali-volumetric",
       "name": "jali-volumetric",
       "path": "src/sketches/sdf-hatch/jali-volumetric.ts",
@@ -5629,6 +5709,38 @@
         "publicId": "sketchbook/2026/sdf-hatch-jali-volumetric",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1793120202/sketchbook/2026/sdf-hatch-jali-volumetric.png",
         "version": 1793120202,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/serac/serac-pipes",
+      "name": "serac-pipes",
+      "path": "src/sketches/serac/serac-pipes.ts",
+      "firstCommitDate": "2026-11-28T09:27:11-05:00",
+      "year": 2026,
+      "lastCommitSha": "8303ef9bf2bebba5441c714394d040ac93470bb5",
+      "archivedAt": "2026-12-19T19:11:16.159Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/serac-serac-pipes",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707475/sketchbook/2026/serac-serac-pipes.png",
+        "version": 1797707475,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/serac/serac-pipes-dense",
+      "name": "serac-pipes-dense",
+      "path": "src/sketches/serac/serac-pipes-dense.ts",
+      "firstCommitDate": "2026-11-28T09:27:11-05:00",
+      "year": 2026,
+      "lastCommitSha": "8303ef9bf2bebba5441c714394d040ac93470bb5",
+      "archivedAt": "2026-12-19T19:11:18.769Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/serac-serac-pipes-dense",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707478/sketchbook/2026/serac-serac-pipes-dense.png",
+        "version": 1797707478,
         "width": 1080,
         "height": 1080
       }
