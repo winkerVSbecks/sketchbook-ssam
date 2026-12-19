@@ -69,7 +69,7 @@ export const DRIFT_DEFAULTS: DriftParams = {
   zoomPath: 'pushIn',
   panAmount: 1,
   zoomAmount: 0.2,
-  loopSeconds: 120,
+  loopSeconds: 60,
 };
 
 /** The panel's ranges. Every loop length divides `RUN_SECONDS` exactly. */

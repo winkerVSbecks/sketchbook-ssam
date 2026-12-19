@@ -2774,10 +2774,11 @@ test('the drift loop closes at every loop length: the same at 0 and 1, no bigger
   }
 });
 
-test('the run is 120 s; loops of 120, 60, 40, 20 and 10 s divide it, 120 s by default', () => {
+test('the run is 120 s; loops of 120, 60, 40, 20 and 10 s divide it, 60 s by default', () => {
   assert.equal(RUN_SECONDS, 120);
   assert.deepEqual(DRIFT_RANGES.loopSeconds, [120, 60, 40, 20, 10]);
-  assert.equal(DRIFT_DEFAULTS.loopSeconds, 120);
+  assert.equal(DRIFT_DEFAULTS.loopSeconds, 60);
+  assert.equal(loopsPerRun(DRIFT_DEFAULTS.loopSeconds), 2);
   assert.deepEqual(
     DRIFT_RANGES.loopSeconds.map((s) => loopsPerRun(s)),
     [1, 2, 3, 6, 12],
