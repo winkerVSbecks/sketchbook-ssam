@@ -4961,14 +4961,17 @@ test('mist: the wind carries the density slowly through the fixed squares', () =
   assert.ok(changed > 0 && changed / now.length < 0.03, `${changed / now.length}`);
 });
 
-test('mist squares: whole device pixels, about 3 canvas units at zoom 1, gently following the zoom', () => {
-  assert.equal(mistCellPixels(1, 2), 6);
-  assert.equal(mistCellPixels(1, 1), 3);
+test('mist squares: whole device pixels, about 1 canvas unit at zoom 1, gently following the zoom', () => {
+  assert.equal(mistCellPixels(1, 2), 2);
+  assert.equal(mistCellPixels(0.25, 2), 1);
+  assert.equal(mistCellPixels(2, 2), 3);
+  // At 1× a square is one device pixel at every zoom the sketch has.
+  for (const zoom of [0.25, 0.5, 1, 2]) assert.equal(mistCellPixels(zoom, 1), 1);
   for (const ratio of [1, 2, 4]) {
     let last = 0;
     for (const zoom of [0.25, 0.5, 1, 2]) {
       const cell = mistCellPixels(zoom, ratio);
-      assert.ok(Number.isInteger(cell) && cell >= 2);
+      assert.ok(Number.isInteger(cell) && cell >= 1);
       assert.ok(cell >= last);
       last = cell;
     }

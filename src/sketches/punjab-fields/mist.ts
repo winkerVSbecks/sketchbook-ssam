@@ -64,10 +64,20 @@ export const FILL_CAP = 0.625;
 export const THIN_CAP = 0.25;
 /** Samples of the density the coverage is measured on: a square of this many a side. */
 const SAMPLES = 64;
-/** Square size on the screen at zoom 1, in canvas units, and how it follows the zoom. */
-const CELL_UNITS = 3;
+/**
+ * Square size on the screen at zoom 1, in canvas units, and how it follows the
+ * zoom. One unit, two device pixels on a 2× screen, so the thick middles blend
+ * by eye into a veil and are squares only up close. Chosen from renders at
+ * amount 0.7: 3 units read as a checker, 2 still as a screen, 1.5 left a net
+ * at zoom 0.25 (2 px there).
+ */
+const CELL_UNITS = 1;
 const CELL_POWER = 0.5;
-/** Squares between the density's samples on the screen; it is interpolated between them. */
+/**
+ * Squares between the density's samples on the screen; it is interpolated
+ * between them. The same as the dither's tile, so each sampled block is one
+ * 8 × 8 tile and one that is all solid or all clear needs no interpolation.
+ */
 const STRIDE = 8;
 
 /** What the panel's controls set. */
@@ -175,9 +185,24 @@ export const BAYER: Float32Array = (() => {
   return Float32Array.from(m.flat(), (v) => (v + 0.5) / 64);
 })();
 
-/** A square's side in device pixels at a zoom: about 3 canvas units at zoom 1, never under 2. */
+/**
+ * Which squares of an 8 × 8 tile the mist lights where it is solid (`lit`),
+ * and of those, which the thin veil over tall things does (`thin`): what
+ * `mistCells` finds at a fill of 1, looked up instead of worked out.
+ */
+const SOLID = (() => {
+  const lit = new Uint8Array(64);
+  const thin = new Uint8Array(64);
+  BAYER.forEach((threshold, i) => {
+    lit[i] = FILL_CAP > threshold ? 1 : 0;
+    thin[i] = lit[i] && THIN_CAP > threshold + 0.5 / 64 ? 1 : 0;
+  });
+  return { lit, thin };
+})();
+
+/** A square's side in device pixels at a zoom: about 1 canvas unit at zoom 1, never under 1. */
 export function mistCellPixels(zoom: number, pixelRatio: number): number {
-  return Math.max(2, Math.round(CELL_UNITS * zoom ** CELL_POWER * pixelRatio));
+  return Math.max(1, Math.round(CELL_UNITS * zoom ** CELL_POWER * pixelRatio));
 }
 
 /** Where the mist is drawn: the canvas in device pixels and the land on it. */
@@ -238,11 +263,11 @@ export function splitMist(
   const low = new Uint8Array(lit.length);
   let [lowCount, highCount] = [0, 0];
   for (let i = 0; i < lit.length; i++) {
-    if (high[i]) highCount++;
-    else if (lit[i]) {
-      low[i] = 1;
-      lowCount++;
-    }
+    const h = high[i];
+    const l = lit[i] & (h ^ 1);
+    low[i] = l;
+    highCount += h;
+    lowCount += l;
   }
   return {
     low: { cols, rows, lit: low, count: lowCount },
@@ -259,7 +284,9 @@ export const cellLand = ({ cell, origin, scale }: MistFrame, col: number, row: n
 /**
  * The squares lit over a frame at a level and a turn. The density is sampled
  * every `STRIDE` squares and interpolated between: it changes slowly across
- * a patch, and so one pass over the squares costs little.
+ * a patch, and so one pass over the squares costs little. A block whose
+ * corners are all clear is skipped and one whose corners are all solid takes
+ * the solid tile (`SOLID`), the same squares the blend would light.
  */
 export function mistCells(mist: Mist, level: number, turn: number, frame: MistFrame): MistField {
   const cols = Math.ceil(frame.width / frame.cell);
@@ -277,24 +304,46 @@ export function mistCells(mist: Mist, level: number, turn: number, frame: MistFr
     }
   }
   let count = 0;
-  for (let row = 0; row < rows; row++) {
-    const b = Math.floor(row / STRIDE);
-    const fy = (row - b * STRIDE) / STRIDE;
-    const bayerRow = (row & 7) * 8;
-    for (let col = 0; col < cols; col++) {
-      const a = Math.floor(col / STRIDE);
-      const fx = (col - a * STRIDE) / STRIDE;
+  // A block at a time, each one tile of the dither and one cell of the samples.
+  for (let b = 0; b < nodeRows - 1; b++) {
+    const [row0, row1] = [b * STRIDE, Math.min(rows, (b + 1) * STRIDE)];
+    for (let a = 0; a < nodeCols - 1; a++) {
+      const [col0, col1] = [a * STRIDE, Math.min(cols, (a + 1) * STRIDE)];
       const i = b * nodeCols + a;
-      const top = nodes[i] + (nodes[i + 1] - nodes[i]) * fx;
-      const bottom = nodes[i + nodeCols] + (nodes[i + nodeCols + 1] - nodes[i + nodeCols]) * fx;
-      const fill = Math.min(1, top + (bottom - top) * fy);
-      const threshold = BAYER[bayerRow + (col & 7)];
-      if (fill * FILL_CAP > threshold) {
-        lit[row * cols + col] = 1;
-        count++;
-        // Half a step of the dither behind, so even the faintest mist lights
-        // more of the ground than of what stands on it.
-        if (fill * THIN_CAP > threshold + 0.5 / 64) thin[row * cols + col] = 1;
+      const [n00, n10] = [nodes[i], nodes[i + 1]];
+      const [n01, n11] = [nodes[i + nodeCols], nodes[i + nodeCols + 1]];
+      // The fill inside is a blend of its corners: none lit if none is above
+      // 0, the solid tile if all are at 1 or more. Only edges are worked out.
+      if (Math.max(n00, n10, n01, n11) <= 0) continue;
+      if (Math.min(n00, n10, n01, n11) >= 1) {
+        for (let row = row0; row < row1; row++) {
+          const tile = (row & 7) * 8;
+          for (let col = col0; col < col1; col++) {
+            const k = tile + (col & 7);
+            lit[row * cols + col] = SOLID.lit[k];
+            thin[row * cols + col] = SOLID.thin[k];
+            count += SOLID.lit[k];
+          }
+        }
+        continue;
+      }
+      for (let row = row0; row < row1; row++) {
+        const fy = (row - row0) / STRIDE;
+        const tile = (row & 7) * 8;
+        for (let col = col0; col < col1; col++) {
+          const fx = (col - col0) / STRIDE;
+          const top = n00 + (n10 - n00) * fx;
+          const bottom = n01 + (n11 - n01) * fx;
+          const fill = Math.min(1, top + (bottom - top) * fy);
+          const threshold = BAYER[tile + (col & 7)];
+          if (fill * FILL_CAP > threshold) {
+            lit[row * cols + col] = 1;
+            count++;
+            // Half a step of the dither behind, so even the faintest mist lights
+            // more of the ground than of what stands on it.
+            if (fill * THIN_CAP > threshold + 0.5 / 64) thin[row * cols + col] = 1;
+          }
+        }
       }
     }
   }
@@ -323,6 +372,12 @@ export function createMistLayer(color: string, alpha: number): MistLayer {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
   let scratch: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } | null = null;
   let image: ImageData | null = null;
+  let pixels: Uint32Array | null = null;
+  // An unlit and a lit pixel as whole words, in the platform's byte order.
+  const words = Uint32Array.from(
+    [0, 255],
+    (a) => new Uint32Array(Uint8ClampedArray.of(r, g, b, a).buffer)[0],
+  );
   return (context, { cols, rows, lit, count }, cell) => {
     if (count === 0) return;
     if (!scratch) {
@@ -335,13 +390,12 @@ export function createMistLayer(color: string, alpha: number): MistLayer {
       Object.assign(scratch.canvas, { width: cols, height: rows });
       image = null;
     }
-    if (!image) {
-      // The colour is set once; each pass writes only which squares show.
+    if (!image || !pixels) {
       image = scratch.context.createImageData(cols, rows);
-      for (let p = 0; p < image.data.length; p += 4) image.data.set([r, g, b], p);
+      pixels = new Uint32Array(image.data.buffer);
     }
-    const { data } = image;
-    for (let i = 0; i < lit.length; i++) data[i * 4 + 3] = lit[i] ? 255 : 0;
+    // A word a square: the colour, shown or not.
+    for (let i = 0; i < lit.length; i++) pixels[i] = words[lit[i]];
     scratch.context.putImageData(image, 0, 0);
     context.save();
     context.setTransform(1, 0, 0, 1, 0, 0);
