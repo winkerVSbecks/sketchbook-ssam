@@ -13,6 +13,7 @@ import { drawWindow, drawPart, drawVectorNetwork, drawTopBar } from './ui';
 import { config, colors } from './config';
 import { logColors } from '../../../colors';
 import { cuspPalette, type CuspPalette } from '../../../colors/cusphanger';
+import { toCss } from 'nutelch';
 
 const cycles = 12;
 
@@ -25,6 +26,8 @@ const cusp = {
   count: 4,
   /** Which tier fills a part: 'mid' (≈4.5:1, vivid) or 'low' (≈1.6:1, wash). `?fill=` overrides. */
   fill: (new URLSearchParams(window.location.search).get('fill') ?? 'low') as 'mid' | 'low',
+  /** 'cusp' colours the window chrome from the palette too; 'plain' keeps the radix greys. `?chrome=` overrides. */
+  chrome: (new URLSearchParams(window.location.search).get('chrome') ?? 'cusp') as 'cusp' | 'plain',
 };
 
 // To do:
@@ -193,4 +196,23 @@ function applyCuspColors(p: CuspPalette): void {
     };
   });
   colors.vector.fg = p.tiers.high[p.baseIndex === -1 ? 0 : p.baseIndex].css;
+  if (cusp.chrome === 'cusp') applyCuspChrome(p);
+}
+
+// The chrome takes the ground's hue (or the first hue if the ring skipped it):
+// a near-white body, a flat wash title bar, a translucent accent outline and a
+// shadow tinted with the ink. The three title-bar buttons become the first
+// three hues' accents, so every window carries the palette's swatches.
+function applyCuspChrome(p: CuspPalette): void {
+  const k = p.baseIndex === -1 ? 0 : p.baseIndex;
+  const { l, c, h } = p.bg.color;
+  const withAlpha = (css: string, a: number): string => css.replace(/\)$/, ` / ${a})`);
+
+  colors.window.background = toCss({ mode: 'oklch', l: Math.max(l, 0.99), c: c * 0.35, h });
+  colors.window.topbar = [p.tiers.low[k].css, p.tiers.low[k].css];
+  colors.window.outline = withAlpha(p.tiers.mid[k].css, 0.45);
+  colors.window.buttons = [0, 1, 2].map((i) => p.tiers.mid[i % p.hues.length].css);
+  colors.vector.fg = p.tiers.high[k].css;
+  colors.vector.connector = p.tiers.mid[k].css;
+  colors.shadow = withAlpha(p.tiers.high[k].css, 0.18);
 }
