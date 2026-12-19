@@ -9,7 +9,8 @@
  * styles), and a `widescreen` checkbox if it has bars. One with video export
  * options gets an `export` folder: frames a second and size. One with formats gets a
  * `format` choice under `animate`: the widescreen checkbox shows only in the formats
- * that have bars, and the export folder's size is labelled in the format's pixels. It is a
+ * that have bars, and the export folder's size is labelled in the format's pixels. One
+ * with a trailer gets a `trailer` checkbox at the top of the camera folder. It is a
  * page element over the canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
@@ -40,6 +41,15 @@ interface PanelConfig {
   export?: ExportControl;
   /** Left out, the panel has no format choice. */
   format?: FormatControl;
+  /** Left out, the panel has no trailer checkbox. Shown in the camera folder, if there is one. */
+  trailer?: TrailerControl;
+}
+
+/** Trailer mode: a seamless loop with the title on. */
+interface TrailerControl {
+  /** The checkbox writes to this object. */
+  params: { trailer: boolean };
+  onChange: () => void;
 }
 
 /** The frame the picture is shown in, and what changes with it. */
@@ -137,6 +147,8 @@ export interface Panel {
   refreshZoom(): void;
   /** Shows the camera's drift and move as changed elsewhere (a video take). Does not fire `onChange`. */
   refreshCamera(): void;
+  /** Shows every setting as changed elsewhere (trailer mode put them back). Fires nothing. */
+  refreshAll(): void;
 }
 
 export function createPanel({
@@ -150,6 +162,7 @@ export function createPanel({
   camera,
   export: exportControl,
   format,
+  trailer,
 }: PanelConfig): Panel {
   const container = document.createElement('div');
   Object.assign(container.style, {
@@ -260,6 +273,11 @@ export function createPanel({
     const onChange = () => {
       if (!refreshing) camera.onChange();
     };
+    if (trailer) {
+      folder.addBinding(trailer.params, 'trailer', { label: 'trailer' }).on('change', () => {
+        if (!refreshing) trailer.onChange();
+      });
+    }
     const driftField = folder.addBinding(drift, 'drift', { label: 'drift' });
     driftField.on('change', onChange);
     const moveField = folder.addBinding(drift, 'move', {
@@ -377,5 +395,12 @@ export function createPanel({
       refresh(zoomField);
     },
     refreshCamera: () => refreshCamera(),
+    refreshAll: () => {
+      Object.assign(shown.pan, pan?.value);
+      shown.zoom = zoom?.view.zoom ?? 1;
+      refresh(pane);
+      refreshCamera();
+      showFormat();
+    },
   });
 }
