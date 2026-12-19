@@ -42,8 +42,8 @@ const cusp = {
   /**
    * How neon hues relate to the ground's hue: 'classic' picks from the fixed
    * neon hues, farthest first; 'complement' is the exact complement (h + 180)
-   * then the ground's own hue; 'split' is h + 150 and h + 210; 'mono' is the
-   * window chrome's own hue at its P3 peak, then a deeper shade of it.
+   * then the ground's own hue; 'split' is h + 150 and h + 210; 'mono' fills
+   * every piece with the window chrome's own hue at its P3 peak.
    * `?neonHue=` overrides.
    */
   neonHue: (params.get('neonHue') ?? 'classic') as 'classic' | 'complement' | 'split' | 'mono',
@@ -334,15 +334,8 @@ function neonsFor(groundHue: number, chromeHue: number): { fill: string; edge: s
   const gap = (h: number): number => Math.abs((((h - groundHue) % 360) + 540) % 360 - 180);
   const lut = lutFor('p3');
   if (cusp.neonHue === 'mono') {
-    const peak = neonAt(chromeHue, lut);
-    const deep = Math.max(0.3, peak.l - 0.22);
-    return [
-      peak,
-      {
-        fill: toCss({ mode: 'oklch', l: deep, c: maxChromaAt(chromeHue, deep, lut), h: chromeHue }),
-        edge: toCss({ mode: 'oklch', l: deep - 0.12, c: maxChromaAt(chromeHue, deep - 0.12, lut), h: chromeHue }),
-      },
-    ];
+    const { fill, edge } = neonAt(chromeHue, lut);
+    return [{ fill, edge }];
   }
   const wrap = (h: number): number => ((h % 360) + 360) % 360;
   const hues =
