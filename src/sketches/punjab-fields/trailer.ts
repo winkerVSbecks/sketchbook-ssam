@@ -249,3 +249,96 @@ export function leaveTrailer<Camera extends object, Mist extends object>(
   Object.assign(camera, saved.camera);
   Object.assign(mist, saved.mist);
 }
+
+/**
+ * How the trailer flies. `slow` (the default) flies at the pace of the 60 s
+ * glide over the ordinary land and loops by a dissolve: over the last
+ * `DISSOLVE_SECONDS` the picture cross-dissolves into the lead-in to its first
+ * frame (`slowPictures`). `seamless` is the fast loop above: one period of
+ * repeating land a loop, pixel for pixel, no dissolve.
+ */
+export type TrailerPace = 'slow' | 'seamless';
+export const TRAILER_PACES: TrailerPace[] = ['slow', 'seamless'];
+export const DEFAULT_PACE: TrailerPace = 'slow';
+
+/** The glide whose pace `slow` keeps: its loop, at its default pan amount (1). */
+export const GLIDE_PACE_SECONDS = 60;
+/**
+ * The glide's flight at `GLIDE_PACE_SECONDS`, in land units a second: at pan
+ * amount 1 its middle flies the pan's whole span, from `PAN_REACH × LAND.y`
+ * (`fields.ts`, 2 × 1080) below the centre to as far above, once a loop. On the
+ * frame that is this times the zoom, in both formats (the land is laid out on
+ * the square in each). The glide's zoom path changes its speed on the frame,
+ * not on the land; `slow` keeps the land speed at the trailer's one zoom.
+ */
+export const SLOW_SPEED = (2 * 2 * 1080) / GLIDE_PACE_SECONDS;
+
+/** The dissolve at the end of each slow loop, in seconds. */
+export const DISSOLVE_SECONDS = 1;
+
+/** Smoothstep: 0 to 1 over 0 to 1, flat at both ends. */
+const ease = (t: number) => {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+};
+
+/**
+ * How much of the incoming picture shows at `seconds` into a loop (0 up to
+ * `TRAILER_SECONDS`): none until the dissolve starts, then eased up to all of it
+ * at the end of the loop, which is the start of the next.
+ */
+export function dissolveWeight(seconds: number): number {
+  return ease((seconds - (TRAILER_SECONDS - DISSOLVE_SECONDS)) / DISSOLVE_SECONDS);
+}
+
+/** One picture of a slow frame: the flight at `at` seconds, laid over what is below at `weight`. */
+export interface SlowPicture {
+  /** Seconds along the flight: from `-DISSOLVE_SECONDS` (the lead-in) up to `TRAILER_SECONDS`. */
+  at: number;
+  /** How much of it shows over the picture under it: 1 is all. */
+  weight: number;
+}
+
+/**
+ * What a slow frame at `turn` loops is made of, bottom first: the flight at its
+ * time in the loop and, during the dissolve, the flight `TRAILER_SECONDS`
+ * earlier (the lead-in to the loop's first frame) over it at `dissolveWeight`.
+ * Both keep flying, so motion carries through the join; at the end of the loop
+ * the incoming picture is the flight at 0, the first frame again.
+ */
+export function slowPictures(turn: number): SlowPicture[] {
+  // To the nanosecond, so a clock a rounding error short of a loop is its start.
+  const rounded = Math.round(loopShare(turn) * TRAILER_SECONDS * 1e9) / 1e9;
+  const seconds = rounded < TRAILER_SECONDS ? rounded : 0;
+  const weight = dissolveWeight(seconds);
+  const outgoing = { at: seconds, weight: 1 };
+  return weight > 0 ? [outgoing, { at: seconds - TRAILER_SECONDS, weight }] : [outgoing];
+}
+
+/**
+ * The slow flight's view `at` seconds along it: the middle goes straight up the
+ * screen at `SLOW_SPEED`, over the user's own centre half-way through the loop,
+ * at the user's zoom. Defined for any time, the lead-in before 0 included.
+ */
+export function slowView(view: View, at: number): View {
+  return {
+    pan: { x: view.pan.x, y: view.pan.y + SLOW_SPEED * (TRAILER_SECONDS / 2 - at) },
+    zoom: view.zoom,
+  };
+}
+
+/**
+ * A slow picture's own clock, in seconds from the start of its lead-in: never
+ * below 0, so the tractors (which start again when the run's playhead wraps)
+ * and the mist's wind move on without a jump from the lead-in into the loop.
+ */
+export const slowClock = (at: number) => at + DISSOLVE_SECONDS;
+
+/**
+ * The time along the flight whose land to build `ahead` seconds after `at` in
+ * the loop: past the dissolve's start that is the lead-in, which shows next.
+ */
+export function slowAhead(at: number, ahead: number): number {
+  const next = at + ahead;
+  return next < TRAILER_SECONDS - DISSOLVE_SECONDS ? next : next - TRAILER_SECONDS;
+}

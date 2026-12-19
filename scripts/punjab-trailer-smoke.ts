@@ -8,8 +8,16 @@
  */
 import assert from 'node:assert/strict';
 
-import { growthAt, RUN_SECONDS } from '../src/sketches/punjab-fields/drift';
-import { FRAME_SIZES, visibleBounds } from '../src/sketches/punjab-fields/format';
+import { readFileSync } from 'node:fs';
+
+import {
+  createGlide,
+  glideView,
+  growthAt,
+  loopsPerRun,
+  RUN_SECONDS,
+} from '../src/sketches/punjab-fields/drift';
+import { FRAME_SIZES, LAND, viewOrigin, visibleBounds } from '../src/sketches/punjab-fields/format';
 import type { Format } from '../src/sketches/punjab-fields/format';
 import { createLand, ROAD_WIDTH } from '../src/sketches/punjab-fields/land';
 import { createTiltedLattice } from '../src/sketches/punjab-fields/layout';
@@ -33,12 +41,22 @@ import {
   bandCopies,
   bandRowsFor,
   createTrailerLand,
+  DEFAULT_PACE,
+  DISSOLVE_SECONDS,
+  dissolveWeight,
   enterTrailer,
+  GLIDE_PACE_SECONDS,
   leaveTrailer,
   loopShare,
   periodUnits,
   REPEAT_MARGIN,
+  SLOW_SPEED,
+  slowAhead,
+  slowClock,
+  slowPictures,
+  slowView,
   TRAILER_HYPOT,
+  TRAILER_PACES,
   TRAILER_ROWS,
   TRAILER_SECONDS,
   TRAILER_STEP,
@@ -356,6 +374,166 @@ test('the lit squares one loop on, a period lower, are the same squares', () => 
         assert.deepEqual(next.lit, first.lit);
       }
     }
+  }
+});
+
+// Slow pace: the 60 s glide's speed, looping by a dissolve.
+
+/** As in `fields.ts`: how far the pan reaches each way, in land sizes. */
+const PAN_REACH = 2;
+
+test('fields.ts reaches as far as the slow speed assumes', () => {
+  const source = readFileSync(
+    new URL('../src/sketches/punjab-fields/fields.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /^const PAN_REACH = 2;$/m);
+  assert.equal(LAND.y, 1080);
+});
+
+test('the slow speed is the 60 s glide speed, measured off the glide itself', () => {
+  const reach = { x: PAN_REACH * LAND.x, y: PAN_REACH * LAND.y };
+  const loops = loopsPerRun(GLIDE_PACE_SECONDS);
+  const centre = { pan: { x: 0, y: 0 }, zoom: 1 };
+  for (const path of ['pushIn', 'pullOut', 'outAndIn'] as const) {
+    const glide = createGlide(path);
+    const panAt = (seconds: number) =>
+      glideView(centre, glide(seconds / RUN_SECONDS, loops) as never, 1, {
+        reach,
+        zoomRange: ZOOM,
+      }).pan.y;
+    // Within one loop, away from its cut: land units a second, the pan falling as it flies up.
+    for (const [a, b] of [
+      [3, 8],
+      [20, 50],
+      [61, 119],
+    ]) {
+      const speed = (panAt(a) - panAt(b)) / (b - a);
+      assert.ok(Math.abs(speed - SLOW_SPEED) < 1e-9, `${path} ${a}-${b}: ${speed}`);
+    }
+    // On the frame it is that times the zoom, which the path moves.
+    const zoomAt = (seconds: number) =>
+      glideView(centre, glide(seconds / RUN_SECONDS, loops) as never, 1, {
+        reach,
+        zoomRange: ZOOM,
+      }).zoom;
+    const frameSpeed = (seconds: number) => {
+      const origin = (t: number) =>
+        viewOrigin({ pan: { x: 0, y: panAt(t) }, zoom: zoomAt(seconds) }, FRAME_SIZES.square).y;
+      return (origin(seconds + 1e-3) - origin(seconds)) / 1e-3;
+    };
+    assert.ok(Math.abs(frameSpeed(30) - SLOW_SPEED * zoomAt(30)) < 1e-3);
+  }
+  assert.equal(SLOW_SPEED, 72);
+});
+
+test('pace is slow by default, seamless still a choice', () => {
+  assert.equal(DEFAULT_PACE, 'slow');
+  assert.deepEqual(TRAILER_PACES, ['slow', 'seamless']);
+  assert.equal(DISSOLVE_SECONDS, 1);
+});
+
+test('slow: the frame at 10 s is the frame at 0 s, pictures, views and clocks', () => {
+  const view = { pan: { x: 120, y: -340 }, zoom: 0.7 };
+  const at = (seconds: number) =>
+    slowPictures(trailerTurn(seconds / RUN_SECONDS, RUN_SECONDS)).map(({ at, weight }) => ({
+      weight,
+      view: slowView(view, at),
+      clock: slowClock(at),
+    }));
+  assert.deepEqual(at(10), at(0));
+  assert.deepEqual(at(20), at(0));
+  assert.deepEqual(at(0), [{ weight: 1, view: slowView(view, 0), clock: DISSOLVE_SECONDS }]);
+});
+
+test('slow: the dissolve weight is 0 before 9 s, eased up to 1 at 10 s, continuous', () => {
+  for (let s = 0; s < 9; s += 0.01) assert.equal(dissolveWeight(s), 0);
+  assert.equal(dissolveWeight(9), 0);
+  assert.equal(dissolveWeight(10), 1);
+  assert.equal(dissolveWeight(9.5), 0.5);
+  let last = 0;
+  for (let i = 0; i <= 1000; i++) {
+    const w = dissolveWeight(9 + i / 1000);
+    assert.ok(w >= last && w - last < 0.002, `step at ${i}`);
+    last = w;
+  }
+  // Flat at both ends: no flash where it starts or where it lands.
+  assert.ok(dissolveWeight(9.001) < 1e-5);
+  assert.ok(1 - dissolveWeight(9.999) < 1e-5);
+  // Before the dissolve one picture is drawn; during it two, the incoming on top.
+  assert.equal(slowPictures(8.99 / TRAILER_SECONDS).length, 1);
+  const pair = slowPictures(9.5 / TRAILER_SECONDS);
+  assert.deepEqual(
+    pair.map(({ at }) => at),
+    [9.5, -0.5],
+  );
+  assert.deepEqual(
+    pair.map(({ weight }) => weight),
+    [1, 0.5],
+  );
+});
+
+test('slow: both pictures fly at the one speed through the join, and land on frame 0', () => {
+  const view = { pan: { x: 0, y: 0 }, zoom: 1 };
+  const fps = 60;
+  const frames = Array.from({ length: 3 * fps }, (_, i) => 8.5 + i / fps);
+  // Each picture's own flight: the pan falls SLOW_SPEED a second, frame to frame.
+  const panOf = (seconds: number, which: number) => {
+    const pictures = slowPictures(seconds / TRAILER_SECONDS);
+    const picture = pictures[Math.min(which, pictures.length - 1)];
+    return slowView(view, picture.at).pan.y;
+  };
+  for (let i = 1; i < frames.length; i++) {
+    const [a, b] = [frames[i - 1], frames[i]];
+    // The outgoing over 8.5-10, then the incoming carried on into the next loop.
+    const inLoop = (t: number) => t < 10 - 1e-9;
+    if (inLoop(a) && inLoop(b)) {
+      const out = (panOf(a, 0) - panOf(b, 0)) * fps;
+      assert.ok(Math.abs(out - SLOW_SPEED) < 1e-4, `outgoing at ${b}`);
+    }
+    if (a > 9 && b < 10 - 1e-9) {
+      const incoming = (panOf(a, 1) - panOf(b, 1)) * fps;
+      assert.ok(Math.abs(incoming - SLOW_SPEED) < 1e-4, `incoming at ${b}`);
+    }
+  }
+  // The incoming picture at the loop's last frame is one frame short of frame 0.
+  const last = slowPictures((10 - 1 / fps) / TRAILER_SECONDS)[1];
+  const first = slowPictures(0)[0];
+  const stepPan = slowView(view, last.at).pan.y - slowView(view, first.at).pan.y;
+  assert.ok(Math.abs(stepPan - SLOW_SPEED / fps) < 1e-6);
+  assert.ok(Math.abs(slowClock(first.at) - slowClock(last.at) - 1 / fps) < 1e-6);
+});
+
+test("slow: a picture's clock never goes below 0 and runs on through the join", () => {
+  for (let s = 0; s < 10; s += 0.05) {
+    for (const { at } of slowPictures(s / TRAILER_SECONDS)) {
+      assert.ok(slowClock(at) >= 0);
+      assert.ok(slowClock(at) <= TRAILER_SECONDS + DISSOLVE_SECONDS);
+    }
+  }
+  // The tractors' run (its playhead) never wraps inside a slow picture.
+  const playhead = (at: number) => slowClock(at) / RUN_SECONDS;
+  assert.ok(playhead(-DISSOLVE_SECONDS) === 0 && playhead(TRAILER_SECONDS) < 1);
+});
+
+test('slow: the land built ahead is what shows next, the lead-in once the dissolve is near', () => {
+  assert.equal(slowAhead(2, 4), 6);
+  assert.equal(slowAhead(6, 4), 0);
+  assert.equal(slowAhead(-0.5, 4), 3.5);
+});
+
+test('slow: a take is 10 × fps frames, and the frame after its last is frame 0', () => {
+  for (const fps of EXPORT_FPS) {
+    const times = takeFrameTimes(TRAILER_SECONDS, fps);
+    assert.equal(times.length, TRAILER_SECONDS * fps);
+    const next = (times[times.length - 1] + 1000 / fps) / 1000;
+    const turn = trailerTurn(runPlayheadAt(next * 1000), RUN_SECONDS);
+    assert.deepEqual(slowPictures(turn), [{ at: 0, weight: 1 }]);
+    // Its last frame is all but the incoming picture, one frame before frame 0.
+    const lastTurn = trailerTurn(runPlayheadAt(times[times.length - 1]), RUN_SECONDS);
+    const [, incoming] = slowPictures(lastTurn);
+    assert.ok(Math.abs(incoming.at + 1 / fps) < 1e-6);
+    assert.ok(incoming.weight > 0.99);
   }
 });
 
