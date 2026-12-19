@@ -42,9 +42,11 @@ const cusp = {
   /**
    * How neon hues relate to the ground's hue: 'classic' picks from the fixed
    * neon hues, farthest first; 'complement' is the exact complement (h + 180)
-   * then the ground's own hue; 'split' is h + 150 and h + 210. `?neonHue=` overrides.
+   * then the ground's own hue; 'split' is h + 150 and h + 210; 'mono' is the
+   * window chrome's own hue at its P3 peak, then a deeper shade of it.
+   * `?neonHue=` overrides.
    */
-  neonHue: (params.get('neonHue') ?? 'classic') as 'classic' | 'complement' | 'split',
+  neonHue: (params.get('neonHue') ?? 'classic') as 'classic' | 'complement' | 'split' | 'mono',
   /** Most neon hues in one piece; with 'mixed', pieces alternate between them. */
   neonColors: 2,
   neon: (params.get('neon') ?? 'mixed') as 'none' | 'all' | 'mixed' | 'piece' | 'outline' | 'titlebar',
@@ -107,7 +109,7 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
 
   const palette = cuspPalette({ ground: 'light', count: cusp.count });
   applyCuspColors(palette);
-  const neons = neonsFor(palette.bg.color.h);
+  const neons = neonsFor(palette.bg.color.h, palette.hues[palette.baseIndex === -1 ? 0 : palette.baseIndex]);
   const neon = neons[0];
   const neonParts = neons.map<PartColor>((n) => ({
     base: [n.fill, n.fill, n.fill],
@@ -328,9 +330,20 @@ type PartColor = (typeof colors.parts)[number];
 // complements of the ground (see `cusp.neonHue`). Each sits at the lightness
 // where its P3 chroma peaks. The edge is the same hue a step darker so a piece keeps
 // its outline.
-function neonsFor(groundHue: number): { fill: string; edge: string }[] {
+function neonsFor(groundHue: number, chromeHue: number): { fill: string; edge: string }[] {
   const gap = (h: number): number => Math.abs((((h - groundHue) % 360) + 540) % 360 - 180);
   const lut = lutFor('p3');
+  if (cusp.neonHue === 'mono') {
+    const peak = neonAt(chromeHue, lut);
+    const deep = Math.max(0.3, peak.l - 0.22);
+    return [
+      peak,
+      {
+        fill: toCss({ mode: 'oklch', l: deep, c: maxChromaAt(chromeHue, deep, lut), h: chromeHue }),
+        edge: toCss({ mode: 'oklch', l: deep - 0.12, c: maxChromaAt(chromeHue, deep - 0.12, lut), h: chromeHue }),
+      },
+    ];
+  }
   const wrap = (h: number): number => ((h % 360) + 360) % 360;
   const hues =
     cusp.neonHue === 'complement'
@@ -368,4 +381,17 @@ function smallestPieceDomain(
     }, 0)) / 2;
   const pieces = polygonToParts(atBase, polygon).filter((p) => p.area.length > 2 && !p.island);
   return pieces.reduce((min, p) => (area(p.area) < area(min.area) ? p : min), pieces[0])?.domain.id ?? -1;
+}
+
+// A hue at the lightness where its P3 chroma peaks, with an edge a step darker.
+function neonAt(h: number, lut: ReturnType<typeof lutFor>): { fill: string; edge: string; l: number } {
+  let l = 0.5;
+  for (let li = 0.5; li <= 0.97; li += 0.01) {
+    if (maxChromaAt(h, li, lut) > maxChromaAt(h, l, lut)) l = li;
+  }
+  return {
+    fill: toCss({ mode: 'oklch', l, c: maxChromaAt(h, l, lut), h }),
+    edge: toCss({ mode: 'oklch', l: l - 0.15, c: maxChromaAt(h, l - 0.15, lut), h }),
+    l,
+  };
 }
