@@ -44,8 +44,12 @@ import {
   bandRowsFor,
   createTrailerLand,
   DEFAULT_PACE,
-  DISSOLVE_SECONDS,
-  dissolveWeight,
+  DIP_CLEAR,
+  DIP_CUT,
+  DIP_HOLD,
+  DIP_RISE,
+  DIP_START,
+  dipAt,
   enterTrailer,
   GLIDE_PACE_SECONDS,
   leaveTrailer,
@@ -55,7 +59,7 @@ import {
   SLOW_SPEED,
   slowAhead,
   slowClock,
-  slowPictures,
+  slowFrame,
   slowView,
   TRAILER_HYPOT,
   TRAILER_PACES,
@@ -67,6 +71,7 @@ import {
   trailerTitleOpacity,
   trailerTurn,
 } from '../src/sketches/punjab-fields/trailer';
+import * as trailerModule from '../src/sketches/punjab-fields/trailer';
 import { ZOOM } from '../src/sketches/punjab-fields/zoom';
 
 let passed = 0;
@@ -379,7 +384,7 @@ test('the lit squares one loop on, a period lower, are the same squares', () => 
   }
 });
 
-// Slow pace: the 60 s glide's speed, looping by a dissolve.
+// Slow pace: the 60 s glide's speed, looping by a dip through mist.
 
 /** As in `fields.ts`: how far the pan reaches each way, in land sizes. */
 const PAN_REACH = 2;
@@ -432,110 +437,133 @@ test('the slow speed is the 60 s glide speed, measured off the glide itself', ()
 test('pace is slow by default, seamless still a choice', () => {
   assert.equal(DEFAULT_PACE, 'slow');
   assert.deepEqual(TRAILER_PACES, ['slow', 'seamless']);
-  assert.equal(DISSOLVE_SECONDS, 1);
 });
 
-test('slow: the frame at 10 s is the frame at 0 s, pictures, views and clocks', () => {
+test('slow: the dip is rise, hold with the cut inside it, clear, done by the end of the loop', () => {
+  assert.deepEqual([DIP_RISE, DIP_HOLD, DIP_CLEAR], [1, 0.25, 1]);
+  assert.equal(DIP_START + DIP_RISE + DIP_HOLD + DIP_CLEAR, TRAILER_SECONDS);
+  assert.ok(DIP_START > 0);
+  // Strictly inside the hold, away from both its ends.
+  assert.ok(DIP_CUT > DIP_START + DIP_RISE && DIP_CUT < DIP_START + DIP_RISE + DIP_HOLD);
+  assert.equal(dipAt(DIP_CUT - 1e-9), 1);
+  assert.equal(dipAt(DIP_CUT + 1e-9), 1);
+});
+
+test('slow: the dip is 0 outside its window, 1 through the hold, eased and continuous', () => {
+  for (let s = 0; s <= DIP_START; s += 0.01) assert.equal(dipAt(s), 0);
+  assert.equal(dipAt(DIP_START), 0);
+  assert.equal(dipAt(TRAILER_SECONDS), 0);
+  assert.equal(dipAt(0), 0);
+  const full = DIP_START + DIP_RISE;
+  for (let s = full; s <= full + DIP_HOLD; s += 0.01) assert.equal(dipAt(s), 1);
+  let last = 0;
+  for (let i = 1; i <= 100000; i++) {
+    const s = DIP_START + (i / 100000) * (TRAILER_SECONDS - DIP_START);
+    const d = dipAt(s);
+    assert.ok(d >= 0 && d <= 1);
+    assert.ok(Math.abs(d - last) < 1e-4, `step at ${s}`);
+    // Up through the rise, down through the clear.
+    if (s <= full) assert.ok(d >= last, `rise at ${s}`);
+    if (s >= full + DIP_HOLD) assert.ok(d <= last, `clear at ${s}`);
+    last = d;
+  }
+  // Eased: flat at all four corners, half way at half the time.
+  assert.ok(dipAt(DIP_START + 0.001) < 1e-5);
+  assert.ok(1 - dipAt(full - 0.001) < 1e-5);
+  assert.ok(1 - dipAt(full + DIP_HOLD + 0.001) < 1e-5);
+  assert.ok(dipAt(TRAILER_SECONDS - 0.001) < 1e-5);
+  assert.equal(dipAt(DIP_START + DIP_RISE / 2), 0.5);
+  assert.equal(dipAt(TRAILER_SECONDS - DIP_CLEAR / 2), 0.5);
+});
+
+test('slow: one picture a frame; the dissolve and its second picture are gone', () => {
+  for (let s = 0; s < 10; s += 0.01) {
+    const frame = slowFrame(s / TRAILER_SECONDS);
+    assert.deepEqual(Object.keys(frame).sort(), ['at', 'dip']);
+    assert.equal(typeof frame.at, 'number');
+  }
+  for (const gone of ['slowPictures', 'dissolveWeight', 'DISSOLVE_SECONDS']) {
+    assert.ok(!(gone in trailerModule), gone);
+  }
+  const source = readFileSync(
+    new URL('../src/sketches/punjab-fields/fields.ts', import.meta.url),
+    'utf8',
+  );
+  for (const gone of [/OffscreenCanvas/, /transferToImageBitmap/, /dissolve/i, /target\?:/]) {
+    assert.doesNotMatch(source, gone);
+  }
+  // The slow frame draws the scene once.
+  const slow = source.slice(source.indexOf('const drawSlow = '));
+  const body = slow.slice(0, slow.indexOf('\n  };\n'));
+  assert.equal(body.match(/scene\.draw\(/g)?.length, 1);
+});
+
+test('slow: the frame at 10 s is the frame at 0 s, view, clock and dip', () => {
   const view = { pan: { x: 120, y: -340 }, zoom: 0.7 };
-  const at = (seconds: number) =>
-    slowPictures(trailerTurn(seconds / RUN_SECONDS, RUN_SECONDS)).map(({ at, weight }) => ({
-      weight,
-      view: slowView(view, at),
-      clock: slowClock(at),
-    }));
+  const at = (seconds: number) => {
+    const frame = slowFrame(trailerTurn(seconds / RUN_SECONDS, RUN_SECONDS));
+    return { ...frame, view: slowView(view, frame.at), clock: slowClock(frame.at) };
+  };
   assert.deepEqual(at(10), at(0));
   assert.deepEqual(at(20), at(0));
-  assert.deepEqual(at(0), [{ weight: 1, view: slowView(view, 0), clock: DISSOLVE_SECONDS }]);
+  assert.deepEqual(at(0), {
+    at: 0,
+    dip: 0,
+    view: slowView(view, 0),
+    clock: TRAILER_SECONDS - DIP_CUT,
+  });
 });
 
-test('slow: the dissolve weight is 0 before 9 s, eased up to 1 at 10 s, continuous', () => {
-  for (let s = 0; s < 9; s += 0.01) assert.equal(dissolveWeight(s), 0);
-  assert.equal(dissolveWeight(9), 0);
-  assert.equal(dissolveWeight(10), 1);
-  assert.equal(dissolveWeight(9.5), 0.5);
-  let last = 0;
-  for (let i = 0; i <= 1000; i++) {
-    const w = dissolveWeight(9 + i / 1000);
-    assert.ok(w >= last && w - last < 0.002, `step at ${i}`);
-    last = w;
-  }
-  // Flat at both ends: no flash where it starts or where it lands.
-  assert.ok(dissolveWeight(9.001) < 1e-5);
-  assert.ok(1 - dissolveWeight(9.999) < 1e-5);
-  // Before the dissolve one picture is drawn; during it two, the incoming on top.
-  assert.equal(slowPictures(8.99 / TRAILER_SECONDS).length, 1);
-  const pair = slowPictures(9.5 / TRAILER_SECONDS);
-  assert.deepEqual(
-    pair.map(({ at }) => at),
-    [9.5, -0.5],
-  );
-  assert.deepEqual(
-    pair.map(({ weight }) => weight),
-    [1, 0.5],
-  );
-});
-
-test('slow: both pictures fly at the one speed through the join, and land on frame 0', () => {
+test('slow: the flight keeps its speed on both sides of the cut, and lands on frame 0', () => {
   const view = { pan: { x: 0, y: 0 }, zoom: 1 };
-  const fps = 60;
-  const frames = Array.from({ length: 3 * fps }, (_, i) => 8.5 + i / fps);
-  // Each picture's own flight: the pan falls SLOW_SPEED a second, frame to frame.
-  const panOf = (seconds: number, which: number) => {
-    const pictures = slowPictures(seconds / TRAILER_SECONDS);
-    const picture = pictures[Math.min(which, pictures.length - 1)];
-    return slowView(view, picture.at).pan.y;
-  };
-  for (let i = 1; i < frames.length; i++) {
-    const [a, b] = [frames[i - 1], frames[i]];
-    // The outgoing over 8.5-10, then the incoming carried on into the next loop.
-    const inLoop = (t: number) => t < 10 - 1e-9;
-    if (inLoop(a) && inLoop(b)) {
-      const out = (panOf(a, 0) - panOf(b, 0)) * fps;
-      assert.ok(Math.abs(out - SLOW_SPEED) < 1e-4, `outgoing at ${b}`);
-    }
-    if (a > 9 && b < 10 - 1e-9) {
-      const incoming = (panOf(a, 1) - panOf(b, 1)) * fps;
-      assert.ok(Math.abs(incoming - SLOW_SPEED) < 1e-4, `incoming at ${b}`);
+  for (const fps of [30, 60]) {
+    const pan = (seconds: number) => slowView(view, slowFrame(seconds / TRAILER_SECONDS).at).pan.y;
+    // A whole loop and the first second of the next, frame to frame.
+    for (let i = 1; i <= 11 * fps; i++) {
+      const [a, b] = [(i - 1) / fps, i / fps];
+      const step = (pan(a) - pan(b)) * fps;
+      const cut = a % 10 < DIP_CUT && b % 10 >= DIP_CUT;
+      if (cut) {
+        // Back a loop's flight, under the full mist: the only jump.
+        assert.ok(Math.abs(step - SLOW_SPEED + SLOW_SPEED * TRAILER_SECONDS * fps) < 1e-4);
+        assert.equal(slowFrame(a / TRAILER_SECONDS).dip, 1);
+        assert.equal(slowFrame(b / TRAILER_SECONDS).dip, 1);
+      } else assert.ok(Math.abs(step - SLOW_SPEED) < 1e-4, `${fps} fps at ${b}: ${step}`);
     }
   }
-  // The incoming picture at the loop's last frame is one frame short of frame 0.
-  const last = slowPictures((10 - 1 / fps) / TRAILER_SECONDS)[1];
-  const first = slowPictures(0)[0];
-  const stepPan = slowView(view, last.at).pan.y - slowView(view, first.at).pan.y;
-  assert.ok(Math.abs(stepPan - SLOW_SPEED / fps) < 1e-6);
-  assert.ok(Math.abs(slowClock(first.at) - slowClock(last.at) - 1 / fps) < 1e-6);
 });
 
-test("slow: a picture's clock never goes below 0 and runs on through the join", () => {
-  for (let s = 0; s < 10; s += 0.05) {
-    for (const { at } of slowPictures(s / TRAILER_SECONDS)) {
-      assert.ok(slowClock(at) >= 0);
-      assert.ok(slowClock(at) <= TRAILER_SECONDS + DISSOLVE_SECONDS);
-    }
+test("slow: the flight's clock never goes below 0, and the tractors' run never wraps", () => {
+  for (let s = 0; s < 10; s += 0.01) {
+    const { at } = slowFrame(s / TRAILER_SECONDS);
+    assert.ok(slowClock(at) >= 0);
+    assert.ok(slowClock(at) <= TRAILER_SECONDS);
   }
-  // The tractors' run (its playhead) never wraps inside a slow picture.
   const playhead = (at: number) => slowClock(at) / RUN_SECONDS;
-  assert.ok(playhead(-DISSOLVE_SECONDS) === 0 && playhead(TRAILER_SECONDS) < 1);
+  assert.ok(playhead(DIP_CUT - TRAILER_SECONDS) === 0 && playhead(DIP_CUT) < 1);
 });
 
-test('slow: the land built ahead is what shows next, the lead-in once the dissolve is near', () => {
+test('slow: the land built ahead is what shows next, the lead-in once the cut is near', () => {
   assert.equal(slowAhead(2, 4), 6);
   assert.equal(slowAhead(6, 4), 0);
   assert.equal(slowAhead(-0.5, 4), 3.5);
 });
 
-test('slow: a take is 10 × fps frames, and the frame after its last is frame 0', () => {
+test('slow: a take is 10 × fps frames; its first frame is clear land, the frame after its last frame 0', () => {
   for (const fps of EXPORT_FPS) {
     const times = takeFrameTimes(TRAILER_SECONDS, fps);
     assert.equal(times.length, TRAILER_SECONDS * fps);
+    assert.deepEqual(slowFrame(trailerTurn(runPlayheadAt(times[0]), RUN_SECONDS)), {
+      at: 0,
+      dip: 0,
+    });
     const next = (times[times.length - 1] + 1000 / fps) / 1000;
     const turn = trailerTurn(runPlayheadAt(next * 1000), RUN_SECONDS);
-    assert.deepEqual(slowPictures(turn), [{ at: 0, weight: 1 }]);
-    // Its last frame is all but the incoming picture, one frame before frame 0.
-    const lastTurn = trailerTurn(runPlayheadAt(times[times.length - 1]), RUN_SECONDS);
-    const [, incoming] = slowPictures(lastTurn);
-    assert.ok(Math.abs(incoming.at + 1 / fps) < 1e-6);
-    assert.ok(incoming.weight > 0.99);
+    assert.deepEqual(slowFrame(turn), { at: 0, dip: 0 });
+    // Its last frame is one frame before frame 0, the mist all but cleared.
+    const last = slowFrame(trailerTurn(runPlayheadAt(times[times.length - 1]), RUN_SECONDS));
+    assert.ok(Math.abs(last.at + 1 / fps) < 1e-6);
+    assert.ok(last.dip < 0.01);
   }
 });
 

@@ -79,10 +79,11 @@
  * The camera folder's `trailer` makes a 10 s loop (`trailer.ts`), the title
  * on whole and the mist holding its amount, at one of two paces. `slow`, the
  * default: the camera flies straight up at the zoom set, at the 60 s glide's
- * speed, over the ordinary land, and over the loop's last second the picture
- * dissolves into the lead-in to its first frame, both still flying, the mist
- * and tractors with them. `seamless`: it flies one period a loop over land
- * that repeats along the flight (on a 34.48° tilt, every 1844 units or a
+ * speed, over the ordinary land, and near the loop's end it dips through
+ * mist: the mist rises until the land is hidden, the camera cuts back to the
+ * lead-in to the first frame under it, and it clears before the loop ends,
+ * so the first frame is clear land. `seamless`: it flies one period a loop
+ * over land that repeats along the flight (on a 34.48° tilt, every 1844 units or a
  * whole number of times that, so a frame never shows the same land twice),
  * the mist comes round and the tractors start again each loop. Either way a
  * video take is that one loop.
@@ -211,7 +212,7 @@ import {
   periodUnits,
   slowAhead,
   slowClock,
-  slowPictures,
+  slowFrame,
   slowView,
   TRAILER_PACES,
   TRAILER_SECONDS,
@@ -293,10 +294,10 @@ interface DrawOptions {
   /** The mist holds the amount set and does not burn off (the slow trailer's). */
   mistHeld?: boolean;
   /**
-   * Draw on this context, the canvas's size, instead of the canvas's own: the
-   * slow trailer's incoming picture, so the canvas strokes each line once a frame.
+   * How far the mist has risen over its usual self, 0 to 1 (the slow trailer's
+   * dip, `trailer.ts`): drawn even with the mist off, solid over everything at 1.
    */
-  target?: CanvasRenderingContext2D;
+  mistDip?: number;
   /**
    * The trailer's camera (`trailer.ts`), in a trailer scene only: the frame is
    * drawn at its origin, a copy of the band for each period that shows.
@@ -336,8 +337,7 @@ function createScene(
    */
   trailer?: { bandRows: number },
 ): Scene {
-  /** Where the scene draws: the canvas's context, unless a draw names another. */
-  let context = props.context;
+  const { context } = props;
   // The plan is laid on the square in every format, so a seed is the same land.
   const { x: width, y: height } = LAND;
   const fieldPalette = fieldsPalette();
@@ -464,20 +464,30 @@ function createScene(
     turn: number,
     clear: DeviceRect[],
     held = false,
+    dip = 0,
   ) => {
     const { pixelRatio, canvas } = props;
-    // The trailer's mist does not burn off: it holds the amount set.
+    // The trailer's mist does not burn off: it holds the amount set. Off, it
+    // shows only in a dip, rising from nothing.
     const steady = periodic || held;
-    const level = mist.levelFor(steady ? mistParams.amount : coverageAt(mistParams.amount, turn));
+    const level = !mistParams.mist
+      ? Infinity
+      : mist.levelFor(steady ? mistParams.amount : coverageAt(mistParams.amount, turn));
     const cell = mistCellPixels(zoom, pixelRatio);
-    const cells = mistCells(mist, level, turn, {
-      width: canvas.width,
-      height: canvas.height,
-      cell,
-      origin: { x: origin.x * pixelRatio, y: origin.y * pixelRatio },
-      scale: view.zoom * pixelRatio,
-    });
-    const { low, high } = splitMist(cells, cell, clear);
+    const cells = mistCells(
+      mist,
+      level,
+      turn,
+      {
+        width: canvas.width,
+        height: canvas.height,
+        cell,
+        origin: { x: origin.x * pixelRatio, y: origin.y * pixelRatio },
+        scale: view.zoom * pixelRatio,
+      },
+      dip,
+    );
+    const { low, high } = splitMist(cells, cell, clear, dip);
     mistLayer(context, low, cell);
     return () => mistThinLayer(context, high, cell);
   };
@@ -658,11 +668,10 @@ function createScene(
         tractorsOnly,
         mistTurn,
         mistHeld,
+        mistDip = 0,
         flight,
-        target,
       } = {},
     ) => {
-      context = target ?? props.context;
       const origin = flight?.origin ?? originOf(view);
       const all = inView(view, 0, origin);
       // Round each plot a tractor is on, wide enough for the tractor overhanging
@@ -738,8 +747,9 @@ function createScene(
       // The squares follow the zoom the lines are built for, so they change size
       // when the lines do, not at every step of a glide's zoom.
       const mistOver =
-        mistParams.mist && mistTurn !== undefined && !clips.length
-          ? (clear: DeviceRect[]) => drawMist(view, origin, buildZoom, mistTurn, clear, mistHeld)
+        (mistParams.mist || mistDip > 0) && mistTurn !== undefined && !clips.length
+          ? (clear: DeviceRect[]) =>
+              drawMist(view, origin, buildZoom, mistTurn, clear, mistHeld, mistDip)
           : undefined;
       paint(
         flight
@@ -936,25 +946,16 @@ export const sketch = (props: SketchProps) => {
     drawTitleWith(trailerTitleOpacity(drift.title));
   };
   /**
-   * The off-page canvas a slow trailer's dissolve draws its incoming picture
-   * on, made the first time it is needed and kept the canvas's size. Its
-   * context draws as the canvas's does (only `canvas` differs, and the scene
-   * reads no more of that than its size).
+   * The slow trailer's frame at `playhead` (`slowFrame`): one picture, the
+   * flight at the 60 s glide's pace over the ordinary land, at the user's
+   * zoom, the mist held at its amount with its wind at the glide's pace and the
+   * tractors on the flight's own clock. Near the loop's end the mist rises
+   * over it until nothing shows, the flight cuts back to the lead-in to the
+   * first frame under the full mist, and the mist clears onto it. The bars and
+   * the title go on once, on top, crisp over the mist.
    */
-  let dissolveScratch: OffscreenCanvas | null = null;
-  const scratchFor = () => {
-    const scratch = (dissolveScratch ??= new OffscreenCanvas(canvas.width, canvas.height));
-    if (scratch.width !== canvas.width) scratch.width = canvas.width;
-    if (scratch.height !== canvas.height) scratch.height = canvas.height;
-    const held = scratch.getContext('2d') as unknown as CanvasRenderingContext2D | null;
-    return held && { scratch, held };
-  };
-  /**
-   * One picture of the slow trailer: the flight `at` seconds along it over the
-   * ordinary land, at the user's zoom, the mist held at its amount with its
-   * wind at the 60 s glide's pace, the tractors on the picture's own clock.
-   */
-  const drawSlowPicture = (at: number, finished: boolean, target?: CanvasRenderingContext2D) => {
+  const drawSlow = (playhead: number, finished: boolean) => {
+    const { at, dip } = slowFrame(trailerTurn(playhead, RUN_SECONDS));
     const shown = slowView(view, at);
     const clock = slowClock(at);
     if (finished) scene.finish(shown);
@@ -963,38 +964,8 @@ export const sketch = (props: SketchProps) => {
       time: clock / RUN_SECONDS,
       mistTurn: clock / GLIDE_PACE_SECONDS,
       mistHeld: true,
-      target,
+      mistDip: dip,
     });
-  };
-  /**
-   * The slow trailer's frame at `playhead` (`slowPictures`): the flight at the
-   * 60 s glide's pace and, over its last second, the lead-in to its first frame
-   * dissolving in over it. The incoming picture is drawn on a scratch canvas,
-   * taken off it as a bitmap and laid over the outgoing at its weight: on a
-   * GPU such a frame costs about a fifth more than one picture (Chrome, Apple
-   * M5 Pro, square and reel at zoom 1 and 0.25). Headless Chrome's software
-   * GPU takes ten times one picture over it: archive renders only, not takes.
-   * The bars and the title go on once, on top, so they neither dissolve nor
-   * double.
-   */
-  const drawSlow = (playhead: number, finished: boolean) => {
-    const [outgoing, incoming] = slowPictures(trailerTurn(playhead, RUN_SECONDS));
-    const { context } = props;
-    const off = incoming && scratchFor();
-    if (off) {
-      off.held.setTransform(context.getTransform());
-      drawSlowPicture(incoming.at, finished, off.held);
-    }
-    drawSlowPicture(outgoing.at, finished);
-    if (incoming && off) {
-      const picture = off.scratch.transferToImageBitmap();
-      context.save();
-      context.setTransform(1, 0, 0, 1, 0, 0);
-      context.globalAlpha = incoming.weight;
-      context.drawImage(picture, 0, 0);
-      context.restore();
-      picture.close();
-    }
     drawBars();
     drawTitleWith(trailerTitleOpacity(drift.title));
   };

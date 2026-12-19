@@ -252,10 +252,11 @@ export function leaveTrailer<Camera extends object, Mist extends object>(
 
 /**
  * How the trailer flies. `slow` (the default) flies at the pace of the 60 s
- * glide over the ordinary land and loops by a dissolve: over the last
- * `DISSOLVE_SECONDS` the picture cross-dissolves into the lead-in to its first
- * frame (`slowPictures`). `seamless` is the fast loop above: one period of
- * repeating land a loop, pixel for pixel, no dissolve.
+ * glide over the ordinary land and loops by a dip through mist: near the end
+ * of the loop the mist rises until the land is hidden, the camera cuts back to
+ * the lead-in to the first frame under it, and the mist clears again before
+ * the loop ends (`slowFrame`). `seamless` is the fast loop above: one period of
+ * repeating land a loop, pixel for pixel, no dip.
  */
 export type TrailerPace = 'slow' | 'seamless';
 export const TRAILER_PACES: TrailerPace[] = ['slow', 'seamless'];
@@ -273,8 +274,21 @@ export const GLIDE_PACE_SECONDS = 60;
  */
 export const SLOW_SPEED = (2 * 2 * 1080) / GLIDE_PACE_SECONDS;
 
-/** The dissolve at the end of each slow loop, in seconds. */
-export const DISSOLVE_SECONDS = 1;
+/**
+ * The slow loop's dip through mist, in seconds: the mist rises over
+ * `DIP_RISE`, covers everything for `DIP_HOLD` with the cut half-way through,
+ * and clears over `DIP_CLEAR`, done exactly as the loop ends, so its first
+ * frame is clear land.
+ */
+export const DIP_RISE = 1;
+export const DIP_HOLD = 0.25;
+export const DIP_CLEAR = 1;
+/** When the mist starts to rise. */
+export const DIP_START = TRAILER_SECONDS - DIP_CLEAR - DIP_HOLD - DIP_RISE;
+/** When the camera cuts back to the lead-in, under the full mist. */
+export const DIP_CUT = DIP_START + DIP_RISE + DIP_HOLD / 2;
+/** How far before the first frame the lead-in starts: the flight's time just after the cut. */
+export const LEAD_IN = TRAILER_SECONDS - DIP_CUT;
 
 /** Smoothstep: 0 to 1 over 0 to 1, flat at both ends. */
 const ease = (t: number) => {
@@ -283,36 +297,39 @@ const ease = (t: number) => {
 };
 
 /**
- * How much of the incoming picture shows at `seconds` into a loop (0 up to
- * `TRAILER_SECONDS`): none until the dissolve starts, then eased up to all of it
- * at the end of the loop, which is the start of the next.
+ * How far the mist has risen over its usual self `seconds` into a loop (0 up
+ * to `TRAILER_SECONDS`): 0 until `DIP_START`, eased up to 1 (every square
+ * lit, solid) over the rise, 1 through the hold, eased back to 0 by the end.
  */
-export function dissolveWeight(seconds: number): number {
-  return ease((seconds - (TRAILER_SECONDS - DISSOLVE_SECONDS)) / DISSOLVE_SECONDS);
+export function dipAt(seconds: number): number {
+  const rise = ease((seconds - DIP_START) / DIP_RISE);
+  const clear = ease((seconds - (TRAILER_SECONDS - DIP_CLEAR)) / DIP_CLEAR);
+  return rise - clear;
 }
 
-/** One picture of a slow frame: the flight at `at` seconds, laid over what is below at `weight`. */
-export interface SlowPicture {
-  /** Seconds along the flight: from `-DISSOLVE_SECONDS` (the lead-in) up to `TRAILER_SECONDS`. */
+/** A slow frame: the one picture's time along the flight, and the dip over it. */
+export interface SlowFrame {
+  /** Seconds along the flight: from `-LEAD_IN` (the lead-in, after the cut) up to `DIP_CUT`. */
   at: number;
-  /** How much of it shows over the picture under it: 1 is all. */
-  weight: number;
+  /** How far the mist has risen: 0 to 1 (`dipAt`). */
+  dip: number;
 }
 
 /**
- * What a slow frame at `turn` loops is made of, bottom first: the flight at its
- * time in the loop and, during the dissolve, the flight `TRAILER_SECONDS`
- * earlier (the lead-in to the loop's first frame) over it at `dissolveWeight`.
- * Both keep flying, so motion carries through the join; at the end of the loop
- * the incoming picture is the flight at 0, the first frame again.
+ * The slow frame at `turn` loops: one picture, the flight at its time in the
+ * loop until the cut and after it the flight `TRAILER_SECONDS` earlier (the
+ * lead-in to the loop's first frame), under the mist's dip. The flight keeps
+ * its speed across the cut, and at the end of the loop it is at 0 again with
+ * the mist cleared: the first frame.
  */
-export function slowPictures(turn: number): SlowPicture[] {
+export function slowFrame(turn: number): SlowFrame {
   // To the nanosecond, so a clock a rounding error short of a loop is its start.
   const rounded = Math.round(loopShare(turn) * TRAILER_SECONDS * 1e9) / 1e9;
   const seconds = rounded < TRAILER_SECONDS ? rounded : 0;
-  const weight = dissolveWeight(seconds);
-  const outgoing = { at: seconds, weight: 1 };
-  return weight > 0 ? [outgoing, { at: seconds - TRAILER_SECONDS, weight }] : [outgoing];
+  return {
+    at: seconds < DIP_CUT ? seconds : seconds - TRAILER_SECONDS,
+    dip: dipAt(seconds),
+  };
 }
 
 /**
@@ -328,17 +345,18 @@ export function slowView(view: View, at: number): View {
 }
 
 /**
- * A slow picture's own clock, in seconds from the start of its lead-in: never
+ * The flight's own clock, in seconds from the start of the lead-in: never
  * below 0, so the tractors (which start again when the run's playhead wraps)
  * and the mist's wind move on without a jump from the lead-in into the loop.
+ * At the cut it jumps back a loop, under the full mist.
  */
-export const slowClock = (at: number) => at + DISSOLVE_SECONDS;
+export const slowClock = (at: number) => at + LEAD_IN;
 
 /**
  * The time along the flight whose land to build `ahead` seconds after `at` in
- * the loop: past the dissolve's start that is the lead-in, which shows next.
+ * the loop: past the cut that is the lead-in, which shows next.
  */
 export function slowAhead(at: number, ahead: number): number {
   const next = at + ahead;
-  return next < TRAILER_SECONDS - DISSOLVE_SECONDS ? next : next - TRAILER_SECONDS;
+  return next < DIP_CUT ? next : next - TRAILER_SECONDS;
 }
