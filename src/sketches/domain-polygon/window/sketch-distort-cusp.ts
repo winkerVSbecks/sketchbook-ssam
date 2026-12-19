@@ -1,4 +1,5 @@
 import { ssam } from 'ssam';
+import PolyBool from 'polybooljs';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
@@ -9,8 +10,9 @@ import {
   polygonToParts,
   relativePolygonToPolygon,
 } from '../domain-polygon-system';
-import { drawWindow, drawPart, drawVectorNetwork, drawTopBar } from './ui';
+import { applyShadow, drawWindow, drawPart, drawVectorNetwork, drawTopBar } from './ui';
 import { config, colors } from './config';
+import type { Domain, RelativePolygon } from '../types';
 import { logColors } from '../../../colors';
 import { cuspPalette, type CuspPalette } from '../../../colors/cusphanger';
 import { toCss } from 'nutelch';
@@ -39,7 +41,16 @@ const cusp = {
    * path's hairline across the gutters; 'none' leaves it off. `?select=` overrides.
    */
   select: (params.get('select') ?? 'none') as 'none' | 'box' | 'outline',
+  /**
+   * Chance that a window the polygon reaches subtracts it instead of
+   * intersecting: the window body fills with the part's colour and the shape
+   * becomes a hole. At least one such window always subtracts. `?subtract=` overrides.
+   */
+  subtract: Number(params.get('subtract') ?? 0.5),
 };
+
+type BooleanOp = 'intersect' | 'subtract';
+type PartColor = (typeof colors.parts)[number];
 
 const selection = {
   handle: 6,
@@ -120,6 +131,7 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
     applyCuspColors(palette);
     logColors(palette.colors);
   }
+  const ops = pickBooleanOps(domains, relativePolygon);
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
     context.fillStyle = colors.background;
@@ -164,9 +176,19 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
       drawWindow(context, x, y, width, height, d.debug);
     });
 
-    // render solid parts with button style aesthetic
+    // render solid parts with button style aesthetic; a subtracting window
+    // draws its body minus the polygon instead
     solidParts.forEach((part, idx) => {
-      drawPart(context, part.area, colors.parts[idx % colors.parts.length]);
+      const color = colors.parts[idx % colors.parts.length];
+      if (ops.get(part.domain.id) === 'subtract') {
+        const field = PolyBool.difference(
+          { regions: [part.domain.rectWithInset], inverted: false },
+          { regions: [polygon], inverted: false }
+        );
+        drawField(context, field.regions as Point[][], color);
+      } else {
+        drawPart(context, part.area, color);
+      }
     });
 
     // render islands with vector network aesthetic
@@ -316,4 +338,54 @@ function drawSelection(
   context.textBaseline = 'middle';
   context.fillText(text, xm, ly + height / 2 + 0.5);
   context.restore();
+}
+
+// Which windows the polygon reaches is fixed for the whole loop (its points
+// ride the grid), so resolve it once on the undistorted grid and give each of
+// those windows an operation. If the draw left every one intersecting, one
+// is flipped so the loop always shows both.
+function pickBooleanOps(
+  domains: Domain[],
+  relativePolygon: RelativePolygon
+): Map<number, BooleanOp> {
+  const polygon = relativePolygonToPolygon(relativePolygon, baseGrid, baseGrid, 0);
+  const atBase = domains.map((d) => {
+    const { rect, rectWithInset } = d.scale(baseGrid, baseGrid, 0);
+    return { ...d, rect, rectWithInset };
+  });
+  const reached = polygonToParts(atBase, polygon)
+    .filter((part) => part.area.length > 2 && !part.island)
+    .map((part) => part.domain.id);
+
+  const ops = new Map<number, BooleanOp>(
+    reached.map((id) => [id, Random.chance(cusp.subtract) ? 'subtract' : 'intersect'])
+  );
+  if (reached.length > 0 && ![...ops.values()].includes('subtract')) {
+    ops.set(Random.pick(reached), 'subtract');
+  }
+  return ops;
+}
+
+// A window body with the polygon cut out: every ring of the boolean result in
+// one path, filled even-odd so holes stay open, stroked like drawPart.
+function drawField(
+  context: CanvasRenderingContext2D,
+  regions: Point[][],
+  color: PartColor
+): void {
+  applyShadow(context, () => {
+    context.beginPath();
+    regions.forEach((ring) => {
+      ring.forEach(([x, y], i) => (i === 0 ? context.moveTo(x, y) : context.lineTo(x, y)));
+      context.closePath();
+    });
+    context.strokeStyle = color.border;
+    context.lineWidth = 6;
+    context.stroke();
+    context.strokeStyle = color.accent;
+    context.lineWidth = 3;
+    context.stroke();
+    context.fillStyle = color.base[0];
+    context.fill('evenodd');
+  });
 }
