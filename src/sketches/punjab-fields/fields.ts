@@ -76,12 +76,16 @@
  * the middle of the frame; the widescreen bars are the square's only.
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
- * The camera folder's `trailer` makes a 10 s loop that wraps (`trailer.ts`):
- * the camera flies straight up at the zoom set, one period a loop, over land
+ * The camera folder's `trailer` makes a 10 s loop (`trailer.ts`), the title
+ * on whole and the mist holding its amount, at one of two paces. `slow`, the
+ * default: the camera flies straight up at the zoom set, at the 60 s glide's
+ * speed, over the ordinary land, and over the loop's last second the picture
+ * dissolves into the lead-in to its first frame, both still flying, the mist
+ * and tractors with them. `seamless`: it flies one period a loop over land
  * that repeats along the flight (on a 34.48° tilt, every 1844 units or a
- * whole number of times that, so a frame never shows the same land twice);
- * the title stays on whole, the mist holds its amount and comes round, the
- * tractors start again each loop, and a video take is that one loop.
+ * whole number of times that, so a frame never shows the same land twice),
+ * the mist comes round and the tractors start again each loop. Either way a
+ * video take is that one loop.
  */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
@@ -199,17 +203,23 @@ import {
   bandCopies,
   bandRowsFor,
   createTrailerLand,
+  DEFAULT_PACE,
   enterTrailer,
+  GLIDE_PACE_SECONDS,
   leaveTrailer,
   loopShare,
   periodUnits,
+  slowAhead,
+  slowClock,
+  slowPictures,
+  slowView,
   TRAILER_SECONDS,
   TRAILER_TILT,
   trailerFlight,
   trailerTitleOpacity,
   trailerTurn,
 } from './trailer';
-import type { Flight } from './trailer';
+import type { Flight, TrailerPace } from './trailer';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -279,6 +289,8 @@ interface DrawOptions {
   tractorsOnly?: boolean;
   /** Where the mist's clock is, 0 to 1, if it is on (`mist.ts`); left out, there is no mist. */
   mistTurn?: number;
+  /** The mist holds the amount set and does not burn off (the slow trailer's). */
+  mistHeld?: boolean;
   /**
    * The trailer's camera (`trailer.ts`), in a trailer scene only: the frame is
    * drawn at its origin, a copy of the band for each period that shows.
@@ -438,10 +450,18 @@ function createScene(
    * what goes under the tall things and hands back the thin veil over them,
    * which leaves `clear` (the tractors) alone.
    */
-  const drawMist = (view: View, origin: Pt, zoom: number, turn: number, clear: DeviceRect[]) => {
+  const drawMist = (
+    view: View,
+    origin: Pt,
+    zoom: number,
+    turn: number,
+    clear: DeviceRect[],
+    held = false,
+  ) => {
     const { pixelRatio, canvas } = props;
     // The trailer's mist does not burn off: it holds the amount set.
-    const level = mist.levelFor(periodic ? mistParams.amount : coverageAt(mistParams.amount, turn));
+    const steady = periodic || held;
+    const level = mist.levelFor(steady ? mistParams.amount : coverageAt(mistParams.amount, turn));
     const cell = mistCellPixels(zoom, pixelRatio);
     const cells = mistCells(mist, level, turn, {
       width: canvas.width,
@@ -630,6 +650,7 @@ function createScene(
         time = 0,
         tractorsOnly,
         mistTurn,
+        mistHeld,
         flight,
       } = {},
     ) => {
@@ -709,7 +730,7 @@ function createScene(
       // when the lines do, not at every step of a glide's zoom.
       const mistOver =
         mistParams.mist && mistTurn !== undefined && !clips.length
-          ? (clear: DeviceRect[]) => drawMist(view, origin, buildZoom, mistTurn, clear)
+          ? (clear: DeviceRect[]) => drawMist(view, origin, buildZoom, mistTurn, clear, mistHeld)
           : undefined;
       paint(
         flight
@@ -759,8 +780,8 @@ export const sketch = (props: SketchProps) => {
   const exportOptions = { ...EXPORT_DEFAULTS };
   /** The panel's mist: on at the start, at amount 0.15. */
   const mistParams: MistParams = { ...MIST_DEFAULTS };
-  /** The camera folder's `trailer`: off at the start (`trailer.ts`). */
-  const trailer = { trailer: false };
+  /** The camera folder's `trailer`, off at the start, and its `pace` (`trailer.ts`). */
+  const trailer: { trailer: boolean; pace: TrailerPace } = { trailer: false, pace: DEFAULT_PACE };
   /** The camera and mist settings from before trailer mode, put back when it goes off. */
   let beforeTrailer: ReturnType<typeof enterTrailer<typeof drift, MistParams>> | null = null;
   /** The glide on each zoom path: the same for every seed. */
@@ -885,6 +906,10 @@ export const sketch = (props: SketchProps) => {
    * built first.
    */
   const drawTrailer = (playhead: number, finished: boolean) => {
+    if (trailer.pace === 'slow') {
+      drawSlow(playhead, finished);
+      return;
+    }
     const bandRows = bandRowsFor(frame.y, view.zoom, PLAN_CELL);
     const trailerView = trailerScene(bandRows);
     const turn = trailerTurn(playhead, RUN_SECONDS);
@@ -898,6 +923,60 @@ export const sketch = (props: SketchProps) => {
       time: (share * TRAILER_SECONDS) / RUN_SECONDS,
       mistTurn: share,
     });
+    drawBars();
+    drawTitleWith(trailerTitleOpacity(drift.title));
+  };
+  /**
+   * The off-page canvas a slow trailer's dissolve holds its incoming picture
+   * on, made the first time it is needed and kept the canvas's size.
+   */
+  let dissolveScratch: HTMLCanvasElement | null = null;
+  const scratchFor = () => {
+    const scratch = (dissolveScratch ??= document.createElement('canvas'));
+    if (scratch.width !== canvas.width) scratch.width = canvas.width;
+    if (scratch.height !== canvas.height) scratch.height = canvas.height;
+    return scratch;
+  };
+  /**
+   * One picture of the slow trailer: the flight `at` seconds along it over the
+   * ordinary land, at the user's zoom, the mist held at its amount with its
+   * wind at the 60 s glide's pace, the tractors on the picture's own clock.
+   */
+  const drawSlowPicture = (at: number, finished: boolean) => {
+    const shown = slowView(view, at);
+    const clock = slowClock(at);
+    if (finished) scene.finish(shown);
+    scene.draw(1, shown, {
+      ahead: slowView(view, slowAhead(at, GLIDE_AHEAD_SECONDS)),
+      time: clock / RUN_SECONDS,
+      mistTurn: clock / GLIDE_PACE_SECONDS,
+      mistHeld: true,
+    });
+  };
+  /**
+   * The slow trailer's frame at `playhead` (`slowPictures`): the flight at the
+   * 60 s glide's pace and, over its last second, the lead-in to its first frame
+   * dissolving in over it. The incoming picture is drawn first and set aside
+   * on a scratch canvas, the outgoing drawn over the canvas, and the incoming
+   * laid back over that at its weight; the bars and the title go on once, on
+   * top, so they neither dissolve nor double.
+   */
+  const drawSlow = (playhead: number, finished: boolean) => {
+    const [outgoing, incoming] = slowPictures(trailerTurn(playhead, RUN_SECONDS));
+    const { context } = props;
+    if (incoming) {
+      drawSlowPicture(incoming.at, finished);
+      const scratch = scratchFor();
+      const held = scratch.getContext('2d');
+      held?.clearRect(0, 0, scratch.width, scratch.height);
+      held?.drawImage(canvas, 0, 0);
+      drawSlowPicture(outgoing.at, finished);
+      context.save();
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.globalAlpha = incoming.weight;
+      context.drawImage(scratch, 0, 0);
+      context.restore();
+    } else drawSlowPicture(outgoing.at, finished);
     drawBars();
     drawTitleWith(trailerTitleOpacity(drift.title));
   };
