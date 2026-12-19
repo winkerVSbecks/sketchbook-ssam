@@ -38,7 +38,7 @@ const cusp = {
    * 'box' is the bounding box, handles and W × H label; 'outline' adds the
    * path's hairline across the gutters; 'none' leaves it off. `?select=` overrides.
    */
-  select: (params.get('select') ?? 'box') as 'none' | 'box' | 'outline',
+  select: (params.get('select') ?? 'none') as 'none' | 'box' | 'outline',
 };
 
 const selection = {
