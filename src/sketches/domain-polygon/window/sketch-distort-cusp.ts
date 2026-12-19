@@ -11,6 +11,7 @@ import {
 } from '../domain-polygon-system';
 import { drawWindow, drawPart, drawVectorNetwork, drawTopBar } from './ui';
 import { config, colors } from './config';
+import type { Domain } from '../types';
 import { logColors } from '../../../colors';
 import { cuspPalette, type CuspPalette } from '../../../colors/cusphanger';
 import { toCss } from 'nutelch';
@@ -46,43 +47,21 @@ const density = {
   ] as [number, number][],
   maxWindows: 3,
   attempts: 40,
+  /**
+   * Smallest a window may get, in px, at any moment of the loop — enough for
+   * the title-bar buttons and an inset body, so nothing spills out of it.
+   */
+  minWindow: 96,
 };
 const res: [number, number] = Random.pick(density.res);
 
 // To do:
 // - Combine thin areas into a single cell
 
-const distort = () => {
-  const xs = [0];
-  for (let i = 1; i < res[0]; i++) {
-    const next = Math.min(
-      xs[i - 1] + Random.range(0.2, 1.8),
-      res[0] - 1
-    );
-    xs.push(next);
-  }
-  xs.push(res[0]);
-
-  const ys = [0];
-  for (let i = 1; i < res[1]; i++) {
-    const next = Math.min(
-      ys[i - 1] + Random.range(0.2, 1.8),
-      res[1] - 1
-    );
-    ys.push(next);
-  }
-  ys.push(res[1]);
-
-  return [xs, ys];
-};
-
 const baseGrid = [
   Array.from({ length: res[0] + 1 }, (_, idx) => idx),
   Array.from({ length: res[1] + 1 }, (_, idx) => idx),
 ];
-const grids = Array.from({ length: cycles - 1 }, () => distort());
-grids.unshift(baseGrid);
-grids.push(baseGrid);
 
 export const sketch = ({ wrap, context, width, height }: SketchProps) => {
   const grid = {
@@ -95,6 +74,16 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
   const { domains, relativePolygon } = generateReachingLayout(width, height, grid);
 
   const windows = domains.filter((d) => !isIsland(d));
+
+  // The loop's keyframes: the base grid at both ends, distorted grids between.
+  // Every keyframe keeps each window at least `density.minWindow` wide and
+  // tall, and a window's size is linear in t between keyframes, so it holds
+  // for every frame.
+  const grids = [
+    baseGrid,
+    ...Array.from({ length: cycles - 1 }, () => distortWithin(windows)),
+    baseGrid,
+  ];
 
   const palette = cuspPalette({ ground: 'light', count: cusp.count });
   applyCuspColors(palette);
@@ -252,11 +241,41 @@ function generateLayout(
 }
 
 function acceptable({ domains, relativePolygon }: ReturnType<typeof generateDomainSystem>): boolean {
-  if (domains.filter((d) => !isIsland(d)).length > density.maxWindows) return false;
+  const windows = domains.filter((d) => !isIsland(d));
+  if (windows.length > density.maxWindows || !fits(windows, baseGrid)) return false;
   const polygon = relativePolygonToPolygon(relativePolygon, baseGrid, baseGrid, 0);
   const atBase = domains.map((d) => {
     const { rect, rectWithInset } = d.scale(baseGrid, baseGrid, 0);
     return { ...d, rect, rectWithInset };
   });
   return polygonToParts(atBase, polygon).some((part) => part.area.length > 2 && !part.island);
+}
+
+// A distorted grid: each column and row gets a random weight, normalised so the
+// lines still span 0…res. If a window would come out smaller than
+// `density.minWindow`, the weights are pulled toward even, a quarter at a
+// time; fully even is the base grid, which every accepted layout fits.
+function distortWithin(windows: Domain[]): number[][] {
+  const wx = Array.from({ length: res[0] }, () => Random.range(0.2, 1.8));
+  const wy = Array.from({ length: res[1] }, () => Random.range(0.2, 1.8));
+  for (const k of [0, 0.25, 0.5, 0.75]) {
+    const g = [gridLines(wx, k), gridLines(wy, k)];
+    if (fits(windows, g)) return g;
+  }
+  return baseGrid;
+}
+
+function gridLines(weights: number[], evenness: number): number[] {
+  const mixed = weights.map((w) => w + (1 - w) * evenness);
+  const total = mixed.reduce((a, b) => a + b, 0);
+  const lines = [0];
+  mixed.forEach((w) => lines.push(lines[lines.length - 1] + (w / total) * weights.length));
+  return lines;
+}
+
+function fits(windows: Domain[], g: number[][]): boolean {
+  return windows.every((d) => {
+    const { width, height } = d.scale(g, g, 0);
+    return width >= density.minWindow && height >= density.minWindow;
+  });
 }
