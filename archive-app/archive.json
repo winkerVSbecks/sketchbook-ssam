@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T19:11:50.908Z",
+  "generatedAt": "2026-12-19T19:47:31.037Z",
   "sketches": [
     {
       "id": "sketches/42-loc",
@@ -311,14 +311,14 @@
       "path": "src/sketches/bauhaus/nalee-composition.ts",
       "firstCommitDate": "2026-01-21T16:27:04-05:00",
       "year": 2026,
-      "lastCommitSha": "a5a3675024cbd87b160a68579088d03d3e82569c",
-      "archivedAt": "2026-05-18T01:23:00.534Z",
+      "lastCommitSha": "874841dc3ba601c9ca3ed73f917f95b1de919533",
+      "archivedAt": "2026-12-19T19:46:33.753Z",
       "cloudinary": {
         "publicId": "sketchbook/2026/bauhaus-nalee-composition",
-        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779067380/sketchbook/2026/bauhaus-nalee-composition.png",
-        "version": 1779067380,
-        "width": 1200,
-        "height": 1600
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797709592/sketchbook/2026/bauhaus-nalee-composition.png",
+        "version": 1797709592,
+        "width": 600,
+        "height": 800
       }
     },
     {
@@ -327,14 +327,14 @@
       "path": "src/sketches/bauhaus/nalee-composition-2.ts",
       "firstCommitDate": "2026-01-21T16:27:04-05:00",
       "year": 2026,
-      "lastCommitSha": "06da8daa16bdce2bf00e448393bb6f060c8b34b8",
-      "archivedAt": "2026-05-18T01:22:52.958Z",
+      "lastCommitSha": "874841dc3ba601c9ca3ed73f917f95b1de919533",
+      "archivedAt": "2026-12-19T19:46:36.157Z",
       "cloudinary": {
         "publicId": "sketchbook/2026/bauhaus-nalee-composition-2",
-        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779067372/sketchbook/2026/bauhaus-nalee-composition-2.png",
-        "version": 1779067372,
-        "width": 1200,
-        "height": 1600
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797709595/sketchbook/2026/bauhaus-nalee-composition-2.png",
+        "version": 1797709595,
+        "width": 600,
+        "height": 800
       }
     },
     {
@@ -1870,6 +1870,22 @@
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1793120079/sketchbook/2026/differential-growth-one-line.png",
         "version": 1793120079,
         "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/differential-growth/paros",
+      "name": "paros",
+      "path": "src/sketches/differential-growth/paros.ts",
+      "firstCommitDate": "2026-10-12T19:29:58-04:00",
+      "year": 2026,
+      "lastCommitSha": "e9570e76fdf6671742ec18a8050d759ecde08ee5",
+      "archivedAt": "2026-12-19T19:47:12.577Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/differential-growth-paros",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797709632/sketchbook/2026/differential-growth-paros.png",
+        "version": 1797709632,
+        "width": 1440,
         "height": 1080
       }
     },
@@ -6637,6 +6653,22 @@
         "publicId": "sketchbook/2026/voxels-nalee",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779062594/sketchbook/2026/voxels-nalee.png",
         "version": 1779062594,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/voxels/nalee-2",
+      "name": "nalee-2",
+      "path": "src/sketches/voxels/nalee-2.ts",
+      "firstCommitDate": "2026-04-06T19:23:40-04:00",
+      "year": 2026,
+      "lastCommitSha": "951d75a34c76405593620d22bf53e070ca53cd64",
+      "archivedAt": "2026-12-19T19:47:30.487Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/voxels-nalee-2",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797709649/sketchbook/2026/voxels-nalee-2.png",
+        "version": 1797709649,
         "width": 1080,
         "height": 1080
       }
