@@ -13,7 +13,8 @@ import { drawWindow, drawPart, drawVectorNetwork, drawTopBar } from './ui';
 import { config, colors } from './config';
 import type { Domain } from '../types';
 import { logColors } from '../../../colors';
-import { cuspPalette, type CuspPalette } from '../../../colors/cusphanger';
+import { cuspPalette, lutFor, type CuspPalette } from '../../../colors/cusphanger';
+import { maxChromaAt } from 'cusphanger';
 import { toCss } from 'nutelch';
 
 const cycles = 12;
@@ -31,7 +32,17 @@ const cusp = {
   fill: (params.get('fill') ?? 'low') as 'mid' | 'low',
   /** 'cusp' colours the window chrome from the palette too; 'plain' keeps the radix greys. `?chrome=` overrides. */
   chrome: (params.get('chrome') ?? 'cusp') as 'cusp' | 'plain',
+  /**
+   * One pop of neon: a hue at its P3 cusp (the most chroma the gamut allows).
+   * 'piece' fills the smallest piece, 'outline' draws the off-window
+   * wireframes, 'titlebar' paints the smallest piece's window bar; 'none'
+   * leaves it out. `?neon=` overrides.
+   */
+  neon: (params.get('neon') ?? 'piece') as 'none' | 'piece' | 'outline' | 'titlebar',
 };
+
+/** Classic neon hues (pink, orange, yellow, green, cyan); the one farthest from the ground's hue is used. */
+const neonHues = [350, 50, 105, 145, 200];
 
 /**
  * Keeps the windows sparse. Grids come from this list (the shared config's
@@ -87,7 +98,10 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
 
   const palette = cuspPalette({ ground: 'light', count: cusp.count });
   applyCuspColors(palette);
-  logColors(palette.colors);
+  const neon = neonFor(palette.bg.color.h);
+  const neonPart: PartColor = { base: [neon.fill, neon.fill, neon.fill], border: neon.edge, accent: neon.fill };
+  const neonDomain = smallestPieceDomain(domains, relativePolygon);
+  logColors([...palette.colors, neon.fill]);
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
     context.fillStyle = colors.background;
@@ -129,18 +143,25 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
     // three circular buttons and shadow
     windows.forEach((d) => {
       const { x, y, width, height } = d.scale(currentGrid, nextGrid, t);
+      const topbar = colors.window.topbar;
+      if (cusp.neon === 'titlebar' && d.id === neonDomain) colors.window.topbar = [neon.fill, neon.fill];
       drawWindow(context, x, y, width, height, d.debug);
+      colors.window.topbar = topbar;
     });
 
     // render solid parts with button style aesthetic
     solidParts.forEach((part, idx) => {
-      drawPart(context, part.area, colors.parts[idx % colors.parts.length]);
+      const isNeon = cusp.neon === 'piece' && part.domain.id === neonDomain;
+      drawPart(context, part.area, isNeon ? neonPart : colors.parts[idx % colors.parts.length]);
     });
 
     // render islands with vector network aesthetic
+    const connector = colors.vector.connector;
+    if (cusp.neon === 'outline') colors.vector.connector = neon.fill;
     islands.forEach((part) => {
-      drawVectorNetwork(context, part /* { ...part, area: scaledArea } */);
+      drawVectorNetwork(context, part, cusp.neon === 'outline' ? neon.fill : colors.vector.fg);
     });
+    colors.vector.connector = connector;
 
     if (config.debug) {
       context.fillStyle = 'red';
@@ -278,4 +299,44 @@ function fits(windows: Domain[], g: number[][]): boolean {
     const { width, height } = d.scale(g, g, 0);
     return width >= density.minWindow && height >= density.minWindow;
   });
+}
+
+type PartColor = (typeof colors.parts)[number];
+
+// The neon: of the neon hues, the one farthest round the wheel from the ground,
+// at the lightness where its P3 chroma peaks. The edge is the same hue a
+// step darker so the piece keeps its outline.
+function neonFor(groundHue: number): { fill: string; edge: string } {
+  const gap = (h: number): number => Math.abs((((h - groundHue) % 360) + 540) % 360 - 180);
+  const h = neonHues.reduce((best, hue) => (gap(hue) > gap(best) ? hue : best));
+  const lut = lutFor('p3');
+  let l = 0.5;
+  for (let li = 0.5; li <= 0.97; li += 0.01) {
+    if (maxChromaAt(h, li, lut) > maxChromaAt(h, l, lut)) l = li;
+  }
+  const c = maxChromaAt(h, l, lut);
+  return {
+    fill: toCss({ mode: 'oklch', l, c, h }),
+    edge: toCss({ mode: 'oklch', l: l - 0.15, c: maxChromaAt(h, l - 0.15, lut), h }),
+  };
+}
+
+// The window holding the smallest piece on the undistorted grid; which window
+// holds which piece never changes over the loop, so neither does this.
+function smallestPieceDomain(
+  domains: Domain[],
+  relativePolygon: ReturnType<typeof generateDomainSystem>['relativePolygon']
+): number {
+  const polygon = relativePolygonToPolygon(relativePolygon, baseGrid, baseGrid, 0);
+  const atBase = domains.map((d) => {
+    const { rect, rectWithInset } = d.scale(baseGrid, baseGrid, 0);
+    return { ...d, rect, rectWithInset };
+  });
+  const area = (ring: Point[]): number =>
+    Math.abs(ring.reduce((sum, [x0, y0], i) => {
+      const [x1, y1] = ring[(i + 1) % ring.length];
+      return sum + x0 * y1 - x1 * y0;
+    }, 0)) / 2;
+  const pieces = polygonToParts(atBase, polygon).filter((p) => p.area.length > 2 && !p.island);
+  return pieces.reduce((min, p) => (area(p.area) < area(min.area) ? p : min), pieces[0])?.domain.id ?? -1;
 }
