@@ -1,0 +1,24 @@
+[
+  {
+    "id": "sketches/differential-growth/paros",
+    "bg": "dark",
+    "palette": "multicolor",
+    "hues": ["orange", "blue", "yellow", "indigo"],
+    "density": "medium",
+    "composition": ["grid-array", "framed"],
+    "texture": ["outlined", "hard-edge", "flat-shapes"],
+    "energy": "moderate",
+    "keywords": ["window-grilles", "building-facade", "3d-frame", "specimen-grid", "architectural"]
+  },
+  {
+    "id": "sketches/voxels/nalee-2",
+    "bg": "dark",
+    "palette": "limited",
+    "hues": ["indigo", "magenta", "cream", "black"],
+    "density": "dense",
+    "composition": ["full-bleed-field", "diagonal"],
+    "texture": ["hard-edge", "flat-shapes"],
+    "energy": "moderate",
+    "keywords": ["isometric", "corrugated", "meander-walls", "close-crop", "ridged"]
+  }
+]

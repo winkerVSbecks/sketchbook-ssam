@@ -290,35 +290,35 @@
   ]
  },
  "sketches/bauhaus/nalee-composition": {
-  "bg": "#9be69d",
-  "bgL": 0.857,
-  "meanL": 0.645,
-  "meanC": 0.13,
-  "ink": 0.82,
-  "hue": 345,
-  "hueShare": 0.471,
+  "bg": "#300155",
+  "bgL": 0.253,
+  "meanL": 0.366,
+  "meanC": 0.1248,
+  "ink": 0.534,
+  "hue": 315,
+  "hueShare": 0.525,
   "colors": [
-   "#e050c0",
-   "#504070",
-   "#304060",
-   "#00a0d0",
-   "#d050c0"
+   "#704070",
+   "#501060",
+   "#601060",
+   "#804070",
+   "#703070"
   ]
  },
  "sketches/bauhaus/nalee-composition-2": {
-  "bg": "#9be69d",
-  "bgL": 0.857,
-  "meanL": 0.645,
-  "meanC": 0.13,
-  "ink": 0.82,
-  "hue": 345,
-  "hueShare": 0.471,
+  "bg": "#fb9e74",
+  "bgL": 0.785,
+  "meanL": 0.74,
+  "meanC": 0.08,
+  "ink": 0.761,
+  "hue": 45,
+  "hueShare": 0.421,
   "colors": [
-   "#e050c0",
-   "#504070",
-   "#304060",
-   "#00a0d0",
-   "#d050c0"
+   "#908070",
+   "#d0a0b0",
+   "#e0b0b0",
+   "#f0a000",
+   "#808070"
   ]
  },
  "sketches/bauhaus/truchet": {
@@ -1781,6 +1781,22 @@
    "#8040a0",
    "#804090",
    "#9060b0"
+  ]
+ },
+ "sketches/differential-growth/paros": {
+  "bg": "#090d17",
+  "bgL": 0.16,
+  "meanL": 0.338,
+  "meanC": 0.0711,
+  "ink": 0.633,
+  "hue": 255,
+  "hueShare": 0.19,
+  "colors": [
+   "#403010",
+   "#905000",
+   "#303010",
+   "#303020",
+   "#003040"
   ]
  },
  "sketches/differential-growth/thick-nalee": {
@@ -6424,6 +6440,22 @@
    "#004040",
    "#003000",
    "#60a0f0"
+  ]
+ },
+ "sketches/voxels/nalee-2": {
+  "bg": "#283345",
+  "bgL": 0.319,
+  "meanL": 0.433,
+  "meanC": 0.0422,
+  "ink": 0.329,
+  "hue": 345,
+  "hueShare": 0.977,
+  "colors": [
+   "#f0e0d0",
+   "#803060",
+   "#702050",
+   "#000010",
+   "#f0f0e0"
   ]
  },
  "sketches/voxels/nalee-3": {

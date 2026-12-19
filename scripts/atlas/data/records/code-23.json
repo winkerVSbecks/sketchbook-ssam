@@ -1,0 +1,28 @@
+[
+  {
+    "id": "sketches/differential-growth/paros",
+    "description": "A 3×4 street of deep-framed khidki windows, each a different grill with open blocks filled by nalee walks or differential growth",
+    "concepts": ["architecture", "systematic-variation", "found-composition", "color-study"],
+    "techniques": ["differential-growth", "maze-generation", "clipping-mask"],
+    "forms": ["windows", "grid", "lines", "curves"],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [],
+    "system": "nalee",
+    "notable": "A building's face as a contact sheet: every grill appears before any repeats, and each house picks its own hue and harmony"
+  },
+  {
+    "id": "sketches/voxels/nalee-2",
+    "description": "A 60×60 nalee walker path extruded into tall isometric voxel slabs via heerich, cropped close so the walls fill the frame",
+    "concepts": ["weaving-structure", "emergence", "grid-study"],
+    "techniques": ["space-filling", "flow-field", "isometric-projection"],
+    "forms": ["voxels", "isometric-blocks", "ribbons", "stripes"],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "clrs",
+    "influences": ["erwin-heerich"],
+    "system": "nalee",
+    "notable": "The walk is placed at double resolution so each step and its gap become solid wall, reading as corrugated stripes at this crop"
+  }
+]

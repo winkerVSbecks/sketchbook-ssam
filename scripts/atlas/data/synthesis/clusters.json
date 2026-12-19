@@ -355,6 +355,7 @@
     "sketches/voxels/wave",
     "sketches/voxels/diamond-top",
     "sketches/voxels/nalee",
+    "sketches/voxels/nalee-2",
     "sketches/voxels/nalee-3",
     "sketches/voxels/nalee-p",
     "sketches/voxels/textbox",
@@ -371,6 +372,7 @@
     "sketches/differential-growth/khidki-grammar",
     "sketches/differential-growth/khidki-grammar-bare",
     "sketches/differential-growth/khidki-grills",
+    "sketches/differential-growth/paros",
     "sketches/sdf-hatch/jali",
     "sketches/sdf-hatch/jali-shafts",
     "sketches/sdf-hatch/jali-volumetric"
