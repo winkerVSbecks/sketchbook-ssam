@@ -33,6 +33,17 @@ const cusp = {
   fill: (params.get('fill') ?? 'low') as 'mid' | 'low',
   /** 'cusp' colours the window chrome from the palette too; 'plain' keeps the radix greys. `?chrome=` overrides. */
   chrome: (params.get('chrome') ?? 'cusp') as 'cusp' | 'plain',
+  /**
+   * A vector-editor selection of the whole polygon, drawn over the windows:
+   * 'box' is the bounding box, handles and W × H label; 'outline' adds the
+   * path's hairline across the gutters; 'none' leaves it off. `?select=` overrides.
+   */
+  select: (params.get('select') ?? 'box') as 'none' | 'box' | 'outline',
+};
+
+const selection = {
+  handle: 6,
+  label: { font: '500 11px ui-monospace, Menlo, monospace', height: 18, padX: 6, gap: 8 },
 };
 
 // To do:
@@ -163,6 +174,10 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
       drawVectorNetwork(context, part /* { ...part, area: scaledArea } */);
     });
 
+    if (cusp.select !== 'none') {
+      drawSelection(context, polygon, cusp.select === 'outline');
+    }
+
     if (config.debug) {
       context.fillStyle = 'red';
       drawPath(context, polygon, true);
@@ -244,4 +259,61 @@ function applyDevtoolsColors(): void {
 function hexWithAlpha(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
+// The editor's selection of the whole polygon: it ignores the windows, so it
+// spans the gutters the windows cut the shape along. Hairlines sit on the
+// half-pixel so they stay one pixel wide.
+function drawSelection(
+  context: CanvasRenderingContext2D,
+  polygon: Point[],
+  outline: boolean,
+): void {
+  const ink = colors.vector.fg;
+  const paper = colors.window.background;
+  const xs = polygon.map((p) => p[0]);
+  const ys = polygon.map((p) => p[1]);
+  const x0 = Math.round(Math.min(...xs)) + 0.5;
+  const y0 = Math.round(Math.min(...ys)) + 0.5;
+  const x1 = Math.round(Math.max(...xs)) + 0.5;
+  const y1 = Math.round(Math.max(...ys)) + 0.5;
+
+  context.save();
+  context.lineWidth = 1;
+  context.strokeStyle = ink;
+
+  if (outline) {
+    drawPath(context, polygon, true);
+    context.stroke();
+  }
+
+  context.strokeRect(x0, y0, x1 - x0, y1 - y0);
+
+  const xm = (x0 + x1) / 2;
+  const ym = (y0 + y1) / 2;
+  const h = selection.handle;
+  context.fillStyle = paper;
+  [
+    [x0, y0], [xm, y0], [x1, y0],
+    [x0, ym], [x1, ym],
+    [x0, y1], [xm, y1], [x1, y1],
+  ].forEach(([x, y]) => {
+    context.fillRect(x - h / 2, y - h / 2, h, h);
+    context.strokeRect(x - h / 2, y - h / 2, h, h);
+  });
+
+  const { font, height, padX, gap } = selection.label;
+  const text = `${Math.round(x1 - x0)} × ${Math.round(y1 - y0)}`;
+  context.font = font;
+  const w = context.measureText(text).width + padX * 2;
+  const ly = y1 + h / 2 + gap;
+  context.fillStyle = ink;
+  context.beginPath();
+  context.roundRect(xm - w / 2, ly, w, height, 3);
+  context.fill();
+  context.fillStyle = paper;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(text, xm, ly + height / 2 + 0.5);
+  context.restore();
 }
