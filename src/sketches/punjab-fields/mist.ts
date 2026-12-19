@@ -29,6 +29,13 @@
  * (`levelFor`), so patches shrink from their edges and break up through the
  * same dither; nothing fades. The clock (`turn`, 0 to 1) is the sketch's:
  * the glide's loop while it glides, otherwise the run.
+ *
+ * It can also rise (`dip`, 0 to 1: the slow trailer's dip through fog,
+ * `trailer.ts`): the level falls towards all lit, so the patches spread and
+ * fill; the clear land between them fills in through the same dither; both
+ * caps lift to every square; and the lit squares turn solid, still a dither
+ * step at a time, so at 1 every square is lit and opaque and nothing under it
+ * shows. A dip of 0 is the mist exactly as it is without one.
  */
 import Random from 'canvas-sketch-util/random';
 import type { Pt } from '../../ui';
@@ -218,13 +225,18 @@ export interface MistFrame {
   scale: number;
 }
 
-/** Which squares are lit, row by row, `cols` across. */
+/**
+ * Which squares are lit, row by row, `cols` across: 1 at the mist's opacity, 2
+ * solid (only in a dip).
+ */
 export interface MistCells {
   cols: number;
   rows: number;
   lit: Uint8Array;
   /** How many are lit. */
   count: number;
+  /** How many of those are solid: none outside a dip. */
+  solid?: number;
 }
 
 /** The squares lit over a frame: over the ground, and the thinner veil over what stands. */
@@ -245,33 +257,47 @@ export interface DeviceRect {
  * The mist in its two passes: `low` goes down before the tall things, `high`
  * after them. Together they are every lit square once. A thin square inside
  * one of `clear` goes in `low`, so what is drawn there between the two (the
- * tractor) stays clear of it.
+ * tractor) stays clear of it; in a dip (`dip` above 0) that clearing gives way
+ * through the dither, so at 1 the tractor is under the mist like the rest.
  */
 export function splitMist(
   { cols, rows, lit, thin }: MistField,
   cell: number,
   clear: DeviceRect[] = [],
+  dip = 0,
 ): { low: MistCells; high: MistCells } {
   const high = thin.slice();
   for (const { x, y, w, h } of clear) {
     const [c0, c1] = [Math.max(0, Math.floor(x / cell)), Math.min(cols, Math.ceil((x + w) / cell))];
     const [r0, r1] = [Math.max(0, Math.floor(y / cell)), Math.min(rows, Math.ceil((y + h) / cell))];
     for (let row = r0; row < r1; row++) {
-      high.fill(0, row * cols + c0, row * cols + Math.max(c0, c1));
+      if (dip <= 0) {
+        high.fill(0, row * cols + c0, row * cols + Math.max(c0, c1));
+        continue;
+      }
+      const tile = (row & 7) * 8;
+      for (let col = c0; col < c1; col++) {
+        if (dip <= BAYER[tile + (col & 7)]) high[row * cols + col] = 0;
+      }
     }
   }
   const low = new Uint8Array(lit.length);
-  let [lowCount, highCount] = [0, 0];
+  let [lowCount, highCount, lowSolid, highSolid] = [0, 0, 0, 0];
   for (let i = 0; i < lit.length; i++) {
     const h = high[i];
-    const l = lit[i] & (h ^ 1);
+    const l = h ? 0 : lit[i];
     low[i] = l;
-    highCount += h;
-    lowCount += l;
+    if (h) {
+      highCount++;
+      if (h === 2) highSolid++;
+    } else if (l) {
+      lowCount++;
+      if (l === 2) lowSolid++;
+    }
   }
   return {
-    low: { cols, rows, lit: low, count: lowCount },
-    high: { cols, rows, lit: high, count: highCount },
+    low: { cols, rows, lit: low, count: lowCount, solid: lowSolid },
+    high: { cols, rows, lit: high, count: highCount, solid: highSolid },
   };
 }
 
@@ -282,18 +308,60 @@ export const cellLand = ({ cell, origin, scale }: MistFrame, col: number, row: n
 });
 
 /**
- * The squares lit over a frame at a level and a turn. The density is sampled
+ * How the mist rises in a dip of `dip`, 0 to 1 (`mistCells`): the level it
+ * lights at (from the mist's own, `Infinity` when it is off, down to one that
+ * leaves no square unfilled), the share of the fill the clear land gets
+ * through the dither, the two caps and the thin veil's lag behind the ground,
+ * lifted to every square at 1. At 0 they are the mist's own, exactly.
+ */
+export function dipLift(level: number, dip: number) {
+  if (dip <= 0) return { level, floor: 0, litCap: FILL_CAP, thinCap: THIN_CAP, lag: 0.5 / 64 };
+  const d = Math.min(1, dip);
+  // The density is never above 1, so a level of 1 lights what `Infinity` does: nothing.
+  const from = Math.min(level, 1);
+  return {
+    level: from + (-SOFT - from) * d,
+    // Square: the patches spread first, the clear land fills in later.
+    floor: d * d,
+    litCap: FILL_CAP + (1 - FILL_CAP) * d,
+    thinCap: THIN_CAP + (1 - THIN_CAP) * d,
+    lag: (0.5 / 64) * (1 - d),
+  };
+}
+
+/**
+ * The squares lit over a frame at a level and a turn, risen by `dip`
+ * (`dipLift`; left out, none). The density is sampled
  * every `STRIDE` squares and interpolated between: it changes slowly across
  * a patch, and so one pass over the squares costs little. A block whose
  * corners are all clear is skipped and one whose corners are all solid takes
  * the solid tile (`SOLID`), the same squares the blend would light.
  */
-export function mistCells(mist: Mist, level: number, turn: number, frame: MistFrame): MistField {
+export function mistCells(
+  mist: Mist,
+  mistLevel: number,
+  turn: number,
+  frame: MistFrame,
+  dip = 0,
+): MistField {
   const cols = Math.ceil(frame.width / frame.cell);
   const rows = Math.ceil(frame.height / frame.cell);
   const lit = new Uint8Array(cols * rows);
   const thin = new Uint8Array(cols * rows);
-  if (!Number.isFinite(level)) return { cols, rows, lit, thin, count: 0 };
+  const { level, floor, litCap, thinCap, lag } = dipLift(mistLevel, dip);
+  if (!Number.isFinite(level)) return { cols, rows, lit, thin, count: 0, solid: 0 };
+  // In a dip the lit squares turn solid where the dip beats the dither: none at 0.
+  const opaque = Math.min(1, Math.max(0, dip));
+  const solidTile = (() => {
+    if (opaque === 0) return SOLID;
+    const tile = { lit: new Uint8Array(64), thin: new Uint8Array(64) };
+    BAYER.forEach((threshold, i) => {
+      const value = opaque > threshold ? 2 : 1;
+      tile.lit[i] = litCap > threshold ? value : 0;
+      tile.thin[i] = tile.lit[i] && thinCap > threshold + lag ? value : 0;
+    });
+    return tile;
+  })();
   const nodeCols = Math.ceil(cols / STRIDE) + 1;
   const nodeRows = Math.ceil(rows / STRIDE) + 1;
   const nodes = new Float32Array(nodeCols * nodeRows);
@@ -303,7 +371,7 @@ export function mistCells(mist: Mist, level: number, turn: number, frame: MistFr
       nodes[b * nodeCols + a] = (mist.density(x, y, turn) - level) / SOFT;
     }
   }
-  let count = 0;
+  let [count, solid] = [0, 0];
   // A block at a time, each one tile of the dither and one cell of the samples.
   for (let b = 0; b < nodeRows - 1; b++) {
     const [row0, row1] = [b * STRIDE, Math.min(rows, (b + 1) * STRIDE)];
@@ -314,15 +382,18 @@ export function mistCells(mist: Mist, level: number, turn: number, frame: MistFr
       const [n01, n11] = [nodes[i + nodeCols], nodes[i + nodeCols + 1]];
       // The fill inside is a blend of its corners: none lit if none is above
       // 0, the solid tile if all are at 1 or more. Only edges are worked out.
-      if (Math.max(n00, n10, n01, n11) <= 0) continue;
+      // In a dip the clear land fills in too (`floor`), so none is skipped.
+      if (Math.max(n00, n10, n01, n11) <= 0 && floor === 0) continue;
       if (Math.min(n00, n10, n01, n11) >= 1) {
         for (let row = row0; row < row1; row++) {
           const tile = (row & 7) * 8;
           for (let col = col0; col < col1; col++) {
             const k = tile + (col & 7);
-            lit[row * cols + col] = SOLID.lit[k];
-            thin[row * cols + col] = SOLID.thin[k];
-            count += SOLID.lit[k];
+            const value = solidTile.lit[k];
+            lit[row * cols + col] = value;
+            thin[row * cols + col] = solidTile.thin[k];
+            if (value) count++;
+            if (value === 2) solid++;
           }
         }
         continue;
@@ -334,20 +405,26 @@ export function mistCells(mist: Mist, level: number, turn: number, frame: MistFr
           const fx = (col - col0) / STRIDE;
           const top = n00 + (n10 - n00) * fx;
           const bottom = n01 + (n11 - n01) * fx;
-          const fill = Math.min(1, top + (bottom - top) * fy);
+          let fill = Math.min(1, top + (bottom - top) * fy);
+          if (floor > 0) {
+            fill = Math.max(0, fill);
+            fill += (1 - fill) * floor;
+          }
           const threshold = BAYER[tile + (col & 7)];
-          if (fill * FILL_CAP > threshold) {
-            lit[row * cols + col] = 1;
+          if (fill * litCap > threshold) {
+            const value = opaque > threshold ? 2 : 1;
+            lit[row * cols + col] = value;
             count++;
+            if (value === 2) solid++;
             // Half a step of the dither behind, so even the faintest mist lights
             // more of the ground than of what stands on it.
-            if (fill * THIN_CAP > threshold + 0.5 / 64) thin[row * cols + col] = 1;
+            if (fill * thinCap > threshold + lag) thin[row * cols + col] = value;
           }
         }
       }
     }
   }
-  return { cols, rows, lit, thin, count };
+  return { cols, rows, lit, thin, count, solid };
 }
 
 /** What the mist is drawn on: the sketch's canvas, or a stand-in. */
@@ -366,7 +443,9 @@ export type MistLayer = (context: MistContext, cells: MistCells, cell: number) =
 /**
  * The mist's drawing: the lit squares go into a small off-page canvas, one
  * pixel a square, which is laid over the canvas's device pixels at the
- * squares' size, unsmoothed and at one opacity. Nothing is drawn when none is lit.
+ * squares' size, unsmoothed and at one opacity. Nothing is drawn when none is
+ * lit. In a dip, with solid squares among them, each square carries its own
+ * opacity instead: the mist's, or none through.
  */
 export function createMistLayer(color: string, alpha: number): MistLayer {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
@@ -374,11 +453,12 @@ export function createMistLayer(color: string, alpha: number): MistLayer {
   let image: ImageData | null = null;
   let pixels: Uint32Array | null = null;
   // An unlit and a lit pixel as whole words, in the platform's byte order.
-  const words = Uint32Array.from(
-    [0, 255],
-    (a) => new Uint32Array(Uint8ClampedArray.of(r, g, b, a).buffer)[0],
-  );
-  return (context, { cols, rows, lit, count }, cell) => {
+  const wordsOf = (alphas: number[]) =>
+    Uint32Array.from(alphas, (a) => new Uint32Array(Uint8ClampedArray.of(r, g, b, a).buffer)[0]);
+  const words = wordsOf([0, 255]);
+  // Unlit, lit at the mist's opacity, solid: laid at full opacity.
+  const dipWords = wordsOf([0, Math.round(255 * alpha), 255]);
+  return (context, { cols, rows, lit, count, solid = 0 }, cell) => {
     if (count === 0) return;
     if (!scratch) {
       const canvas = document.createElement('canvas');
@@ -394,13 +474,14 @@ export function createMistLayer(color: string, alpha: number): MistLayer {
       image = scratch.context.createImageData(cols, rows);
       pixels = new Uint32Array(image.data.buffer);
     }
-    // A word a square: the colour, shown or not.
-    for (let i = 0; i < lit.length; i++) pixels[i] = words[lit[i]];
+    // A word a square: the colour, shown or not (or solid).
+    const table = solid > 0 ? dipWords : words;
+    for (let i = 0; i < lit.length; i++) pixels[i] = table[lit[i]];
     scratch.context.putImageData(image, 0, 0);
     context.save();
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.imageSmoothingEnabled = false;
-    context.globalAlpha = alpha;
+    context.globalAlpha = solid > 0 ? 1 : alpha;
     context.drawImage(scratch.canvas, 0, 0, cols * cell, rows * cell);
     context.restore();
   };

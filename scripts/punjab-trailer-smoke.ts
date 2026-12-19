@@ -27,7 +27,9 @@ import {
   createMist,
   mistCellPixels,
   mistCells,
+  splitMist,
 } from '../src/sketches/punjab-fields/mist';
+import type { MistField } from '../src/sketches/punjab-fields/mist';
 import { fieldsPalette, overlayPalette } from '../src/sketches/punjab-fields/palette';
 import { isPlainGround, plotPatches, roadPatches } from '../src/sketches/punjab-fields/patches';
 import { chooseFarmsteads } from '../src/sketches/punjab-fields/pind';
@@ -536,5 +538,75 @@ test('slow: a take is 10 × fps frames, and the frame after its last is frame 0'
     assert.ok(incoming.weight > 0.99);
   }
 });
+
+// The mist's dip (`mist.ts`).
+
+const dipFrame = { width: 360, height: 240, cell: 1, origin: { x: 180, y: 120 }, scale: 1 };
+const same = (a: MistField, b: MistField) =>
+  a.count === b.count &&
+  a.lit.every((v, i) => v === b.lit[i]) &&
+  a.thin.every((v, i) => v === b.thin[i]);
+
+test('mist: a dip of 0 is the mist exactly as without one', () => {
+  const mist = createMist('dip');
+  for (const amount of [0.15, 0.5, 1]) {
+    const level = mist.levelFor(amount);
+    const plain = mistCells(mist, level, 0.3, dipFrame);
+    assert.ok(plain.count > 0);
+    assert.ok(same(mistCells(mist, level, 0.3, dipFrame, 0), plain));
+    assert.equal(plain.solid, 0);
+    assert.ok(plain.lit.every((v) => v <= 1));
+  }
+  assert.equal(mistCells(mist, Infinity, 0.3, dipFrame, 0).count, 0);
+});
+
+test('mist: the dip only adds, and at 1 every square is lit, solid, over the tall things too', () => {
+  const mist = createMist('dip');
+  const cells = dipFrame.width * dipFrame.height;
+  for (const level of [Infinity, mist.levelFor(0.15), mist.levelFor(0.7)]) {
+    let last = mistCells(mist, level, 0.3, dipFrame, 0);
+    for (let i = 1; i <= 40; i++) {
+      const next = mistCells(mist, level, 0.3, dipFrame, i / 40);
+      // Every square lit stays lit, and a solid one stays solid: patches only spread and fill.
+      for (let k = 0; k < cells; k++) {
+        assert.ok(next.lit[k] >= last.lit[k], `lit ${level} ${i} ${k}`);
+        assert.ok(next.thin[k] >= last.thin[k], `thin ${level} ${i} ${k}`);
+      }
+      assert.ok(next.count >= last.count);
+      last = next;
+    }
+    assert.equal(last.count, cells);
+    assert.equal(last.solid, cells);
+    assert.ok(last.lit.every((v) => v === 2) && last.thin.every((v) => v === 2));
+    // Half way, the clear land is filling in through the dither: not none, not all.
+    const half = mistCells(mist, level, 0.3, dipFrame, 0.5);
+    assert.ok(half.count > 0.2 * cells && half.count < cells, `${level}: ${half.count}`);
+  }
+});
+
+test('mist: a full dip covers the tractors too; outside one they stay clear', () => {
+  const mist = createMist('dip');
+  const clear = [{ x: 40, y: 30, w: 50, h: 40 }];
+  const inside = (k: number) => {
+    const [col, row] = [k % dipFrame.width, Math.floor(k / dipFrame.width)];
+    return col >= 40 && col < 90 && row >= 30 && row < 70;
+  };
+  const level = mist.levelFor(0.7);
+  const plain = splitMist(mistCells(mist, level, 0.3, dipFrame), 1, clear);
+  assert.ok(plain.high.lit.every((v, k) => !inside(k) || v === 0));
+  assert.ok(same0(plain, splitMist(mistCells(mist, level, 0.3, dipFrame, 0), 1, clear, 0)));
+  const full = splitMist(mistCells(mist, level, 0.3, dipFrame, 1), 1, clear, 1);
+  assert.equal(full.high.count, dipFrame.width * dipFrame.height);
+  assert.equal(full.low.count, 0);
+});
+
+function same0(a: ReturnType<typeof splitMist>, b: ReturnType<typeof splitMist>): boolean {
+  return (
+    a.low.count === b.low.count &&
+    a.high.count === b.high.count &&
+    a.low.lit.every((v, i) => v === b.low.lit[i]) &&
+    a.high.lit.every((v, i) => v === b.high.lit[i])
+  );
+}
 
 console.log(`\n${passed} tests passed`);
