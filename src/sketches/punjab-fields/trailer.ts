@@ -33,11 +33,19 @@
  * The land near the origin is the same whatever the period, since rows below
  * `bandRows` are not changed.
  *
+ * The `slow seamless` pace flies the same loop over land laid out the same
+ * way on another lattice, `TIGHT_LATTICE`, whose rows are 153 cells deep (380
+ * on `SEAMLESS_LATTICE`), so one row is a period of 740 units, 10 s at 74
+ * units a second. It needs the frame zoomed in to `TIGHT_ZOOM` to keep a field
+ * from showing twice, so it flies there whatever the user's zoom, and only in
+ * the square.
+ *
  * Pure logic: nothing here draws.
  */
 import type { Pt } from '../../ui';
 import type { Coord } from '../nalee/types';
 import { viewOrigin } from './format';
+import type { Format } from './format';
 import type { View } from './gestures';
 import { MAX_TILES, ROAD_WIDTH } from './land';
 import type { Land, LandTile } from './land';
@@ -57,6 +65,36 @@ export const TRAILER_HYPOT = 461;
 export const TRAILER_TILT = Math.atan2(TRAILER_STEP.x, TRAILER_STEP.y);
 /** A tile's depth in cells: a row less the road along its bottom. */
 export const TRAILER_ROWS = TRAILER_STEP.y - ROAD_WIDTH;
+
+/**
+ * How the trailer's land repeats: one row of tiles on (`step`, in cells) and
+ * that step's length (`hypot`), a whole number of cells. The tilt that sets
+ * the step straight down the screen is `latticeTilt`.
+ */
+export interface TrailerLattice {
+  step: Coord;
+  hypot: number;
+}
+
+/** The `seamless` pace's lattice: `TRAILER_STEP`, rows as deep as the usual land's. */
+export const SEAMLESS_LATTICE: TrailerLattice = { step: TRAILER_STEP, hypot: TRAILER_HYPOT };
+
+/**
+ * The `slow seamless` pace's lattice: the triple 104, 153, 185 (8 × 13, 9 × 17,
+ * 5 × 37), tilted 34.21°. A period of one row is 185 cells, 740 canvas units,
+ * so 10 s of it is 74 land units a second, near the slow pace's 72. To be one
+ * period a row, a row is 153 cells deep (150 and its road) where the usual
+ * land's are 380: the plots, roads and laneways in it are the usual kind and
+ * size, there are just fewer of them a tile and a road between tiles more often.
+ * At `TIGHT_ZOOM` in the square a frame shows 540 of the 740 units, so a field
+ * never shows twice, with room for a tractor and its shadow (`REPEAT_MARGIN`).
+ */
+export const TIGHT_LATTICE: TrailerLattice = { step: { x: 104, y: 153 }, hypot: 185 };
+/** The zoom `slow seamless` flies at, whatever the slider says: one row a period needs it. */
+export const TIGHT_ZOOM = 2;
+
+/** The tilt that puts a lattice's step straight down the screen. */
+export const latticeTilt = ({ step }: TrailerLattice) => Math.atan2(step.x, step.y);
 /**
  * Room kept free, in canvas units, between a frame's height and a period, so
  * nothing as big as a tractor and its shadow shows at the top and again at
@@ -65,15 +103,24 @@ export const TRAILER_ROWS = TRAILER_STEP.y - ROAD_WIDTH;
 export const REPEAT_MARGIN = 160;
 
 /** A period's length down the screen, in canvas units, for `bandRows` rows of `cell` units a cell. */
-export const periodUnits = (bandRows: number, cell: number) => bandRows * TRAILER_HYPOT * cell;
+export const periodUnits = (
+  bandRows: number,
+  cell: number,
+  lattice: TrailerLattice = SEAMLESS_LATTICE,
+) => bandRows * lattice.hypot * cell;
 
 /**
  * The fewest rows in a period that keep the same land from showing twice in a
  * frame `frameHeight` canvas units high at `zoom`.
  */
-export function bandRowsFor(frameHeight: number, zoom: number, cell: number): number {
+export function bandRowsFor(
+  frameHeight: number,
+  zoom: number,
+  cell: number,
+  lattice: TrailerLattice = SEAMLESS_LATTICE,
+): number {
   const shown = frameHeight / zoom + REPEAT_MARGIN;
-  return Math.max(1, Math.ceil(shown / periodUnits(1, cell)));
+  return Math.max(1, Math.ceil(shown / periodUnits(1, cell, lattice)));
 }
 
 export interface TrailerLandConfig extends Omit<FieldLayoutConfig, 'seed' | 'rows' | 'roadWidth'> {
@@ -82,6 +129,8 @@ export interface TrailerLandConfig extends Omit<FieldLayoutConfig, 'seed' | 'row
   bandRows: number;
   /** Canvas units a cell. */
   cell: number;
+  /** How it repeats: `SEAMLESS_LATTICE` if left out. */
+  lattice?: TrailerLattice;
 }
 
 export interface TrailerLand extends Land {
@@ -107,11 +156,13 @@ export function createTrailerLand({
   cols,
   bandRows,
   cell,
+  lattice = SEAMLESS_LATTICE,
   ...options
 }: TrailerLandConfig): TrailerLand {
-  const rows = TRAILER_ROWS;
+  const { step } = lattice;
+  const rows = step.y - ROAD_WIDTH;
   const stepX = cols + ROAD_WIDTH;
-  const stepY = TRAILER_STEP.y;
+  const stepY = step.y;
   const tiles = new Map<string, LandTile>();
   const bandRow = (row: number) => ((row % bandRows) + bandRows) % bandRows;
 
@@ -131,7 +182,7 @@ export function createTrailerLand({
     ];
     return {
       seed: tileSeed,
-      x: column * stepX + row * TRAILER_STEP.x,
+      x: column * stepX + row * step.x,
       y: row * stepY,
       layout: { ...layout, ways: [...layout.ways, ...borders] },
     };
@@ -149,14 +200,14 @@ export function createTrailerLand({
 
   return {
     bandRows,
-    period: { x: bandRows * TRAILER_STEP.x, y: bandRows * TRAILER_STEP.y },
-    periodUnits: periodUnits(bandRows, cell),
+    period: { x: bandRows * step.x, y: bandRows * step.y },
+    periodUnits: periodUnits(bandRows, cell, lattice),
     tileAt,
     tilesIn: ({ x, y, w, h }) => {
       const found: LandTile[] = [];
       const top = Math.max(0, Math.floor(y / stepY));
       for (let row = top; row < bandRows && row * stepY < y + h; row++) {
-        const shift = row * TRAILER_STEP.x;
+        const shift = row * step.x;
         const first = Math.floor((x - shift) / stepX);
         for (let column = first; column * stepX + shift < x + w; column++) {
           found.push(tileAt(column, row));
@@ -256,11 +307,34 @@ export function leaveTrailer<Camera extends object, Mist extends object>(
  * of the loop the mist rises until the land is hidden, the camera cuts back to
  * the lead-in to the first frame under it, and the mist clears again before
  * the loop ends (`slowFrame`). `seamless` is the fast loop above: one period of
- * repeating land a loop, pixel for pixel, no dip.
+ * repeating land a loop, pixel for pixel, no dip. `slow seamless` is the same
+ * loop zoomed in over `TIGHT_LATTICE`'s land, at `TIGHT_ZOOM` and 74 land
+ * units a second: the square's only.
  */
-export type TrailerPace = 'slow' | 'seamless';
-export const TRAILER_PACES: TrailerPace[] = ['slow', 'seamless'];
+export type TrailerPace = 'slow' | 'seamless' | 'slow seamless';
+export const TRAILER_PACES: TrailerPace[] = ['slow', 'seamless', 'slow seamless'];
 export const DEFAULT_PACE: TrailerPace = 'slow';
+
+/** The paces a format offers: `slow seamless` needs the square's height. */
+export const pacesFor = (format: Format): TrailerPace[] =>
+  format === 'square' ? TRAILER_PACES : TRAILER_PACES.filter((pace) => pace !== 'slow seamless');
+
+/** The pace flown in a format: a choice it does not offer falls back to `slow`. */
+export const paceIn = (pace: TrailerPace, format: Format): TrailerPace =>
+  pacesFor(format).includes(pace) ? pace : 'slow';
+
+/** How a repeating pace flies: its land's lattice, and its zoom if the slider does not set it. */
+export interface RepeatFlight {
+  lattice: TrailerLattice;
+  zoom?: number;
+}
+
+/** The repeating flight of a pace, or nothing for `slow`. */
+export function repeatFlight(pace: TrailerPace): RepeatFlight | undefined {
+  if (pace === 'seamless') return { lattice: SEAMLESS_LATTICE };
+  if (pace === 'slow seamless') return { lattice: TIGHT_LATTICE, zoom: TIGHT_ZOOM };
+  return undefined;
+}
 
 /** The glide whose pace `slow` keeps: its loop, at its default pan amount (1). */
 export const GLIDE_PACE_SECONDS = 60;

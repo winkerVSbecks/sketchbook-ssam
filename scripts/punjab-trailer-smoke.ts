@@ -52,10 +52,15 @@ import {
   dipAt,
   enterTrailer,
   GLIDE_PACE_SECONDS,
+  latticeTilt,
   leaveTrailer,
   loopShare,
+  paceIn,
+  pacesFor,
   periodUnits,
   REPEAT_MARGIN,
+  repeatFlight,
+  SEAMLESS_LATTICE,
   SLOW_SPEED,
   slowAhead,
   slowClock,
@@ -66,6 +71,8 @@ import {
   TRAILER_ROWS,
   TRAILER_SECONDS,
   TRAILER_STEP,
+  TIGHT_LATTICE,
+  TIGHT_ZOOM,
   TRAILER_TILT,
   trailerFlight,
   trailerTitleOpacity,
@@ -434,9 +441,9 @@ test('the slow speed is the 60 s glide speed, measured off the glide itself', ()
   assert.equal(SLOW_SPEED, 72);
 });
 
-test('pace is slow by default, seamless still a choice', () => {
+test('pace is slow by default, seamless and slow seamless still choices', () => {
   assert.equal(DEFAULT_PACE, 'slow');
-  assert.deepEqual(TRAILER_PACES, ['slow', 'seamless']);
+  assert.deepEqual(TRAILER_PACES, ['slow', 'seamless', 'slow seamless']);
 });
 
 test('slow: the dip is rise, hold with the cut inside it, clear, done by the end of the loop', () => {
@@ -636,5 +643,187 @@ function same0(a: ReturnType<typeof splitMist>, b: ReturnType<typeof splitMist>)
     a.high.lit.every((v, i) => v === b.high.lit[i])
   );
 }
+
+console.log('slow seamless');
+
+const tightLattice = createTiltedLattice({
+  width: LAND_SIDE,
+  height: LAND_SIDE,
+  cell: CELL,
+  tilt: latticeTilt(TIGHT_LATTICE),
+});
+const tightLandOf = (seed: string) =>
+  createTrailerLand({
+    seed,
+    cols: tightLattice.cols,
+    bandRows: 1,
+    cell: CELL,
+    lattice: TIGHT_LATTICE,
+    plantingDensity: 0.06,
+  });
+const TIGHT_PERIOD = periodUnits(1, CELL, TIGHT_LATTICE);
+const SQUARE = FRAME_SIZES.square;
+
+test('seamless keeps its lattice: the same step, tilt, period and land as before', () => {
+  assert.deepEqual(SEAMLESS_LATTICE, { step: TRAILER_STEP, hypot: TRAILER_HYPOT });
+  assert.equal(latticeTilt(SEAMLESS_LATTICE), TRAILER_TILT);
+  for (const rows of [1, 2, 3]) {
+    assert.equal(periodUnits(rows, CELL, SEAMLESS_LATTICE), periodUnits(rows, CELL));
+    for (const zoom of ZOOMS) {
+      assert.equal(bandRowsFor(1920, zoom, CELL, SEAMLESS_LATTICE), bandRowsFor(1920, zoom, CELL));
+    }
+    const plain = landOf('punjab', rows);
+    const named = createTrailerLand({
+      seed: 'punjab',
+      cols: lattice.cols,
+      bandRows: rows,
+      cell: CELL,
+      lattice: SEAMLESS_LATTICE,
+      plantingDensity: 0.06,
+    });
+    assert.deepEqual(named.period, plain.period);
+    assert.deepEqual(named.tileAt(1, 1), plain.tileAt(1, 1));
+  }
+});
+
+test('the tight step is a Pythagorean triple near 35°, 740 units a period: 74 units a second', () => {
+  const { step, hypot } = TIGHT_LATTICE;
+  assert.deepEqual(step, { x: 104, y: 153 });
+  assert.equal(step.x * step.x + step.y * step.y, hypot * hypot);
+  const degrees = (latticeTilt(TIGHT_LATTICE) * 180) / Math.PI;
+  assert.ok(Math.abs(degrees - 34.21) < 0.01, `${degrees}`);
+  assert.ok(Math.abs(degrees - 35) < 1);
+  assert.equal(TIGHT_PERIOD, 740);
+  const speed = TIGHT_PERIOD / TRAILER_SECONDS;
+  assert.equal(speed, 74);
+  assert.ok(speed >= 65 && speed <= 80);
+  assert.ok(Math.abs(speed - SLOW_SPEED) <= 2);
+  // Rows meet at T-junctions: the shift is well away from a whole tile.
+  const stepX = tightLattice.cols + ROAD_WIDTH;
+  assert.ok(step.x > 40 && step.x < stepX - 40, `${step.x} of ${stepX}`);
+});
+
+test('the tight period points straight down the screen, a whole number of units long', () => {
+  const { period } = tightLandOf('punjab');
+  assert.deepEqual(period, TIGHT_LATTICE.step);
+  const [x0, y0] = tightLattice.toWorld(0, 0);
+  const [x1, y1] = tightLattice.toWorld(period.x, period.y);
+  assert.ok(Math.abs(x1 - x0) < 1e-9, `drift across ${x1 - x0}`);
+  assert.ok(Math.abs(y1 - y0 - TIGHT_PERIOD) < 1e-9);
+});
+
+test('at the tight zoom the square never shows a field twice: one row a period', () => {
+  assert.equal(TIGHT_ZOOM, 2);
+  assert.equal(bandRowsFor(SQUARE.y, TIGHT_ZOOM, CELL, TIGHT_LATTICE), 1);
+  assert.ok(SQUARE.y / TIGHT_ZOOM + REPEAT_MARGIN <= TIGHT_PERIOD);
+  // The lowest zoom that still would: 1080 / (740 - 160) = 1.862.
+  const lowest = SQUARE.y / (TIGHT_PERIOD - REPEAT_MARGIN);
+  assert.ok(Math.abs(lowest - 1.862) < 1e-3, `${lowest}`);
+  assert.ok(TIGHT_ZOOM >= lowest);
+  // The reel, a taller frame, would not: it is not offered there.
+  assert.ok(FRAME_SIZES.reel.y / TIGHT_ZOOM + REPEAT_MARGIN > TIGHT_PERIOD);
+});
+
+test('the tight land one period on is the same land; its plots, ways and plants are the usual kind', () => {
+  const palette = fieldsPalette();
+  for (const seed of SEEDS) {
+    const land = tightLandOf(seed);
+    for (const row of [-1, 0, 1]) {
+      for (const column of [-1, 0, 1, 2]) {
+        const a = land.tileAt(column, row);
+        const b = land.tileAt(column, row + 1);
+        assert.equal(b.x - a.x, TIGHT_LATTICE.step.x);
+        assert.equal(b.y - a.y, TIGHT_LATTICE.step.y);
+        assert.equal(a.seed, b.seed);
+        assert.deepEqual(a.layout, b.layout);
+        const specs = (tile: typeof a) =>
+          plotPatches(tile, tightLattice.toWorld, palette).map((patch) => patch.wanted.spec);
+        assert.deepEqual(specs(a), specs(b));
+      }
+    }
+    const tile = land.tileAt(0, 0);
+    assert.equal(tile.layout.rows, TIGHT_LATTICE.step.y - ROAD_WIDTH);
+    assert.ok(tile.layout.plots.length >= 25, `${tile.layout.plots.length} plots`);
+    assert.ok(tile.layout.plots.some(({ kind }) => kind === 'crop'));
+    assert.ok(tile.layout.ways.some(({ kind }) => kind === 'laneway'));
+    // Columns differ: nothing repeats across the flight.
+    assert.notEqual(land.tileAt(1, 0).seed, tile.seed);
+  }
+  // Big enough plots for a tractor (both sides 24 cells or more) on most tiles.
+  const land = tightLandOf('punjab');
+  const roomy = [-2, -1, 0, 1, 2].filter((column) =>
+    land
+      .tileAt(column, 0)
+      .layout.plots.some(({ w, h, kind }) => kind === 'crop' && w >= 24 && h >= 24),
+  );
+  assert.ok(roomy.length >= 3, `${roomy.length} of 5`);
+});
+
+test('tight: one loop on the camera is exactly one period on, at zoom 2 whatever the slider', () => {
+  for (const pixelRatio of [1, 2]) {
+    for (const pan of [
+      { x: 0, y: 0 },
+      { x: 123.4, y: -987.65 },
+    ]) {
+      const view = { pan, zoom: TIGHT_ZOOM };
+      for (const turn of [0, 0.25, 1, 5]) {
+        const a = trailerFlight(view, SQUARE, turn, TIGHT_PERIOD, pixelRatio);
+        const b = trailerFlight(view, SQUARE, turn + 1, TIGHT_PERIOD, pixelRatio);
+        assert.equal(a.zoom, TIGHT_ZOOM);
+        assert.equal(a.step, TIGHT_PERIOD * TIGHT_ZOOM);
+        assert.equal(b.origin.x, a.origin.x);
+        assert.equal(b.origin.y, a.origin.y + a.step);
+        assert.ok(Number.isInteger(a.origin.y * pixelRatio));
+      }
+      // The frame at 10 s draws the band's copies one period lower: the frame at 0 s.
+      const start = trailerFlight(view, SQUARE, 0, TIGHT_PERIOD, pixelRatio);
+      const end = trailerFlight(view, SQUARE, 1, TIGHT_PERIOD, pixelRatio);
+      const band = TIGHT_LATTICE.step.y;
+      const at0 = bandCopies(-300, 300, band, 20).map((k) => start.origin.y + k * start.step);
+      const at10 = bandCopies(-300 - band, 300 - band, band, 20).map(
+        (k) => end.origin.y + k * end.step,
+      );
+      assert.deepEqual(at10, at0);
+    }
+  }
+  // 74 land units a second: 148 on the frame.
+  const view = { pan: { x: 0, y: 0 }, zoom: TIGHT_ZOOM };
+  const ys = [0, 0.25, 0.5].map((t) => trailerFlight(view, SQUARE, t, TIGHT_PERIOD, 2).origin.y);
+  ys.slice(1).forEach((y, i) => assert.ok(Math.abs(y - ys[i] - 2.5 * 74 * TIGHT_ZOOM) <= 0.5));
+});
+
+test('tight: a take is 10 × fps frames, and the frame after the last is frame 0', () => {
+  for (const fps of [...EXPORT_FPS, 24, 30]) {
+    const times = takeFrameTimes(TRAILER_SECONDS, fps);
+    assert.equal(times.length, TRAILER_SECONDS * fps);
+    assert.equal(takeFrameCount(TRAILER_SECONDS, fps), TRAILER_SECONDS * fps);
+    const next = times[times.length - 1] + 1000 / fps;
+    const turn = trailerTurn(runPlayheadAt(next), RUN_SECONDS);
+    assert.ok(Math.abs(turn - 1) < 1e-9);
+  }
+});
+
+test('paces by format: slow seamless in the square only, the reel falls back to slow', () => {
+  assert.deepEqual(pacesFor('square'), ['slow', 'seamless', 'slow seamless']);
+  assert.deepEqual(pacesFor('reel'), ['slow', 'seamless']);
+  assert.equal(paceIn('slow seamless', 'square'), 'slow seamless');
+  assert.equal(paceIn('slow seamless', 'reel'), 'slow');
+  for (const pace of ['slow', 'seamless'] as const) {
+    for (const format of FORMATS) assert.equal(paceIn(pace, format), pace);
+  }
+  assert.equal(repeatFlight('slow'), undefined);
+  assert.deepEqual(repeatFlight('seamless'), { lattice: SEAMLESS_LATTICE });
+  assert.deepEqual(repeatFlight('slow seamless'), { lattice: TIGHT_LATTICE, zoom: TIGHT_ZOOM });
+});
+
+test('fields.ts flies slow seamless at its own zoom and falls back to slow in the reel', () => {
+  const source = readFileSync(
+    new URL('../src/sketches/punjab-fields/fields.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /repeatFlight\(paceIn\(trailer\.pace, shape\.format\)\)/);
+  assert.match(source, /zoom: repeat\.zoom \?\? view\.zoom/);
+  assert.match(source, /trailer\.pace = paceIn\(trailer\.pace, shape\.format\)/);
+});
 
 console.log(`\n${passed} tests passed`);

@@ -77,7 +77,7 @@
  * `zoom.ts` says how the lines change with the zoom: they are redrawn for
  * the new size, not scaled.
  * The camera folder's `trailer` makes a 10 s loop (`trailer.ts`), the title
- * on whole and the mist holding its amount, at one of two paces. `slow`, the
+ * on whole and the mist holding its amount, at one of three paces. `slow`, the
  * default: the camera flies straight up at the zoom set, at the 60 s glide's
  * speed, over the ordinary land, and near the loop's end it dips through
  * mist: the mist rises until the land is hidden, the camera cuts back to the
@@ -85,8 +85,11 @@
  * so the first frame is clear land. `seamless`: it flies one period a loop
  * over land that repeats along the flight (on a 34.48° tilt, every 1844 units or a
  * whole number of times that, so a frame never shows the same land twice),
- * the mist comes round and the tractors start again each loop. Either way a
- * video take is that one loop.
+ * the mist comes round and the tractors start again each loop. `slow
+ * seamless`, the square's only (the reel falls back to `slow`): the same loop
+ * zoomed in to 2 whatever the slider says, which shows 2, over land that
+ * repeats every 740 units on a 34.21° tilt, at 74 land units a second. Each
+ * way a video take is that one loop.
  */
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
@@ -207,21 +210,24 @@ import {
   DEFAULT_PACE,
   enterTrailer,
   GLIDE_PACE_SECONDS,
+  latticeTilt,
   leaveTrailer,
   loopShare,
+  paceIn,
+  pacesFor,
   periodUnits,
+  repeatFlight,
   slowAhead,
   slowClock,
   slowFrame,
   slowView,
   TRAILER_PACES,
   TRAILER_SECONDS,
-  TRAILER_TILT,
   trailerFlight,
   trailerTitleOpacity,
   trailerTurn,
 } from './trailer';
-import type { Flight, TrailerPace } from './trailer';
+import type { Flight, TrailerLattice, TrailerPace } from './trailer';
 import { drawWidescreen } from './widescreen';
 import { lineFit, plantSize, ZOOM } from './zoom';
 
@@ -332,17 +338,17 @@ function createScene(
   mistParams: MistParams,
   /**
    * Trailer mode's land (`trailer.ts`): it repeats every `bandRows` rows of
-   * tiles down the screen, on its own tilt, and its mist loops with it. Left
-   * out, the usual land.
+   * tiles of `lattice` down the screen, on its own tilt, and its mist loops
+   * with it. Left out, the usual land.
    */
-  trailer?: { bandRows: number },
+  trailer?: { bandRows: number; lattice: TrailerLattice },
 ): Scene {
   const { context } = props;
   // The plan is laid on the square in every format, so a seed is the same land.
   const { x: width, y: height } = LAND;
   const fieldPalette = fieldsPalette();
 
-  const tilt = trailer ? TRAILER_TILT : (TILT * Math.PI) / 180;
+  const tilt = trailer ? latticeTilt(trailer.lattice) : (TILT * Math.PI) / 180;
   const { cols, rows, toWorld } = createTiltedLattice({ width, height, cell: PLAN_CELL, tilt });
   const toLattice = (x: number, y: number): Point => {
     const [originX, originY] = toWorld(0, 0);
@@ -356,6 +362,7 @@ function createScene(
       cols,
       bandRows: trailer.bandRows,
       cell: PLAN_CELL,
+      lattice: trailer.lattice,
       plantingDensity: PLANTING_DENSITY,
     });
   const land = periodic || createLand({ seed, cols, rows, plantingDensity: PLANTING_DENSITY });
@@ -907,13 +914,17 @@ export const sketch = (props: SketchProps) => {
   const workers = createFillWorkers(redraw);
   let scene = createScene(props, params.seed, workers, layers, frame, mistParams);
   scene.finish(view);
-  /** Trailer mode's scenes, one for each number of rows a period, made when first needed. */
-  const trailerScenes = new Map<number, Scene>();
-  const trailerScene = (bandRows: number) => {
-    const made = trailerScenes.get(bandRows);
+  /** Trailer mode's scenes, one for each lattice and rows a period, made when first needed. */
+  const trailerScenes = new Map<string, Scene>();
+  const trailerScene = (bandRows: number, lattice: TrailerLattice) => {
+    const key = `${lattice.step.x},${lattice.step.y}/${bandRows}`;
+    const made = trailerScenes.get(key);
     if (made) return made;
-    const next = createScene(props, params.seed, workers, layers, frame, mistParams, { bandRows });
-    trailerScenes.set(bandRows, next);
+    const next = createScene(props, params.seed, workers, layers, frame, mistParams, {
+      bandRows,
+      lattice,
+    });
+    trailerScenes.set(key, next);
     return next;
   };
   /**
@@ -922,18 +933,22 @@ export const sketch = (props: SketchProps) => {
    * showing any twice; finished, with the mist holding still in amount and
    * coming round each loop, the tractors starting their run again each loop,
    * and the title on at full strength. With `finished`, every line it shows is
-   * built first.
+   * built first. `slow seamless` flies the same way over its own land at its
+   * own zoom (`repeatFlight`), whatever the slider says.
    */
   const drawTrailer = (playhead: number, finished: boolean) => {
-    if (trailer.pace === 'slow') {
+    const repeat = repeatFlight(paceIn(trailer.pace, shape.format));
+    if (!repeat) {
       drawSlow(playhead, finished);
       return;
     }
-    const bandRows = bandRowsFor(frame.y, view.zoom, PLAN_CELL);
-    const trailerView = trailerScene(bandRows);
+    const { lattice } = repeat;
+    const flown: View = { pan: view.pan, zoom: repeat.zoom ?? view.zoom };
+    const bandRows = bandRowsFor(frame.y, flown.zoom, PLAN_CELL, lattice);
+    const trailerView = trailerScene(bandRows, lattice);
     const turn = trailerTurn(playhead, RUN_SECONDS);
-    const period = periodUnits(bandRows, PLAN_CELL);
-    const flight = trailerFlight(view, frame, turn, period, props.pixelRatio);
+    const period = periodUnits(bandRows, PLAN_CELL, lattice);
+    const flight = trailerFlight(flown, frame, turn, period, props.pixelRatio);
     const shown: View = { pan: view.pan, zoom: flight.zoom };
     if (finished) trailerView.finish(shown, flight.zoom, flight);
     const share = loopShare(turn);
@@ -1050,6 +1065,8 @@ export const sketch = (props: SketchProps) => {
    * new shape into the page. Nothing is rebuilt but what the taller frame shows.
    */
   const onFormat = () => {
+    // A pace the format does not offer falls back to `slow`.
+    trailer.pace = paceIn(trailer.pace, shape.format);
     Object.assign(frame, FRAME_SIZES[shape.format]);
     settled = false;
     whole = false;
@@ -1117,7 +1134,18 @@ export const sketch = (props: SketchProps) => {
       sizeLabel: (format, size) => sizeLabel(format as Format, size),
       onChange: onFormat,
     },
-    trailer: { params: trailer, paces: TRAILER_PACES, onChange: onTrailer, onPace: redraw },
+    trailer: {
+      params: trailer,
+      paces: TRAILER_PACES,
+      pacesFor: (format) => pacesFor(format as Format),
+      // `slow seamless` flies at its own zoom, shown on the slider while it does.
+      zoom: () => {
+        const repeat = trailer.trailer && repeatFlight(paceIn(trailer.pace, shape.format));
+        return repeat ? repeat.zoom : undefined;
+      },
+      onChange: onTrailer,
+      onPace: redraw,
+    },
   });
 
   const detachGestures = attachGestures(canvas, {
@@ -1181,11 +1209,11 @@ export const sketch = (props: SketchProps) => {
         trailer.trailer = true;
         onTrailer();
       }
-      if (pace) trailer.pace = pace;
       if (format && format !== shape.format) {
         shape.format = format;
         onFormat();
       }
+      if (pace) trailer.pace = paceIn(pace, shape.format);
       if (zoom !== undefined) view.zoom = zoom;
       if (mist !== undefined) Object.assign(mistParams, { mist: mist > 0, amount: mist });
       if (tractors !== undefined) layers.tractors = tractors;

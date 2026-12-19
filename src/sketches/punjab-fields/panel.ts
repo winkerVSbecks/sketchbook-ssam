@@ -11,8 +11,9 @@
  * `format` choice under `animate`: the widescreen checkbox shows only in the formats
  * that have bars, and the export folder's size is labelled in the format's pixels. One
  * with a trailer gets a `trailer` checkbox at the top of the camera folder, and
- * under it, while it is on, a `pace` choice if the trailer has paces. It is a
- * page element over the canvas, so no export shows it.
+ * under it, while it is on, a `pace` choice if the trailer has paces (only
+ * those the format offers); a pace that flies at its own zoom shows it on the
+ * zoom slider, greyed. It is a page element over the canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
@@ -52,6 +53,14 @@ interface TrailerControl {
   params: { trailer: boolean; pace?: string };
   /** The choices of pace; left out, there is no pace choice. */
   paces?: string[];
+  /** The choices of pace each format offers, if they differ; `paces` in every one if left out. */
+  pacesFor?: (format: string) => string[];
+  /**
+   * The zoom the trailer flies at if it sets its own, shown on the zoom slider
+   * (which it then does not follow) in place of the view's; undefined if it
+   * flies at the view's.
+   */
+  zoom?: () => number | undefined;
   onChange: () => void;
   onPace?: () => void;
 }
@@ -202,6 +211,9 @@ export function createPanel({
       .on('change', () => {
         showFormat();
         format.onChange();
+        // The format may have changed the trailer's pace, and with it the zoom shown.
+        refresh(pane);
+        showZoom();
       });
   }
 
@@ -227,6 +239,13 @@ export function createPanel({
     zoom.view.zoom = shown.zoom;
     zoom.onZoom();
   });
+  /** The view's zoom on the slider, or the trailer's own if it flies at one, greyed. */
+  const showZoom = () => {
+    const own = trailer?.zoom?.();
+    shown.zoom = own ?? zoom?.view.zoom ?? 1;
+    if (zoomField) zoomField.disabled = own !== undefined;
+    refresh(zoomField);
+  };
   // The pad counts y downwards, as the canvas does: its dot moves as the view does.
   // Its steps are fine enough to drag smoothly zoomed in, but shown as whole numbers.
   const axis = (reach: number) => ({
@@ -283,21 +302,42 @@ export function createPanel({
       folder.addBinding(trailerParams, 'trailer', { label: 'trailer' }).on('change', () => {
         showPace();
         if (!refreshing) trailer.onChange();
+        showZoom();
       });
-      const paceField =
+      // One pace choice a format if they differ by format, each with its own
+      // choices; only the format's shows.
+      const paceFormats: (string | undefined)[] =
+        format && trailer.pacesFor ? format.options : [undefined];
+      const paceFields =
         paces && trailerParams.pace !== undefined
-          ? folder.addBinding(trailerParams, 'pace', {
-              label: 'pace',
-              options: Object.fromEntries(paces.map((p) => [p, p])),
+          ? paceFormats.map((f) => {
+              const choices = f !== undefined && trailer.pacesFor ? trailer.pacesFor(f) : paces;
+              const field = folder.addBinding(trailerParams, 'pace', {
+                label: 'pace',
+                options: Object.fromEntries(choices.map((p) => [p, p])),
+              });
+              return { format: f, field };
             })
-          : undefined;
-      paceField?.on('change', () => {
-        if (!refreshing) trailer.onPace?.();
-      });
-      showPace = () => {
-        if (paceField) paceField.hidden = !trailerParams.trailer;
-      };
+          : [];
+      paceFields.forEach(({ field }) =>
+        field.on('change', () => {
+          if (refreshing) return;
+          paceFields.forEach(({ field: other }) => other !== field && refresh(other));
+          trailer.onPace?.();
+          showZoom();
+        }),
+      );
+      showPace = () =>
+        paceFields.forEach(({ format: f, field }) => {
+          field.hidden =
+            !trailerParams.trailer || (f !== undefined && f !== format?.params.format);
+        });
       showPace();
+      const before = showFormat;
+      showFormat = () => {
+        before();
+        showPace();
+      };
     }
     const driftField = folder.addBinding(drift, 'drift', { label: 'drift' });
     driftField.on('change', onChange);
@@ -412,15 +452,12 @@ export function createPanel({
       Object.assign(shown.pan, pan?.value);
       refresh(panField);
     },
-    refreshZoom: () => {
-      shown.zoom = zoom?.view.zoom ?? 1;
-      refresh(zoomField);
-    },
+    refreshZoom: showZoom,
     refreshCamera: () => refreshCamera(),
     refreshAll: () => {
       Object.assign(shown.pan, pan?.value);
-      shown.zoom = zoom?.view.zoom ?? 1;
       refresh(pane);
+      showZoom();
       refreshCamera();
       showFormat();
     },
