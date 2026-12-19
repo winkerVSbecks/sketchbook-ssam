@@ -13,7 +13,7 @@ pub const SIZE: f32 = 1080.0;
 /// The lattice's tilt on screen.
 const THETA: f32 = 0.28;
 /// Screen pixels per block edge (and per level of height) at zoom 1.
-const BLOCK: f32 = 2.4;
+const BLOCK: f32 = 2.8;
 const SHADOW_ANGLE: f32 = 75.0 * std::f32::consts::PI / 180.0;
 const SHADOW_SLOPE: f32 = 1.5;
 
@@ -461,15 +461,16 @@ pub fn player_tractor(w: &World, t: f32) -> Option<(P, f32)> {
     if t <= harvest.t1 {
         return Some(harvest.at_length(harvest.progress(t) * harvest.length()));
     }
-    let (_, h) = harvest.at_length(harvest.length());
-    Some((YARD_PARK, h))
+    Some((YARD_PARK, 0.0))
 }
 
 /// A tractor in its own frame: a red bonnet ahead, big dark rear tyres either side of
 /// the seat, small front ones, and a white canopy over the rear (as `tractor-draw.ts`).
 fn tractor(cam: &Cam, pos: P, heading: f32) -> Obj {
     let (s, c) = heading.sin_cos();
-    let at = |ah: f32, sd: f32| cam.s(pos.0 + ah * c - sd * s, pos.1 + ah * s + sd * c);
+    // Drawn half again as large as its lattice size, so it reads at every zoom.
+    let k = 1.5;
+    let at = |ah: f32, sd: f32| cam.s(pos.0 + k * (ah * c - sd * s), pos.1 + k * (ah * s + sd * c));
     let bx = |a0: f32, a1: f32, s0: f32, s1: f32| vec![at(a0, s0), at(a1, s0), at(a1, s1), at(a0, s1)];
     let parts = vec![
         Part { foot: bx(-8.0, -2.0, -4.5, 4.5), base: 0.0, top: 1.8, tones: T_BODY },
@@ -517,9 +518,9 @@ pub fn mist_cover(t: f32) -> f32 {
     if t < 6.0 {
         0.7 * (1.0 - smooth(0.4, 4.6, t))
     } else if t < BEATS[4] {
-        0.66 * smooth(23.6, 27.2, t)
+        0.6 * smooth(23.6, 27.2, t)
     } else if t < TITLE_AT {
-        0.66
+        0.6
     } else {
         0.5
     }

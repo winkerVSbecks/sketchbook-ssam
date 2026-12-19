@@ -196,7 +196,7 @@ fn game_layer<'a>(w: &World, t: f32, cam: &Cam, out: &mut Vec<Svgr<'a>>) {
                 let (x, y) = cam.s(u, v);
                 let _ = write!(d, "{}{:.1} {:.1}", if i == 0 { 'M' } else { 'L' }, x, y);
             }
-            hairline(out, d, 1.5, 0.85);
+            hairline(out, d, 2.5, 1.0);
         }
     }
 
@@ -265,6 +265,9 @@ fn pointer(w: &World, t: f32, cam: &Cam) -> Option<(f32, f32, bool)> {
 /// Season, date, hint, plots and grain, and the year bar.
 fn hud<'a>(t: f32, out: &mut Vec<Svgr<'a>>) {
     let d = day(t);
+    plate(out, M - 20.0, M - 20.0, 718.0, M + 142.0);
+    plate(out, RIGHT - 254.0, M - 20.0, RIGHT + 20.0, M + 78.0);
+    plate(out, M - 20.0, BAR_Y - 42.0, RIGHT + 20.0, BAR_Y + 40.0);
     let (season, since) = if t < BEATS[2] {
         ("RABI · WINTER", 0.3)
     } else if t < BEATS[3] {
@@ -304,6 +307,12 @@ fn hud<'a>(t: f32, out: &mut Vec<Svgr<'a>>) {
     year_bar(d, out, 1.0);
 }
 
+/// A dark backing under the chrome, so the white reads over any field.
+fn plate<'a>(out: &mut Vec<Svgr<'a>>, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let (w, h) = (x1 - x0, y1 - y0);
+    out.push(fframes::svgr!(<rect x={x0} y={y0} width={w} height={h} fill={BLACK_STALLION} opacity="0.5" />));
+}
+
 fn year_bar<'a>(d: f32, out: &mut Vec<Svgr<'a>>, opacity: f32) {
     let mut ticks = format!("M{M} {BAR_Y}H{RIGHT}");
     let mut acc = 0.0;
@@ -336,7 +345,7 @@ fn finale<'a>(w: &World, t: f32, out: &mut Vec<Svgr<'a>>) {
     if t < TITLE_AT {
         out.push(fframes::svgr!(<rect width="1080" height="1080" fill={BLACK_STALLION} opacity="0.82" />));
         text(out, "ONE YEAR · FOUR PLOTS", M, M, 5.0, 1.0);
-        let panels: [(f32, &str); 4] = [(2.0, "NOV · BARE EARTH"), (12.9, "FEB · WHEAT + MUSTARD"), (18.6, "APR · STUBBLE"), (27.2, "AUG · PADDY")];
+        let panels: [(f32, &str); 4] = [(2.0, "NOV · BARE EARTH"), (13.8, "FEB · WHEAT + MUSTARD"), (18.6, "APR · STUBBLE"), (27.2, "AUG · PADDY")];
         let (pw, ph) = (440.0, 340.0);
         for (i, (pt, label)) in panels.iter().enumerate() {
             if t < BEATS[4] + 0.1 + i as f32 * 0.14 {
@@ -362,7 +371,7 @@ fn finale<'a>(w: &World, t: f32, out: &mut Vec<Svgr<'a>>) {
         }
         year_bar(365.0, out, 0.8);
     } else {
-        out.push(fframes::svgr!(<rect width="1080" height="1080" fill={BLACK_STALLION} opacity="0.35" />));
+        out.push(fframes::svgr!(<rect width="1080" height="1080" fill={BLACK_STALLION} opacity="0.5" />));
         let o = smooth(TITLE_AT + 0.05, TITLE_AT + 0.7, t);
         let title = "THE FARMING YEAR";
         let s = 9.0;

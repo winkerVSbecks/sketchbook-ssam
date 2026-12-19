@@ -17,8 +17,9 @@ pub const PASS_SLOTS: usize = 8;
 pub const BEATS: [f32; 6] = [0.0, 5.0, 14.0, 20.0, 27.5, 31.5];
 pub const TITLE_AT: f32 = 29.6;
 
-/// Video seconds to days of the farming year (day 0 is 1 November).
-const DAY_KEYS: [(f32, f32); 6] = [(0.0, 0.0), (5.0, 6.0), (14.0, 118.0), (20.0, 178.0), (27.5, 300.0), (31.5, 365.0)];
+/// Video seconds to days of the farming year (day 0 is 1 November). The cut into
+/// the monsoon skips May and early June, from the harvest straight to the rains.
+const DAY_KEYS: [(f32, f32); 7] = [(0.0, 0.0), (5.0, 6.0), (14.0, 118.0), (20.0, 190.0), (20.0001, 232.0), (27.5, 300.0), (31.5, 365.0)];
 
 pub fn day(t: f32) -> f32 {
     let t = t.clamp(0.0, 31.5);
@@ -40,7 +41,7 @@ pub const CANAL_FILL: f32 = 20.15;
 pub const CANAL_SPEED: f32 = 2600.0;
 pub const GAP_OPEN: [f32; 2] = [20.7, 21.0];
 /// Owned water spreads this many units a day (Manhattan distance from the gap).
-const OWNED_FLOW: f32 = 7.5;
+const OWNED_FLOW: f32 = 14.0;
 const GROW_OWNED: f32 = 28.0;
 const GROW_NEIGHBOUR: f32 = 45.0;
 
@@ -274,12 +275,12 @@ impl World {
             };
             match p.crop {
                 Crop::Wheat => {
-                    p.sow_d = r.range(-40.0, 30.0);
+                    p.sow_d = r.range(-15.0, 50.0);
                     p.ripen_d = r.range(126.0, 150.0);
                     p.harvest_d = p.ripen_d + r.range(5.0, 22.0);
                 }
                 Crop::Mustard => {
-                    p.sow_d = r.range(-45.0, 8.0);
+                    p.sow_d = r.range(-25.0, 20.0);
                     p.harvest_d = r.range(118.0, 160.0);
                     p.ripen_d = p.harvest_d;
                 }
@@ -290,8 +291,8 @@ impl World {
                 }
             }
             p.paddy = r.next() < 0.7;
-            p.flood_d = r.range(182.0, 236.0);
-            p.ksow_d = r.range(186.0, 232.0);
+            p.flood_d = r.range(233.0, 262.0);
+            p.ksow_d = r.range(236.0, 268.0);
             let len = p.x1 - p.x0;
             let wid = p.a1 - p.a0;
             p.gap = if r.next() < 0.5 { (p.x0 + len * r.range(0.1, 0.9), p.a0) } else { (p.x0, p.a0 + wid * r.range(0.1, 0.9)) };
@@ -379,10 +380,11 @@ impl World {
         // Kharif, latest first.
         let flood = p.flood_d + ((x - gx).abs() + (a - ga).abs()) / p.flow;
         if p.paddy && d >= flood {
-            let plant = flood + 14.0 + j * 10.0;
+            let (wait, grow) = if p.owned.is_some() { (6.0, 7.0) } else { (12.0, 12.0) };
+            let plant = flood + wait + j * wait * 0.8;
             return if d < plant {
                 FLOOD
-            } else if d < plant + 14.0 {
+            } else if d < plant + grow {
                 PADDY_YOUNG
             } else {
                 let dot = unit(hash(p.seed, slot as u32), (x / CELL) as u32) < 0.05;
