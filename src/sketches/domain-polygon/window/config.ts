@@ -8,7 +8,8 @@ import {
   ColorMode,
 } from '../../../colors/radix';
 
-const seed = Random.getRandomSeed();
+// `?seed=` pins a run so two variants can be compared on the same draw.
+const seed = new URLSearchParams(window.location.search).get('seed') ?? Random.getRandomSeed();
 Random.setSeed(seed);
 console.log(seed);
 // Random.setSeed('396727');
