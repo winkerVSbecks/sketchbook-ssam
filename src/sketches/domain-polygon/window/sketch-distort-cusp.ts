@@ -14,6 +14,7 @@ import { config, colors } from './config';
 import { logColors } from '../../../colors';
 import { cuspPalette, type CuspPalette } from '../../../colors/cusphanger';
 import { toCss } from 'nutelch';
+import { devtools } from '../../../colors/found';
 
 const cycles = 12;
 
@@ -21,13 +22,17 @@ const cycles = 12;
 // chrome keeps its light-mode greys, so the ground is always light: the tinted
 // paper becomes the desktop, the white windows sit on it, and each part takes
 // one hue's contrast tiers.
+const params = new URLSearchParams(window.location.search);
+
 const cusp = {
+  /** 'cusp' builds a cusphanger palette; 'devtools' uses the DevTools box-model overlay colours. `?palette=` overrides. */
+  palette: (params.get('palette') ?? 'cusp') as 'cusp' | 'devtools',
   /** Foreground hues on the ring; parts cycle through them. */
   count: 4,
   /** Which tier fills a part: 'mid' (≈4.5:1, vivid) or 'low' (≈1.6:1, wash). `?fill=` overrides. */
-  fill: (new URLSearchParams(window.location.search).get('fill') ?? 'low') as 'mid' | 'low',
+  fill: (params.get('fill') ?? 'low') as 'mid' | 'low',
   /** 'cusp' colours the window chrome from the palette too; 'plain' keeps the radix greys. `?chrome=` overrides. */
-  chrome: (new URLSearchParams(window.location.search).get('chrome') ?? 'cusp') as 'cusp' | 'plain',
+  chrome: (params.get('chrome') ?? 'cusp') as 'cusp' | 'plain',
 };
 
 // To do:
@@ -96,9 +101,14 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
   const windows = domains.filter((d) => !isIsland(d));
 
   // Drawn after the layout so a `?seed=` gives the same windows as sketch-distort.
-  const palette = cuspPalette({ ground: 'light', count: cusp.count });
-  applyCuspColors(palette);
-  logColors(palette.colors);
+  if (cusp.palette === 'devtools') {
+    applyDevtoolsColors();
+    logColors(devtools);
+  } else {
+    const palette = cuspPalette({ ground: 'light', count: cusp.count });
+    applyCuspColors(palette);
+    logColors(palette.colors);
+  }
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
     context.fillStyle = colors.background;
@@ -215,4 +225,23 @@ function applyCuspChrome(p: CuspPalette): void {
   colors.vector.fg = p.tiers.high[k].css;
   colors.vector.connector = p.tiers.mid[k].css;
   colors.shadow = withAlpha(p.tiers.high[k].css, 0.18);
+}
+
+// Parts take the box-model colours translucent, as DevTools paints them over a
+// page (content, padding, border, margin), with a solid edge. The chrome stays
+// plain: the three buttons become margin, border and padding (a softened
+// red–amber–green) and the vector handles take the content blue.
+function applyDevtoolsColors(): void {
+  const alpha = [0.66, 0.55, 0.66, 0.66];
+  colors.parts = devtools.map((hex, i) => {
+    const fill = hexWithAlpha(hex, alpha[i]);
+    return { base: [fill, fill, fill], border: hex, accent: hex };
+  });
+  colors.window.buttons = [devtools[3], devtools[2], devtools[1]];
+  colors.vector.fg = devtools[0];
+}
+
+function hexWithAlpha(hex: string, a: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }

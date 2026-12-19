@@ -98,3 +98,12 @@ export const pico8 = [
   '#FF77A8', // 14 pink
   '#FFCCAA', // 15 light-peach
 ];
+
+// Chrome DevTools' box-model inspect overlay, as solid colours. DevTools
+// paints them translucent (content .66, padding .55, border .66, margin .66).
+export const devtools = [
+  '#6fa8dc', // content
+  '#93c47d', // padding
+  '#ffe599', // border
+  '#f6b26b', // margin
+];
