@@ -128,11 +128,21 @@ function saveArchive(archive: Archive): void {
   writeFileSync(ARCHIVE_JSON, JSON.stringify(archive, null, 2) + '\n');
 }
 
+// How long cloud-render waits for a sketch to finish setup. Its own default
+// (15 s) suits an interactive render; the archive also meets sketches that grow
+// for their whole warm-up budget before the first frame (differential-growth/
+// paros caps at 30 s). It is only a ceiling: a fast sketch is exported the
+// moment it is ready. An explicit CLOUD_RENDER_READY_MS still wins.
+const ARCHIVE_READY_MS = 60_000;
+
 function renderSketch(sketchId: string): string {
   const beforeMs = Date.now() - 1000;
   const result = spawnSync('npx', ['tsx', 'scripts/cloud-render.ts', sketchId], {
     cwd: PROJECT_ROOT,
-    env: process.env,
+    env: {
+      ...process.env,
+      CLOUD_RENDER_READY_MS: process.env.CLOUD_RENDER_READY_MS ?? String(ARCHIVE_READY_MS),
+    },
     encoding: 'utf8',
   });
   if (result.status !== 0) {
