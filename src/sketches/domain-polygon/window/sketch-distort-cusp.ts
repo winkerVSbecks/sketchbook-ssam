@@ -39,6 +39,8 @@ const cusp = {
    * wireframes, 'titlebar' paints the smallest piece's window bar; 'none'
    * leaves it out. `?neon=` overrides.
    */
+  /** Most neon hues in one piece; with 'mixed', pieces alternate between them. */
+  neonColors: 2,
   neon: (params.get('neon') ?? 'mixed') as 'none' | 'all' | 'mixed' | 'piece' | 'outline' | 'titlebar',
 };
 
@@ -163,7 +165,7 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
     // render islands with vector network aesthetic
     function pieceColor(id: number, idx: number): PartColor {
       if (cusp.neon === 'all') return neonParts[0];
-      if (cusp.neon === 'mixed') return neonParts[idx % neonParts.length];
+      if (cusp.neon === 'mixed') return neonParts[idx % Math.min(cusp.neonColors, neonParts.length)];
       if (cusp.neon === 'piece' && id === neonDomain) return neonParts[0];
       return colors.parts[idx % colors.parts.length];
     }
