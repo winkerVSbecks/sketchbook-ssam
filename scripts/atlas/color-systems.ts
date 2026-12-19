@@ -13,6 +13,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import Random from 'canvas-sketch-util/random';
 
+// Must stay above the src/colors imports: seeds their module-load draws.
+import './seed-random.ts';
 import { randomPalette } from '../../src/colors/index.ts';
 import * as radix from '../../src/colors/radix.ts';
 import { createPalette as rybPalette } from '../../src/colors/rybitten.ts';
