@@ -10,7 +10,8 @@
  * options gets an `export` folder: frames a second and size. One with formats gets a
  * `format` choice under `animate`: the widescreen checkbox shows only in the formats
  * that have bars, and the export folder's size is labelled in the format's pixels. One
- * with a trailer gets a `trailer` checkbox at the top of the camera folder. It is a
+ * with a trailer gets a `trailer` checkbox at the top of the camera folder, and
+ * under it, while it is on, a `pace` choice if the trailer has paces. It is a
  * page element over the canvas, so no export shows it.
  */
 import Random from 'canvas-sketch-util/random';
@@ -45,11 +46,14 @@ interface PanelConfig {
   trailer?: TrailerControl;
 }
 
-/** Trailer mode: a seamless loop with the title on. */
+/** Trailer mode: a 10 s loop with the title on. */
 interface TrailerControl {
-  /** The checkbox writes to this object. */
-  params: { trailer: boolean };
+  /** The checkbox, and the pace choice, write to this object. */
+  params: { trailer: boolean; pace?: string };
+  /** The choices of pace; left out, there is no pace choice. */
+  paces?: string[];
   onChange: () => void;
+  onPace?: () => void;
 }
 
 /** The frame the picture is shown in, and what changes with it. */
@@ -273,10 +277,27 @@ export function createPanel({
     const onChange = () => {
       if (!refreshing) camera.onChange();
     };
+    let showPace = () => {};
     if (trailer) {
-      folder.addBinding(trailer.params, 'trailer', { label: 'trailer' }).on('change', () => {
+      const { params: trailerParams, paces } = trailer;
+      folder.addBinding(trailerParams, 'trailer', { label: 'trailer' }).on('change', () => {
+        showPace();
         if (!refreshing) trailer.onChange();
       });
+      const paceField =
+        paces && trailerParams.pace !== undefined
+          ? folder.addBinding(trailerParams, 'pace', {
+              label: 'pace',
+              options: Object.fromEntries(paces.map((p) => [p, p])),
+            })
+          : undefined;
+      paceField?.on('change', () => {
+        if (!refreshing) trailer.onPace?.();
+      });
+      showPace = () => {
+        if (paceField) paceField.hidden = !trailerParams.trailer;
+      };
+      showPace();
     }
     const driftField = folder.addBinding(drift, 'drift', { label: 'drift' });
     driftField.on('change', onChange);
@@ -325,6 +346,7 @@ export function createPanel({
       refresh(driftField);
       refresh(moveField);
       showZoomAmount();
+      showPace();
     };
     folder
       .addBinding(drift, 'loopSeconds', {

@@ -213,6 +213,7 @@ import {
   slowClock,
   slowPictures,
   slowView,
+  TRAILER_PACES,
   TRAILER_SECONDS,
   TRAILER_TILT,
   trailerFlight,
@@ -1128,7 +1129,7 @@ export const sketch = (props: SketchProps) => {
       sizeLabel: (format, size) => sizeLabel(format as Format, size),
       onChange: onFormat,
     },
-    trailer: { params: trailer, onChange: onTrailer },
+    trailer: { params: trailer, paces: TRAILER_PACES, onChange: onTrailer, onPace: redraw },
   });
 
   const detachGestures = attachGestures(canvas, {
