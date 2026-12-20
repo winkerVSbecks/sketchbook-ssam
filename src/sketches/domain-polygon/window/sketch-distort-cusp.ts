@@ -103,6 +103,15 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
   const pane = new Pane({ title: 'sketch-distort-cusp' }) as any;
   if (pane.containerElem_) pane.containerElem_.style.zIndex = '1';
   pane.addBinding(cusp, 'colour', { options: { 'neon monochrome': 'neon', cusp: 'cusp' } });
+  pane.addBinding({ seed: String(Random.getSeed()) }, 'seed', { readonly: true });
+  // The seed drives the grid size, layout and palette, all drawn at load, so a
+  // new one means a reload; it goes in the URL so a good draw can be revisited.
+  pane.addButton({ title: 'Regenerate seed' }).on('click', () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('seed', String(Random.getRandomSeed()));
+    url.searchParams.set('colour', cusp.colour);
+    window.location.assign(url);
+  });
   wrap.unload = () => pane.dispose();
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
