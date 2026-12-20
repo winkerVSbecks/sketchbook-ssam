@@ -2,6 +2,7 @@ import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import eases from 'eases';
+import { Pane } from 'tweakpane';
 import { drawPath } from '@daeinc/draw';
 import {
   generateDomainSystem,
@@ -33,27 +34,13 @@ const cusp = {
   /** 'cusp' colours the window chrome from the palette too; 'plain' keeps the radix greys. `?chrome=` overrides. */
   chrome: (params.get('chrome') ?? 'cusp') as 'cusp' | 'plain',
   /**
-   * Neon: hues at their P3 cusp (the most chroma the gamut allows). 'all'
-   * fills every piece in one neon, 'mixed' gives each piece its own neon hue,
-   * 'piece' fills only the smallest piece, 'outline' draws the off-window
-   * wireframes, 'titlebar' paints the smallest piece's window bar; 'none'
-   * leaves it out. `?neon=` overrides.
+   * How the polygon is coloured: 'neon' fills every piece with the window
+   * chrome's hue at its P3 peak (the most chroma the gamut allows); 'cusp'
+   * gives each piece its own hue's `fill` tier. Toggled in the pane; `?colour=`
+   * sets the starting mode.
    */
-  /**
-   * How neon hues relate to the ground's hue: 'classic' picks from the fixed
-   * neon hues, farthest first; 'complement' is the exact complement (h + 180)
-   * then the ground's own hue; 'split' is h + 150 and h + 210; 'mono' fills
-   * every piece with the window chrome's own hue at its P3 peak.
-   * `?neonHue=` overrides.
-   */
-  neonHue: (params.get('neonHue') ?? 'classic') as 'classic' | 'complement' | 'split' | 'mono',
-  /** Most neon hues in one piece; with 'mixed', pieces alternate between them. */
-  neonColors: 2,
-  neon: (params.get('neon') ?? 'mixed') as 'none' | 'all' | 'mixed' | 'piece' | 'outline' | 'titlebar',
+  colour: (params.get('colour') ?? 'neon') as 'neon' | 'cusp',
 };
-
-/** Classic neon hues (pink, orange, yellow, green, cyan); the one farthest from the ground's hue is used. */
-const neonHues = [350, 50, 105, 145, 200];
 
 /**
  * Keeps the windows sparse. Grids come from this list (the shared config's
@@ -109,15 +96,14 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
 
   const palette = cuspPalette({ ground: 'light', count: cusp.count });
   applyCuspColors(palette);
-  const neons = neonsFor(palette.bg.color.h, palette.hues[palette.baseIndex === -1 ? 0 : palette.baseIndex]);
-  const neon = neons[0];
-  const neonParts = neons.map<PartColor>((n) => ({
-    base: [n.fill, n.fill, n.fill],
-    border: n.edge,
-    accent: n.fill,
-  }));
-  const neonDomain = smallestPieceDomain(domains, relativePolygon);
-  logColors([...palette.colors, ...neons.map((n) => n.fill)]);
+  const neon = neonAt(palette.hues[palette.baseIndex === -1 ? 0 : palette.baseIndex]);
+  const neonPart: PartColor = { base: [neon.fill, neon.fill, neon.fill], border: neon.edge, accent: neon.fill };
+  logColors([...palette.colors, neon.fill]);
+
+  const pane = new Pane({ title: 'sketch-distort-cusp' }) as any;
+  if (pane.containerElem_) pane.containerElem_.style.zIndex = '1';
+  pane.addBinding(cusp, 'colour', { options: { 'neon monochrome': 'neon', cusp: 'cusp' } });
+  wrap.unload = () => pane.dispose();
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
     context.fillStyle = colors.background;
@@ -159,31 +145,22 @@ export const sketch = ({ wrap, context, width, height }: SketchProps) => {
     // three circular buttons and shadow
     windows.forEach((d) => {
       const { x, y, width, height } = d.scale(currentGrid, nextGrid, t);
-      const topbar = colors.window.topbar;
-      if (cusp.neon === 'titlebar' && d.id === neonDomain) colors.window.topbar = [neon.fill, neon.fill];
       drawWindow(context, x, y, width, height, d.debug);
-      colors.window.topbar = topbar;
     });
 
     // render solid parts with button style aesthetic
     solidParts.forEach((part, idx) => {
-      drawPart(context, part.area, pieceColor(part.domain.id, idx));
+      drawPart(
+        context,
+        part.area,
+        cusp.colour === 'neon' ? neonPart : colors.parts[idx % colors.parts.length]
+      );
     });
 
     // render islands with vector network aesthetic
-    function pieceColor(id: number, idx: number): PartColor {
-      if (cusp.neon === 'all') return neonParts[0];
-      if (cusp.neon === 'mixed') return neonParts[idx % Math.min(cusp.neonColors, neonParts.length)];
-      if (cusp.neon === 'piece' && id === neonDomain) return neonParts[0];
-      return colors.parts[idx % colors.parts.length];
-    }
-
-    const connector = colors.vector.connector;
-    if (cusp.neon === 'outline') colors.vector.connector = neon.fill;
     islands.forEach((part) => {
-      drawVectorNetwork(context, part, cusp.neon === 'outline' ? neon.fill : colors.vector.fg);
+      drawVectorNetwork(context, part /* { ...part, area: scaledArea } */);
     });
-    colors.vector.connector = connector;
 
     if (config.debug) {
       context.fillStyle = 'red';
@@ -325,59 +302,10 @@ function fits(windows: Domain[], g: number[][]): boolean {
 
 type PartColor = (typeof colors.parts)[number];
 
-// The neons: by default the fixed neon hues ordered from farthest to nearest
-// the ground's hue round the wheel, dropping any within 60° of it; or exact
-// complements of the ground (see `cusp.neonHue`). Each sits at the lightness
-// where its P3 chroma peaks. The edge is the same hue a step darker so a piece keeps
-// its outline.
-function neonsFor(groundHue: number, chromeHue: number): { fill: string; edge: string }[] {
-  const gap = (h: number): number => Math.abs((((h - groundHue) % 360) + 540) % 360 - 180);
+// A hue at the lightness where its P3 chroma peaks, with an edge a step darker
+// so a piece keeps its outline.
+function neonAt(h: number): { fill: string; edge: string } {
   const lut = lutFor('p3');
-  if (cusp.neonHue === 'mono') {
-    const { fill, edge } = neonAt(chromeHue, lut);
-    return [{ fill, edge }];
-  }
-  const wrap = (h: number): number => ((h % 360) + 360) % 360;
-  const hues =
-    cusp.neonHue === 'complement'
-      ? [wrap(groundHue + 180), wrap(groundHue)]
-      : cusp.neonHue === 'split'
-        ? [wrap(groundHue + 150), wrap(groundHue + 210)]
-        : [...neonHues].sort((a, b) => gap(b) - gap(a)).filter((h, i) => i === 0 || gap(h) >= 60);
-  return hues.map((h) => {
-      let l = 0.5;
-      for (let li = 0.5; li <= 0.97; li += 0.01) {
-        if (maxChromaAt(h, li, lut) > maxChromaAt(h, l, lut)) l = li;
-      }
-      return {
-        fill: toCss({ mode: 'oklch', l, c: maxChromaAt(h, l, lut), h }),
-        edge: toCss({ mode: 'oklch', l: l - 0.15, c: maxChromaAt(h, l - 0.15, lut), h }),
-      };
-    });
-}
-
-// The window holding the smallest piece on the undistorted grid; which window
-// holds which piece never changes over the loop, so neither does this.
-function smallestPieceDomain(
-  domains: Domain[],
-  relativePolygon: ReturnType<typeof generateDomainSystem>['relativePolygon']
-): number {
-  const polygon = relativePolygonToPolygon(relativePolygon, baseGrid, baseGrid, 0);
-  const atBase = domains.map((d) => {
-    const { rect, rectWithInset } = d.scale(baseGrid, baseGrid, 0);
-    return { ...d, rect, rectWithInset };
-  });
-  const area = (ring: Point[]): number =>
-    Math.abs(ring.reduce((sum, [x0, y0], i) => {
-      const [x1, y1] = ring[(i + 1) % ring.length];
-      return sum + x0 * y1 - x1 * y0;
-    }, 0)) / 2;
-  const pieces = polygonToParts(atBase, polygon).filter((p) => p.area.length > 2 && !p.island);
-  return pieces.reduce((min, p) => (area(p.area) < area(min.area) ? p : min), pieces[0])?.domain.id ?? -1;
-}
-
-// A hue at the lightness where its P3 chroma peaks, with an edge a step darker.
-function neonAt(h: number, lut: ReturnType<typeof lutFor>): { fill: string; edge: string; l: number } {
   let l = 0.5;
   for (let li = 0.5; li <= 0.97; li += 0.01) {
     if (maxChromaAt(h, li, lut) > maxChromaAt(h, l, lut)) l = li;
@@ -385,6 +313,5 @@ function neonAt(h: number, lut: ReturnType<typeof lutFor>): { fill: string; edge
   return {
     fill: toCss({ mode: 'oklch', l, c: maxChromaAt(h, l, lut), h }),
     edge: toCss({ mode: 'oklch', l: l - 0.15, c: maxChromaAt(h, l - 0.15, lut), h }),
-    l,
   };
 }
