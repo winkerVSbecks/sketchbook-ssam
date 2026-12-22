@@ -27,6 +27,17 @@ anything going out that they haven't seen.
 2. Daily drafts in Typefully: no batches, but a daily chore and a poorer record of why they said no.
 3. Fully automatic: no effort, but about one post in four would be one they dislike.
 
+## Revision, 2026-12-22: MCP only
+
+Varun chose the Typefully MCP over an API key. This replaces what the design below says about
+history, sending, access and safety:
+
+- No script talks to Typefully. Claude reads and schedules through the MCP, following the
+  `queue-posts` skill, after a yes to the exact list. There is no button on `/posts`.
+- The account and platform limits are now rules in that skill, not an allowlist in code.
+- Past posts are checked only when made within 7 days of an approved render, because reading all of
+  them takes over 1,000 calls. A render first posted later than that could be posted again.
+
 ## Design
 
 1. **History.** `npm run social -- history` reads published and scheduled posts and stores their

@@ -1,5 +1,5 @@
 /**
- * Node smoke test for the social post queue (picking rules, Typefully client, marks, queue).
+ * Node smoke test for the social post queue (picking rules, history, marks, queue, media).
  * Never touches the network. Run: `npx tsx scripts/social-smoke.ts`.
  */
 import assert from 'node:assert/strict';
@@ -27,17 +27,7 @@ import {
 } from '../archive-app/src/review/server/post-marks.ts';
 import { checkBatch, pickCandidates, unmarked } from './social/batch.ts';
 import { contactSheets, prepare, probe } from './social/media.ts';
-import {
-  emptyHistory,
-  planQueue,
-  postedStems,
-  sendQueue,
-  syncHistory,
-  type History,
-  type QueueDeps,
-  type QueueEntry,
-} from './social/run.ts';
-import { makeTypefully, type DraftSummary, type Typefully } from './social/typefully.ts';
+import { parseLookups, planQueue, postedStems, postsNear, readPages } from './social/queue.ts';
 
 let passed = 0;
 async function test(name: string, fn: () => void | Promise<void>): Promise<void> {
@@ -136,204 +126,45 @@ await test('noons start tomorrow, skip taken days and survive DST', () => {
   assert.equal(torontoDay(new Date('2027-01-01T04:59:00Z')), '2026-12-31');
 });
 
-/* ---------- Typefully client ---------- */
-
-type Call = { method: string; url: string; init: RequestInit; body: any };
-type Reply = { status?: number; json?: unknown; headers?: Record<string, string> };
-
-/** A fake `fetch`: `route` answers each request; every request is recorded. */
-function fakeFetch(route: (call: Call) => Reply) {
-  const calls: Call[] = [];
-  const fn = (async (input: string | URL | Request, init: RequestInit = {}) => {
-    const call: Call = {
-      method: init.method ?? 'GET',
-      url: String(input),
-      init,
-      body: typeof init.body === 'string' ? JSON.parse(init.body) : init.body,
-    };
-    calls.push(call);
-    const { status = 200, json = {}, headers } = route(call);
-    return new Response(status === 204 ? null : JSON.stringify(json), { status, headers });
-  }) as typeof fetch;
-  return { fn, calls };
-}
-
-const ACCOUNT = {
-  id: 101486,
-  username: 'winkerVSbecks',
-  platforms: {
-    x: { username: 'winkerVSbecks' },
-    bluesky: { username: 'varun.ca' },
-    threads: { username: 'vvvrnv' },
-    linkedin: { username: 'varunvachhar' },
-  } as Record<string, { username: string } | null>,
-};
-
-await test('schedule targets only the three allowed platforms', async () => {
-  const { fn, calls } = fakeFetch(() => ({ status: 201, json: { id: 7 } }));
-  const id = await makeTypefully('k', fn).schedule(
-    'm1',
-    '2026.12.20-09.06.43.mp4',
-    '2027-01-02T17:00:00.000Z',
-  );
-  assert.equal(id, 7);
-  assert.equal(calls[0].url, 'https://api.typefully.com/v2/social-sets/101486/drafts');
-  const { platforms, publish_at, draft_title } = calls[0].body;
-  const enabled = Object.keys(platforms).filter((k) => platforms[k].enabled);
-  assert.deepEqual(enabled.sort(), ['bluesky', 'threads', 'x']);
-  for (const k of enabled) assert.deepEqual(platforms[k].posts, [{ text: '', media_ids: ['m1'] }]);
-  for (const k of ['linkedin', 'mastodon', 'substack']) {
-    assert.deepEqual(platforms[k], { enabled: false });
-  }
-  assert.equal(publish_at, '2027-01-02T17:00:00.000Z');
-  assert.equal(draft_title, '2026.12.20-09.06.43.mp4');
-});
-
-await test('assertAccount accepts the right account and rejects any mismatch', async () => {
-  const check = (account: unknown) =>
-    makeTypefully('k', fakeFetch(() => ({ json: account })).fn).assertAccount();
-  await check(ACCOUNT);
-  const withPlatform = (k: string, v: { username: string } | null) => ({
-    ...ACCOUNT,
-    platforms: { ...ACCOUNT.platforms, [k]: v },
-  });
-  await assert.rejects(check({ ...ACCOUNT, id: 172703 }), /101486/);
-  await assert.rejects(check({ ...ACCOUNT, username: 'chromaticcom' }), /winkerVSbecks/);
-  await assert.rejects(check(withPlatform('x', { username: 'storybookjs' })), /x.*winkerVSbecks/);
-  await assert.rejects(check(withPlatform('bluesky', { username: 'nope' })), /varun\.ca/);
-  await assert.rejects(check(withPlatform('threads', { username: 'nope' })), /vvvrnv/);
-  await assert.rejects(check(withPlatform('threads', null)), /vvvrnv/);
-});
-
 const tmp = mkdtempSync(join(tmpdir(), 'social-smoke-'));
 process.on('exit', () => rmSync(tmp, { recursive: true, force: true }));
 
-await test('upload PUTs raw bytes without headers and waits for ready', async () => {
-  const file = join(tmp, 'a.png');
-  writeFileSync(file, 'bytes');
-  let polls = 0;
-  const { fn, calls } = fakeFetch((c) => {
-    if (c.url.endsWith('/media/upload')) {
-      return { json: { media_id: 'm1', upload_url: 'https://s3.test/put' } };
-    }
-    if (c.method === 'PUT') return { status: 204 };
-    return { json: { file_name: 'a.png', status: ++polls < 3 ? 'processing' : 'ready' } };
+/* ---------- history ---------- */
+
+const page = (results: object[]) =>
+  JSON.stringify({
+    results: results.map((r) => ({ social_set_id: 101486, status: 'published', ...r })),
   });
-  assert.equal(await makeTypefully('k', fn, async () => {}).upload(file, 'a.png', 'Alt'), 'm1');
-  assert.deepEqual(calls[0].body, { file_name: 'a.png', alt_text: 'Alt' });
-  const put = calls.find((c) => c.method === 'PUT');
-  assert.equal(put?.url, 'https://s3.test/put');
-  assert.equal(put?.init.headers, undefined);
-  assert.equal(Buffer.from(put?.body).toString(), 'bytes');
-  assert.equal(polls, 3);
+
+await test('past posts come from saved pages, and never from another account', () => {
+  const saved = page([{ id: 7, preview: '🎥', updated_at: '2026-01-04T20:00:00Z' }]);
+  assert.deepEqual(readPages([saved, saved]), [
+    { id: 7, preview: '🎥', updatedAt: '2026-01-04T20:00:00Z' },
+  ]);
+  assert.deepEqual(readPages([page([{ id: 8, status: 'draft' }])]), []);
+  assert.throws(() => readPages([page([{ id: 9, social_set_id: 172703 }])]), /172703/);
 });
 
-await test('upload reports why Typefully refused a file', async () => {
-  const file = join(tmp, 'a.png');
-  const { fn } = fakeFetch((c) => {
-    if (c.url.endsWith('/media/upload')) {
-      return { json: { media_id: 'm1', upload_url: 'https://s3.test/put' } };
-    }
-    if (c.method === 'PUT') return {};
-    return { json: { file_name: 'a.png', status: 'failed', error_reason: 'too long' } };
-  });
-  await assert.rejects(
-    makeTypefully('k', fn, async () => {}).upload(file, 'a.png', ''),
-    /too long/,
-  );
+await test('posts to check are unread ones made up to 7 days after a render of that kind', () => {
+  const at = (id: number, preview: string, updatedAt: string) => ({ id, preview, updatedAt });
+  const posts = [
+    at(1, '🌄', '2026-01-01T09:00:00Z'), // before the render
+    at(2, '🌄', '2026-01-01T15:30:00Z'), // half an hour after it, Toronto time
+    at(3, '🎥', '2026-01-02T15:30:00Z'), // a video cannot be a still
+    at(4, 'Some text', '2026-01-08T14:00:00Z'),
+    at(5, '🌄', '2026-01-09T14:00:00Z'), // too late
+    at(6, '🌄', '2026-01-02T15:30:00Z'), // already read
+  ];
+  assert.deepEqual(postsNear(posts, [a], new Set(['6'])), [2, 4]);
+  assert.deepEqual(postsNear(posts, ['Frame 1.png'], new Set()), []);
 });
 
-await test('a 429 waits for the exhausted limit and retries', async () => {
-  const waits: number[] = [];
-  let n = 0;
-  const { fn, calls } = fakeFetch(() =>
-    n++ === 0
-      ? {
-          status: 429,
-          headers: {
-            'X-RateLimit-User-Remaining': '5',
-            'X-RateLimit-User-Reset': '900',
-            'X-RateLimit-SocialSet-Remaining': '0',
-            'X-RateLimit-SocialSet-Reset': '30',
-          },
-        }
-      : { json: { file_name: 'a.png', status: 'ready' } },
-  );
-  await makeTypefully('k', fn, async (ms) => void waits.push(ms)).mediaInfo('m1');
-  assert.equal(calls.length, 2);
-  assert.deepEqual(waits, [30_000]);
-});
-
-await test('a failed schedule is not retried, and its error never shows the key', async () => {
-  const { fn, calls } = fakeFetch(() => ({ status: 500, json: { error: { message: 'boom' } } }));
-  await assert.rejects(
-    makeTypefully('sekrit', fn, async () => {}).schedule('m1', 't', '2027-01-02T17:00:00.000Z'),
-    (err: Error) => /500.*boom/.test(err.message) && !err.message.includes('sekrit'),
-  );
-  assert.equal(calls.length, 1);
-});
-
-await test('listDrafts reads every page', async () => {
-  const all = Array.from({ length: 53 }, (_, i) => ({
-    id: i,
-    draft_title: null,
-    status: 'published',
-    scheduled_date: null,
-  }));
-  const { fn, calls } = fakeFetch((c) => {
-    const q = new URL(c.url).searchParams;
-    const at = Number(q.get('offset'));
-    return { json: { results: all.slice(at, at + Number(q.get('limit'))), count: all.length } };
-  });
-  const got = await makeTypefully('k', fn).listDrafts('published');
-  assert.deepEqual(
-    got.map((x) => x.id),
-    all.map((x) => x.id),
-  );
-  assert.equal(calls.length, 2);
-});
-
-/** Published draft n holds media `m<n>` named `f<n>.png`; 'boom' makes that draft unreadable. */
-function historyApi(published: number[], scheduled: number[] = [], broken = -1) {
-  return fakeFetch((c) => {
-    const url = new URL(c.url);
-    const status = url.searchParams.get('status');
-    if (status) {
-      const ids = status === 'published' ? published : status === 'scheduled' ? scheduled : [];
-      const results = ids.map((id) => ({ id, draft_title: null, status, scheduled_date: null }));
-      return { json: { results, count: ids.length } };
-    }
-    const media = /\/media\/m(\d+)$/.exec(url.pathname);
-    if (media) return { json: { file_name: `f${media[1]}.png`, status: 'ready' } };
-    const id = Number(url.pathname.split('/').at(-1));
-    if (id === broken) return { status: 500, json: { error: { message: 'boom' } } };
-    const posts = [{ text: '', media_ids: [`m${id}`] }];
-    return {
-      json: { id, platforms: { x: { enabled: true, posts }, threads: { enabled: true, posts } } },
-    };
-  });
-}
-
-await test('history is incremental and re-reads what is still scheduled', async () => {
-  const first = historyApi([1, 2], [9]);
-  const h = await syncHistory(makeTypefully('k', first.fn), emptyHistory(), () => {});
-  assert.deepEqual(h, { drafts: { 1: ['f1.png'], 2: ['f2.png'] }, pending: { 9: ['f9.png'] } });
-  assert.deepEqual([...postedStems(h)].sort(), ['f1', 'f2', 'f9']);
-
-  const second = historyApi([1, 2, 9]);
-  const h2 = await syncHistory(makeTypefully('k', second.fn), h, () => {});
-  assert.deepEqual(h2, { drafts: { ...h.drafts, 9: ['f9.png'] }, pending: {} });
-  assert.equal(second.calls.filter((c) => !c.url.includes('status=')).length, 2);
-});
-
-await test('an interrupted history keeps what it already read', async () => {
-  let saved: History = emptyHistory();
-  const { fn } = historyApi([1, 2], [], 2);
-  await assert.rejects(
-    syncHistory(makeTypefully('k', fn), emptyHistory(), (h) => (saved = structuredClone(h))),
-    /boom/,
-  );
-  assert.deepEqual(saved.drafts, { 1: ['f1.png'] });
+await test('looked-up filenames become history, and a gap in them is refused', () => {
+  const history = parseLookups(`7 ${a}\n7 ${b}\n8 NONE\n\n9 Frame 1.png\n`);
+  assert.deepEqual(history, { 7: [a, b], 8: [], 9: ['Frame 1.png'] });
+  assert.deepEqual([...postedStems(history)], [a, b, 'Frame 1.png'].map(stemOf));
+  assert.throws(() => parseLookups(`7 ${a}\n8 ERROR`), /8 ERROR/);
+  assert.throws(() => parseLookups('not a line'), /not a line/);
 });
 
 /* ---------- marks ---------- */
@@ -386,151 +217,14 @@ await test('approved means marked post, in marking order, and not in a rejected 
 const NOW = new Date('2027-01-10T15:00:00Z');
 const noon = (day: number) => `2027-01-${day}T17:00:00.000Z`;
 
-await test('one a day, skipping taken days, posted and already queued renders', () => {
-  const queue: QueueEntry[] = [
-    { name: b, state: 'scheduled', mediaId: 'm', draftId: 1 },
-    { name: c, state: 'uploaded', mediaId: 'm' },
-  ];
+await test('one a day, skipping taken days, posted and already sent renders', () => {
+  const sent = [{ name: b, draftId: 1, publishAt: noon(11) }];
   assert.deepEqual(
-    planQueue([a, b, c, d], new Set([stemOf(a)]), queue, new Set(['2027-01-12']), NOW),
+    planQueue([a, b, c, d], new Set([stemOf(a)]), sent, new Set(['2027-01-12']), NOW),
     [
-      { name: c, publishAt: noon(11) },
-      { name: d, publishAt: noon(13) },
+      { name: c, publishAt: noon(13) },
+      { name: d, publishAt: noon(14) },
     ],
-  );
-});
-
-/** An in-memory Typefully. `failAfterCreate` throws once after a draft was really created. */
-function fakeTypefully(drafts: DraftSummary[] = [], failAfterCreate = false) {
-  const uploads: string[] = [];
-  let wrongAccount = false;
-  const api: Typefully = {
-    assertAccount: async () => {
-      if (wrongAccount) throw new Error('Wrong Typefully account');
-    },
-    listDrafts: async (status) => drafts.filter((x) => x.status === status),
-    draftMedia: async () => [],
-    mediaInfo: async () => ({ fileName: '', status: 'ready', error: null }),
-    upload: async (_path, fileName, alt) => {
-      uploads.push(`${fileName}|${alt}`);
-      return `m-${fileName}`;
-    },
-    schedule: async (_media, title, publishAt) => {
-      const id = 100 + drafts.length;
-      drafts.push({ id, title, status: 'scheduled', scheduledDate: publishAt });
-      if (failAfterCreate) {
-        failAfterCreate = false;
-        throw new Error('socket hang up');
-      }
-      return id;
-    },
-  };
-  return { api, drafts, uploads, useWrongAccount: () => (wrongAccount = true) };
-}
-
-function queueDeps(api: Typefully, over: Partial<QueueDeps> = {}) {
-  const saved: { queue: QueueEntry[] } = { queue: [] };
-  const logs: string[] = [];
-  const deps: QueueDeps = {
-    api,
-    prepare: async (name) => ({ path: name, fileName: name }),
-    exists: () => true,
-    save: (q) => (saved.queue = structuredClone(q)),
-    now: NOW,
-    log: (line) => logs.push(line),
-    ...over,
-  };
-  return { deps, saved, logs };
-}
-
-await test('sending uploads with alt text and schedules one a day', async () => {
-  const taken = { id: 1, title: 'other', status: 'planned', scheduledDate: noon(11) };
-  const fake = fakeTypefully([taken]);
-  const { deps, saved } = queueDeps(fake.api);
-  await sendQueue(deps, [a, d], new Set(), [], { [a]: 'Alt A' });
-  assert.deepEqual(fake.uploads, [`${a}|Alt A`, `${d}|`]);
-  assert.deepEqual(
-    fake.drafts.slice(1).map((x) => [x.title, x.scheduledDate]),
-    [
-      [a, noon(12)],
-      [d, noon(13)],
-    ],
-  );
-  assert.deepEqual(
-    saved.queue.map((q) => [q.name, q.state, q.draftId]),
-    [
-      [a, 'scheduled', 101],
-      [d, 'scheduled', 102],
-    ],
-  );
-});
-
-await test('the wrong account stops everything before an upload', async () => {
-  const fake = fakeTypefully();
-  fake.useWrongAccount();
-  const { deps } = queueDeps(fake.api);
-  await assert.rejects(sendQueue(deps, [a], new Set(), [], {}), /Wrong Typefully account/);
-  assert.deepEqual([fake.uploads.length, fake.drafts.length], [0, 0]);
-});
-
-await test('a crash after the draft was created does not post twice', async () => {
-  const fake = fakeTypefully([], true);
-  const { deps, saved } = queueDeps(fake.api);
-  await assert.rejects(sendQueue(deps, [a, d], new Set(), [], {}), /socket hang up/);
-  assert.deepEqual(
-    saved.queue.map((q) => q.state),
-    ['scheduling'],
-  );
-  await sendQueue(deps, [a, d], new Set(), saved.queue, {});
-  assert.deepEqual(
-    fake.drafts.map((x) => x.title),
-    [a, d],
-  );
-  assert.deepEqual(
-    saved.queue.map((q) => [q.state, q.draftId]),
-    [
-      ['scheduled', 100],
-      ['scheduled', 101],
-    ],
-  );
-});
-
-await test('a crash before the draft was created reuses the upload', async () => {
-  const fake = fakeTypefully();
-  const { deps, saved } = queueDeps(fake.api);
-  const stored: QueueEntry[] = [
-    { name: a, state: 'scheduling', mediaId: 'm-old', publishAt: '2027-01-02T17:00:00.000Z' },
-  ];
-  await sendQueue(deps, [a], new Set(), stored, {});
-  assert.equal(fake.uploads.length, 0);
-  assert.equal(fake.drafts[0].scheduledDate, noon(11));
-  assert.equal(saved.queue[0].state, 'scheduled');
-});
-
-await test('a missing or unusable file is named and skipped without losing a day', async () => {
-  const fake = fakeTypefully();
-  const { deps, logs } = queueDeps(fake.api, {
-    exists: (name) => name !== a,
-    prepare: async (name) => {
-      if (name === b) throw new Error('longer than 180 s');
-      return { path: name, fileName: name };
-    },
-  });
-  await sendQueue(deps, [a, b, d], new Set(), [], {});
-  assert.deepEqual(
-    fake.drafts.map((x) => [x.title, x.scheduledDate]),
-    [[d, noon(11)]],
-  );
-  assert.ok(logs.some((l) => l.includes(a) && l.includes('missing')));
-  assert.ok(logs.some((l) => l.includes(b) && l.includes('180 s')));
-});
-
-await test('a limit of 1 schedules exactly one', async () => {
-  const fake = fakeTypefully();
-  await sendQueue(queueDeps(fake.api).deps, [a, b, d], new Set(), [], {}, 1);
-  assert.deepEqual(
-    fake.drafts.map((x) => x.title),
-    [a],
   );
 });
 

@@ -83,6 +83,7 @@ Follow them instead of reconstructing the steps:
 | `implement-sketch`  | turning an idea into code in an existing sketch                  |
 | `atlas-synthesis`   | the Atlas data is behind the archive: tag, threads, insights     |
 | `pick-posts`        | choosing renders for Varun to review before they are posted      |
+| `queue-posts`       | scheduling the renders Varun approved, through Typefully         |
 
 ## Archive
 
@@ -111,11 +112,10 @@ Follow them instead of reconstructing the steps:
 
 ## Social posts
 
-- **`npm run social -- queue --send` publishes to Varun's public accounts. Never run it unless Varun asks for it in the current conversation.** Without `--send` it only prints the plan.
-- Flow: the `pick-posts` skill saves a batch, Varun marks it at `/posts` on the Light Table, then `queue` schedules what was approved, one a day at noon Toronto.
-- `npm run social -- history` (what was already posted, read-only), `candidates [--count N]` (contact sheets in `output/.review/candidates/`), `batch <file> [--replace]` (save picks), `queue [--send] [--limit N]`.
-- Posts go only to X, Bluesky and Threads on one Typefully account. Both are constants in `scripts/social/typefully.ts`, checked before every send; do not make them configurable.
-- Requires `TYPEFULLY_API_KEY=<key>` in the repo-root `.env`. State lives in `output/.review/` (`posts.json`, `post-marks.json`, `post-alts.json`, `social-history.json`, `social-queue.json`).
+- **Scheduling publishes to Varun's public accounts. Only the `queue-posts` skill does it, through the Typefully MCP, and only after Varun says yes to the exact list in the current conversation.** Only social set `101486` (winkerVSbecks), and only X, Bluesky and Threads. The same login reaches work accounts: never use them.
+- Flow: `pick-posts` saves a batch, Varun marks it at `/posts` on the Light Table, then `queue-posts` schedules what was approved, one a day at noon Toronto.
+- `npm run social -- <command>` never touches the network: `nearby` and `posted` (find repeats), `candidates` and `batch` (pick), `queue` (plan, and convert files with `--prepare`), `sent` (record). Usage is at the top of `scripts/social.ts`.
+- State lives in `output/.review/`: `posts.json`, `post-marks.json`, `post-alts.json`, `social-history.json`, `social-queue.json`, `outbox/`.
 
 ## Atlas (map of the work)
 

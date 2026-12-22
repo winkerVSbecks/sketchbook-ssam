@@ -1,29 +1,31 @@
-import 'dotenv/config';
 /**
- * `npm run social -- <command>`: queue renders from `output/` to Varun's own X, Bluesky and Threads.
+ * `npm run social -- <command>`: choose renders from `output/` to post, and plan when.
  *
- *   history             read which renders were already posted (read-only)
- *   candidates          draw contact sheets of renders worth a look (`--count N`, default 200)
- *   batch <file>        save picks, a JSON list of { name, alt }, for review at /posts;
- *                       `--replace` drops a batch that still has unmarked renders
- *   queue               show what would be posted and when
- *   queue --send        upload and schedule it: this publishes. `--limit N` stops after N posts
+ *   nearby <page>...            ids of past posts that may contain an approved render, from saved
+ *                               Typefully `list_drafts` results
+ *   posted <file>...            record the filenames in past posts, as `<post id> <filename>` lines
+ *   candidates [--count N]      draw contact sheets of renders worth a look (default 200)
+ *   batch <file> [--replace]    save picks, a JSON list of { name, alt }, for review at /posts;
+ *                               `--replace` drops a batch that still has unmarked renders
+ *   queue [--taken D,D]         show what to post and when, skipping days in --taken (YYYY-MM-DD)
+ *         [--limit N]           only the first N
+ *         [--prepare]           also write files ready to upload, and outbox.json, to the outbox
+ *   sent <name> <id> <date>     record a render as scheduled in Typefully
  *
- * State lives in `output/.review/`. See docs/superpowers/specs/2026-12-22-social-post-queue-design.md.
+ * Nothing here publishes: Claude does that through the Typefully MCP (see the `queue-posts` skill).
+ * State lives in `output/.review/`.
  */
 import {
   existsSync,
-  mkdtempSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import * as lockfile from 'proper-lockfile';
 import type { AttributionFile } from '../archive-app/src/review/attribution.ts';
 import {
   approvedNames,
@@ -39,16 +41,14 @@ import { readPostMarks } from '../archive-app/src/review/server/post-marks.ts';
 import { checkBatch, pickCandidates, unmarked, type BatchItem } from './social/batch.ts';
 import { contactSheets, prepare } from './social/media.ts';
 import {
-  daysTaken,
-  emptyHistory,
+  parseLookups,
   planQueue,
   postedStems,
-  sendQueue,
-  syncHistory,
+  postsNear,
+  readPages,
   type History,
-  type QueueEntry,
-} from './social/run.ts';
-import { makeTypefully, type Typefully } from './social/typefully.ts';
+  type Sent,
+} from './social/queue.ts';
 
 const OUTPUT_DIR = 'output';
 const REVIEW_DIR = join(OUTPUT_DIR, '.review');
@@ -60,7 +60,7 @@ const ALTS_JSON = join(REVIEW_DIR, 'post-alts.json');
 const POSTS_JSON = join(REVIEW_DIR, 'posts.json');
 const CANDIDATES_DIR = join(REVIEW_DIR, 'candidates');
 const SKETCHES_JSON = join(REVIEW_DIR, 'sketches.json');
-const POST_TEST_JSON = join(REVIEW_DIR, 'post-test.json');
+const OUTBOX_DIR = join(REVIEW_DIR, 'outbox');
 
 /** A missing file gives `fallback`; a malformed one throws, so it is never silently replaced. */
 function readJson<T>(path: string, fallback: T): T {
@@ -75,41 +75,8 @@ function writeJson(path: string, data: unknown): void {
 const listOutput = (): string[] =>
   readdirSync(OUTPUT_DIR).filter((name) => /\.(png|jpe?g|webp|mp4|mov)$/i.test(name));
 
-function client(): Typefully {
-  const key = process.env.TYPEFULLY_API_KEY;
-  if (!key) {
-    throw new Error(
-      'TYPEFULLY_API_KEY not set. Create one in Typefully → Settings → API and add it to .env',
-    );
-  }
-  return makeTypefully(key);
-}
-
-async function history(): Promise<History> {
-  const api = client();
-  await api.assertAccount();
-  return syncHistory(api, readJson(HISTORY_JSON, emptyHistory()), (h) =>
-    writeJson(HISTORY_JSON, h),
-  );
-}
-
-async function historyCommand(): Promise<void> {
-  const h = await history();
-  const posted = postedStems(h);
-  const matched = listOutput().filter((name) => posted.has(stemOf(name)));
-  console.log(
-    `${Object.keys(h.drafts).length} published and ${Object.keys(h.pending).length} waiting posts read.`,
-  );
-  console.log(`${matched.length} renders in ${OUTPUT_DIR}/ are already posted or waiting.`);
-  const test = readJson<PostMarks['marks']>(POST_TEST_JSON, {});
-  const approved = Object.keys(test).filter((name) => test[name].verdict === 'post');
-  if (approved.length) {
-    const done = approved.filter((name) => posted.has(stemOf(name)));
-    console.log(
-      `${done.length} of the ${approved.length} approved in the first test are among them.`,
-    );
-  }
-}
+const readHistory = () => readJson<History>(HISTORY_JSON, {});
+const readSent = () => readJson<Sent[]>(QUEUE_JSON, []);
 
 async function readMarks(): Promise<PostMarks> {
   const marks = await readPostMarks(MARKS_JSON);
@@ -120,14 +87,30 @@ async function readMarks(): Promise<PostMarks> {
 const readLabels = (): AttributionFile['files'] =>
   readJson<Partial<AttributionFile>>(SKETCHES_JSON, {}).files ?? {};
 
-/** Renders never posted, marked or rejected. Needs a posting history, so nothing is picked twice. */
+const readApproved = async () =>
+  approvedNames(await readMarks(), sessionsOf(listOutput()), readLabels());
+
+async function nearbyCommand(_: Flags, pages: string[]): Promise<void> {
+  const sent = new Set(readSent().map((s) => s.name));
+  const names = (await readApproved()).filter((name) => !sent.has(name));
+  const posts = readPages(pages.map((path) => readFileSync(path, 'utf8')));
+  const ids = postsNear(posts, names, new Set(Object.keys(readHistory())));
+  console.log(`${ids.length} of ${posts.length} posts to look up:\n${ids.join(' ')}`);
+}
+
+async function postedCommand(_: Flags, files: string[]): Promise<void> {
+  const found = parseLookups(files.map((path) => readFileSync(path, 'utf8')).join('\n'));
+  writeJson(HISTORY_JSON, { ...readHistory(), ...found });
+  console.log(`${Object.keys(found).length} posts recorded.`);
+}
+
+/** Renders never posted (as far as past posts were looked up), marked or rejected. */
 async function usableRenders() {
-  if (!existsSync(HISTORY_JSON)) throw new Error('Run `npm run social -- history` first');
   const output = listOutput();
   const sessions = sessionsOf(output);
   const labels = readLabels();
-  const posted = postedStems(readJson(HISTORY_JSON, emptyHistory()));
-  for (const q of readJson<QueueEntry[]>(QUEUE_JSON, [])) posted.add(stemOf(q.name));
+  const posted = postedStems(readHistory());
+  for (const { name } of readSent()) posted.add(stemOf(name));
   const usable = eligible(output, posted, await readMarks(), sessions, labels);
   return { output, sessions, usable, group: grouper(sessions, labels) };
 }
@@ -143,8 +126,7 @@ async function candidatesCommand({ count }: Flags): Promise<void> {
   if (unreadable.length) console.log(`Unreadable, left out: ${unreadable.join(', ')}`);
 }
 
-async function batchCommand({ replace }: Flags, file?: string): Promise<void> {
-  if (!file) throw new Error('Usage: npm run social -- batch <file>');
+async function batchCommand({ replace }: Flags, [file]: string[]): Promise<void> {
   const { output, usable, group } = await usableRenders();
   const left = unmarked(readJson<PostPick[]>(POSTS_JSON, []), await readMarks());
   if (left.length && !replace) {
@@ -168,86 +150,98 @@ function wholeNumber(flag: string, value: string | undefined, fallback: number):
   return n;
 }
 
-async function queueCommand({ send, limit }: Flags): Promise<void> {
+async function queueCommand({ taken, limit, prepare: ready }: Flags): Promise<void> {
+  const busy = taken?.split(',') ?? [];
+  const bad = busy.find((day) => !/^\d{4}-\d\d-\d\d$/.test(day));
+  if (bad !== undefined) throw new Error(`--taken takes YYYY-MM-DD dates, not "${bad}"`);
   const max = wholeNumber('limit', limit, Infinity);
-  // One run at a time: two would each schedule the same renders.
-  const release = await lockfile.lock(REVIEW_DIR, { lockfilePath: `${QUEUE_JSON}.lock` });
-  const scratch = mkdtempSync(join(tmpdir(), 'social-'));
-  try {
-    const api = client();
-    const posted = postedStems(await history());
-    const approved = approvedNames(await readMarks(), sessionsOf(listOutput()), readLabels());
-    const queue = readJson<QueueEntry[]>(QUEUE_JSON, []);
-    const waiting = [...(await api.listDrafts('scheduled')), ...(await api.listDrafts('planned'))];
-    const plan = planQueue(approved, posted, queue, daysTaken(waiting), new Date());
 
-    const repeats = approved.filter(
-      (name) => posted.has(stemOf(name)) && !queue.some((q) => q.name === name),
-    );
-    if (repeats.length) console.log(`Already posted, left out: ${repeats.join(', ')}`);
-    if (!plan.length) {
-      console.log('Nothing to schedule.');
-      return;
-    }
-    for (const { name, publishAt } of plan.slice(0, max)) {
-      const missing = existsSync(join(OUTPUT_DIR, name)) ? '' : '  (file missing, will be skipped)';
-      console.log(
-        `${torontoDay(new Date(publishAt))} 12:00  ${name}  X, Bluesky, Threads${missing}`,
-      );
-    }
-    if (!send) {
-      console.log('Dry run. Add --send to schedule.');
-      return;
-    }
-    await sendQueue(
-      {
-        api,
-        prepare: (name) => prepare(join(OUTPUT_DIR, name), scratch),
-        exists: (name) => existsSync(join(OUTPUT_DIR, name)),
-        save: (q) => writeJson(QUEUE_JSON, q),
-        now: new Date(),
-        log: console.log,
-      },
-      approved,
-      posted,
-      queue,
-      readJson<Record<string, string>>(ALTS_JSON, {}),
-      max,
-    );
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-    await release();
+  const approved = await readApproved();
+  const posted = postedStems(readHistory());
+  const repeats = approved.filter((name) => posted.has(stemOf(name)));
+  if (repeats.length) console.log(`Already posted, left out: ${repeats.join(', ')}`);
+  const missing = approved.filter((name) => !existsSync(join(OUTPUT_DIR, name)));
+  if (missing.length) console.log(`File missing, left out: ${missing.join(', ')}`);
+
+  const here = approved.filter((name) => !missing.includes(name));
+  const plan = planQueue(here, posted, readSent(), new Set(busy), new Date()).slice(0, max);
+  for (const { name, publishAt } of plan) {
+    console.log(`${torontoDay(new Date(publishAt))} 12:00  ${name}  X, Bluesky, Threads`);
   }
+  console.log(`${plan.length} to schedule.`);
+  if (!ready) return;
+
+  rmSync(OUTBOX_DIR, { recursive: true, force: true });
+  mkdirSync(OUTBOX_DIR, { recursive: true });
+  const alts = readJson<Record<string, string>>(ALTS_JSON, {});
+  const outbox = [];
+  for (const { name, publishAt } of plan) {
+    const file = await prepare(join(OUTPUT_DIR, name), OUTBOX_DIR);
+    outbox.push({ name, publishAt, alt: alts[name] ?? '', ...file });
+  }
+  writeJson(join(OUTBOX_DIR, 'outbox.json'), outbox);
+  console.log(`Ready to upload: ${join(OUTBOX_DIR, 'outbox.json')}`);
 }
 
-type Flags = { send?: boolean; limit?: string; count?: string; replace?: boolean };
+async function sentCommand(_: Flags, [name, id, publishAt]: string[]): Promise<void> {
+  const draftId = Number(id);
+  if (!(await readApproved()).includes(name)) throw new Error(`${name} is not an approved render`);
+  if (!Number.isInteger(draftId) || Number.isNaN(Date.parse(publishAt))) {
+    throw new Error('Expected a Typefully draft id and an ISO date');
+  }
+  const sent = readSent();
+  if (sent.some((s) => s.name === name)) throw new Error(`${name} was already recorded`);
+  writeJson(QUEUE_JSON, [...sent, { name, draftId, publishAt }]);
+  console.log(`Recorded ${name} for ${torontoDay(new Date(publishAt))}.`);
+}
 
-type Command = { run: (flags: Flags, file?: string) => Promise<void>; flags: string[] };
+type Flags = {
+  count?: string;
+  replace?: boolean;
+  taken?: string;
+  limit?: string;
+  prepare?: boolean;
+};
+
+type Command = {
+  run: (flags: Flags, args: string[]) => Promise<void>;
+  flags: string[];
+  /** How many arguments it takes, or null for one or more. */
+  args: number | null;
+};
 const COMMANDS: Record<string, Command> = {
-  history: { run: historyCommand, flags: [] },
-  candidates: { run: candidatesCommand, flags: ['count'] },
-  batch: { run: batchCommand, flags: ['replace'] },
-  queue: { run: queueCommand, flags: ['send', 'limit'] },
+  nearby: { run: nearbyCommand, flags: [], args: null },
+  posted: { run: postedCommand, flags: [], args: null },
+  candidates: { run: candidatesCommand, flags: ['count'], args: 0 },
+  batch: { run: batchCommand, flags: ['replace'], args: 1 },
+  queue: { run: queueCommand, flags: ['taken', 'limit', 'prepare'], args: 0 },
+  sent: { run: sentCommand, flags: [], args: 3 },
 };
 
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      send: { type: 'boolean' },
-      limit: { type: 'string' },
       count: { type: 'string' },
       replace: { type: 'boolean' },
+      taken: { type: 'string' },
+      limit: { type: 'string' },
+      prepare: { type: 'boolean' },
     },
   });
-  const [name, file, ...extra] = positionals;
-  const command = extra.length || (file && name !== 'batch') ? undefined : COMMANDS[name ?? ''];
-  const stray = Object.keys(values).find((flag) => command && !command.flags.includes(flag));
-  if (!command || stray) {
-    const usage = `Usage: npm run social -- <${Object.keys(COMMANDS).join(' | ')}>`;
-    throw new Error(stray ? `${name} does not take --${stray}\n${usage}` : usage);
+  const [name = '', ...args] = positionals;
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  if (!command) {
+    throw new Error(`Usage: npm run social -- <${Object.keys(COMMANDS).join(' | ')}>`);
   }
-  await command.run(values, file);
+  const stray = Object.keys(values).find((flag) => !command.flags.includes(flag));
+  if (stray) throw new Error(`${name} does not take --${stray}`);
+  if (command.args === null ? !args.length : args.length !== command.args) {
+    throw new Error(
+      `${name} takes ${command.args ?? 'at least 1'} argument(s), got ${args.length}`,
+    );
+  }
+  await command.run(values, args);
 }
 
 main().catch((err: unknown) => {

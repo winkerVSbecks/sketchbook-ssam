@@ -2,6 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Changed 2026-12-22:** Varun chose the Typefully MCP over an API key. The API client (Task 2),
+> `--send` (Task 4) and the button (Task 7) were dropped. See the revision note in the spec.
+
 **Goal:** Review ~30 Claude-picked renders at a time and queue the approved ones to Varun's own X, Bluesky and Threads accounts, one a day.
 
 **Architecture:** Pure rules (sessions, eligibility, dates) live in one module shared by the CLI and the Light Table. The CLI `scripts/social.ts` talks to Typefully; the review page only writes marks. Each JSON file has one writer process, so the page and the CLI never overwrite each other.

@@ -11,11 +11,11 @@ description: >
 
 Prepare a batch of renders for Varun to mark at `/posts` on the Light Table.
 
-**Never run `npm run social -- queue --send` as part of this skill.** It publishes to public accounts. It runs only when Varun asks for it in the current conversation.
+**Never upload, create or schedule anything in Typefully as part of this skill.** Scheduling is the `queue-posts` skill, and only when Varun asks for it in the current conversation.
 
 ## Steps
 
-1. **History.** Run `npm run social -- history`. It reads what was already posted, so nothing is picked twice. If a command here fails, stop and report the error; never print the API key.
+1. **History.** `output/.review/social-history.json` holds the filenames of past posts looked up so far, and `candidates` leaves those out. Past posts are only looked up near approved renders, so a candidate may still have been posted before. The `queue-posts` skill checks again before anything is scheduled.
 
 2. **Taste.** Before looking at candidates, look at:
    - about 12 renders already posted: names are in `output/.review/social-history.json`, files in `output/`
