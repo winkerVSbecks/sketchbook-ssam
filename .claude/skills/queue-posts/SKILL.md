@@ -28,7 +28,7 @@ description: >
 
 5. **Prepare.** Run the same command with `--prepare`. It converts files that are too large and writes `output/.review/outbox/outbox.json`.
 
-6. **Send, one render at a time.** For each entry in `outbox.json`:
+6. **Send.** Uploads can run together; create each post only once its file is ready. For each entry in `outbox.json`:
    1. `create_media_upload` with `file_name` and `alt_text`.
    2. Upload the file at `path` with `curl -sS -f -T <path> '<upload_url>'`. Add no headers, or the upload is refused.
    3. `get_media_status` until `ready`. If it is `failed`, skip that render and report it.
