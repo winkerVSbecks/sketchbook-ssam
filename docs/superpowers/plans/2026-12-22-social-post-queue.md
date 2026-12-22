@@ -292,7 +292,7 @@ test('batch refuses to replace an unfinished batch', ...);
 
 - [ ] **Step 2:** Run the suite. Expected: the new tests fail.
 - [ ] **Step 3:** Implement both commands. Run the suite. Expected: pass.
-- [ ] **Step 4:** Write the skill: run `history`, then `candidates`; look at a sample of past posts and past no's with their reasons; view every sheet; choose ~30 with at most two per group; judge the system first, then the palette; do not use stars or density; skip blank or broken renders and one-offs made for a site or talk; write one factual sentence of alt text each; run `batch`; tell Varun to open `/posts`. **It never runs `queue --send`** unless he asks for it in that conversation.
+- [ ] **Step 4:** Write the skill: run `history`, then `candidates`; look at a sample of past posts and past no's with their reasons; view every sheet; choose ~30 with at most two per group; judge the system first, then the palette; do not use stars or density; skip blank or broken renders and one-offs made for a site or talk; write one factual sentence of alt text each; run `batch`; tell Varun to open `/posts`. **It never runs `queue --send`** unless they ask for it in that conversation.
 - [ ] **Step 5:** Add a short `Social posts` section and a skill-table row to `AGENTS.md`, including that `--send` publishes publicly and must never run unasked.
 - [ ] **Step 6:** Commit `feat(social): pick-posts skill and docs`.
 
