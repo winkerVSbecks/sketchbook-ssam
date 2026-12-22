@@ -5,17 +5,17 @@ Status: approved 2026-12-22, with the destination rule below
 ## Intent
 
 Publish good renders from `output/` regularly without Varun digging through ~7,600 files, and without
-anything going out that he hasn't seen.
+anything going out that they haven't seen.
 
 - **Goals:** a batch of ~30 picks takes a few minutes to mark; approved renders publish one a day.
-- **Non-goals:** captions, LinkedIn, posting without review, replacing his own ad-hoc posts.
+- **Non-goals:** captions, LinkedIn, posting without review, replacing their own ad-hoc posts.
 - **Anti-goals:** reposting something already posted; posting to the Chromatic or Storybook accounts.
 
 ## What we know
 
-- Test, 2026-12-22: he would post 23 of 30 picks. The no's were about the system or the palette.
-  Light Table stars and visual density did not predict his answers.
-- Of his 25 most recent Typefully posts, 22 have no text (1 or more images, or a video). All 25 went
+- Test, 2026-12-22: they would post 23 of 30 picks. The no's were about the system or the palette.
+  Light Table stars and visual density did not predict their answers.
+- Of their 25 most recent Typefully posts, 22 have no text (1 or more images, or a video). All 25 went
   to X, Threads and Bluesky; one also went to LinkedIn.
 - Typefully keeps uploaded filenames, checked on two recent posts, so history maps back to `output/`.
 - The login can also reach the Chromatic and Storybook social sets.
@@ -24,8 +24,8 @@ anything going out that he hasn't seen.
 ## Approaches
 
 1. **Batch review (picked by Varun).** Nothing goes out unseen; costs minutes per batch.
-2. Daily drafts in Typefully: no batches, but a daily chore and a poorer record of why he said no.
-3. Fully automatic: no effort, but about one post in four would be one he dislikes.
+2. Daily drafts in Typefully: no batches, but a daily chore and a poorer record of why they said no.
+3. Fully automatic: no effort, but about one post in four would be one they dislike.
 
 ## Design
 
@@ -40,7 +40,7 @@ anything going out that he hasn't seen.
    and schedules it: 12:00 Toronto, one a day, skipping days that already have a scheduled post. No
    text. X, Threads and Bluesky. Oversized videos are re-encoded; originals are never modified.
 
-**Destinations (Varun's rule):** only his own Typefully account, and only X (@winkerVSbecks), Bluesky
+**Destinations (Varun's rule):** only their own Typefully account, and only X (@winkerVSbecks), Bluesky
 (@varun.ca) and Threads (@vvvrnv). These three are an allowlist in code, with no flag or config to
 widen it; every other platform is sent as disabled. All three handles are checked before every send,
 and any mismatch stops the run.
@@ -52,7 +52,7 @@ Never sent without `--send`.
 **Access:** the script uses `TYPEFULLY_API_KEY` in `.env`. Varun creates the key and adds it himself.
 
 **Tests:** a Node smoke suite with a fake Typefully covers dedupe, date allocation, the account check
-and resuming after a failure. The first real run schedules one post, which he checks before the rest.
+and resuming after a failure. The first real run schedules one post, which they check before the rest.
 
 ## Builder's calls
 

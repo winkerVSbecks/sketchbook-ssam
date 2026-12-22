@@ -3,6 +3,9 @@ import 'dotenv/config';
  * `npm run social -- <command>`: queue renders from `output/` to Varun's own X, Bluesky and Threads.
  *
  *   history             read which renders were already posted (read-only)
+ *   candidates          draw contact sheets of renders worth a look (`--count N`, default 200)
+ *   batch <file>        save picks, a JSON list of { name, alt }, for review at /posts;
+ *                       `--replace` drops a batch that still has unmarked renders
  *   queue               show what would be posted and when
  *   queue --send        upload and schedule it: this publishes. `--limit N` stops after N posts
  *
@@ -24,13 +27,17 @@ import * as lockfile from 'proper-lockfile';
 import type { AttributionFile } from '../archive-app/src/review/attribution.ts';
 import {
   approvedNames,
+  eligible,
+  grouper,
   sessionsOf,
   stemOf,
   torontoDay,
   type PostMarks,
+  type PostPick,
 } from '../archive-app/src/review/posts.ts';
 import { readPostMarks } from '../archive-app/src/review/server/post-marks.ts';
-import { prepare } from './social/media.ts';
+import { checkBatch, pickCandidates, unmarked, type BatchItem } from './social/batch.ts';
+import { contactSheets, prepare } from './social/media.ts';
 import {
   daysTaken,
   emptyHistory,
@@ -50,6 +57,8 @@ const QUEUE_JSON = join(REVIEW_DIR, 'social-queue.json');
 const MARKS_JSON = join(REVIEW_DIR, 'post-marks.json');
 /** Alt text for every render ever picked; `posts.json` only holds the current batch. */
 const ALTS_JSON = join(REVIEW_DIR, 'post-alts.json');
+const POSTS_JSON = join(REVIEW_DIR, 'posts.json');
+const CANDIDATES_DIR = join(REVIEW_DIR, 'candidates');
 const SKETCHES_JSON = join(REVIEW_DIR, 'sketches.json');
 const POST_TEST_JSON = join(REVIEW_DIR, 'post-test.json');
 
@@ -111,11 +120,56 @@ async function readMarks(): Promise<PostMarks> {
 const readLabels = (): AttributionFile['files'] =>
   readJson<Partial<AttributionFile>>(SKETCHES_JSON, {}).files ?? {};
 
-async function queueCommand({ send, limit }: Flags): Promise<void> {
-  const max = limit === undefined ? Infinity : Number(limit);
-  if (max !== Infinity && !(Number.isInteger(max) && max > 0)) {
-    throw new Error('--limit takes a whole number above 0');
+/** Renders never posted, marked or rejected. Needs a posting history, so nothing is picked twice. */
+async function usableRenders() {
+  if (!existsSync(HISTORY_JSON)) throw new Error('Run `npm run social -- history` first');
+  const output = listOutput();
+  const sessions = sessionsOf(output);
+  const labels = readLabels();
+  const posted = postedStems(readJson(HISTORY_JSON, emptyHistory()));
+  for (const q of readJson<QueueEntry[]>(QUEUE_JSON, [])) posted.add(stemOf(q.name));
+  const usable = eligible(output, posted, await readMarks(), sessions, labels);
+  return { output, sessions, usable, group: grouper(sessions, labels) };
+}
+
+async function candidatesCommand({ count }: Flags): Promise<void> {
+  const { sessions, usable, group } = await usableRenders();
+  const names = pickCandidates(sessions, usable, wholeNumber('count', count, 200));
+  rmSync(CANDIDATES_DIR, { recursive: true, force: true });
+  const { files, unreadable } = await contactSheets(OUTPUT_DIR, names, CANDIDATES_DIR);
+  const list = names.map((name, i) => ({ number: i + 1, name, group: group(name).key }));
+  writeJson(join(CANDIDATES_DIR, 'candidates.json'), list);
+  console.log(`${names.length} candidates on ${files.length} sheets in ${CANDIDATES_DIR}/`);
+  if (unreadable.length) console.log(`Unreadable, left out: ${unreadable.join(', ')}`);
+}
+
+async function batchCommand({ replace }: Flags, file?: string): Promise<void> {
+  if (!file) throw new Error('Usage: npm run social -- batch <file>');
+  const { output, usable, group } = await usableRenders();
+  const left = unmarked(readJson<PostPick[]>(POSTS_JSON, []), await readMarks());
+  if (left.length && !replace) {
+    throw new Error(`The current batch still has ${left.length} unmarked renders. Kept it.`);
   }
+  const items = JSON.parse(readFileSync(file, 'utf8')) as BatchItem[];
+  const problems = checkBatch(items, output, new Set(usable));
+  if (problems.length) throw new Error(`Batch not saved:\n  ${problems.join('\n  ')}`);
+  const picks = items.map(({ name, alt }) => ({ name, alt: alt.trim(), group: group(name) }));
+  const alts = readJson<Record<string, string>>(ALTS_JSON, {});
+  for (const { name, alt } of picks) alts[name] = alt;
+  writeJson(ALTS_JSON, alts);
+  writeJson(POSTS_JSON, picks satisfies PostPick[]);
+  console.log(`${picks.length} renders ready to review: npm run review, then open /posts`);
+}
+
+function wholeNumber(flag: string, value: string | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`--${flag} takes a whole number above 0`);
+  return n;
+}
+
+async function queueCommand({ send, limit }: Flags): Promise<void> {
+  const max = wholeNumber('limit', limit, Infinity);
   // One run at a time: two would each schedule the same renders.
   const release = await lockfile.lock(REVIEW_DIR, { lockfilePath: `${QUEUE_JSON}.lock` });
   const scratch = mkdtempSync(join(tmpdir(), 'social-'));
@@ -166,25 +220,34 @@ async function queueCommand({ send, limit }: Flags): Promise<void> {
   }
 }
 
-type Flags = { send?: boolean; limit?: string };
+type Flags = { send?: boolean; limit?: string; count?: string; replace?: boolean };
 
-const COMMANDS: Record<string, { run: (flags: Flags) => Promise<void>; flags: string[] }> = {
+type Command = { run: (flags: Flags, file?: string) => Promise<void>; flags: string[] };
+const COMMANDS: Record<string, Command> = {
   history: { run: historyCommand, flags: [] },
+  candidates: { run: candidatesCommand, flags: ['count'] },
+  batch: { run: batchCommand, flags: ['replace'] },
   queue: { run: queueCommand, flags: ['send', 'limit'] },
 };
 
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { send: { type: 'boolean' }, limit: { type: 'string' } },
+    options: {
+      send: { type: 'boolean' },
+      limit: { type: 'string' },
+      count: { type: 'string' },
+      replace: { type: 'boolean' },
+    },
   });
-  const command = positionals.length === 1 ? COMMANDS[positionals[0]] : undefined;
+  const [name, file, ...extra] = positionals;
+  const command = extra.length || (file && name !== 'batch') ? undefined : COMMANDS[name ?? ''];
   const stray = Object.keys(values).find((flag) => command && !command.flags.includes(flag));
   if (!command || stray) {
     const usage = `Usage: npm run social -- <${Object.keys(COMMANDS).join(' | ')}>`;
-    throw new Error(stray ? `${positionals[0]} does not take --${stray}\n${usage}` : usage);
+    throw new Error(stray ? `${name} does not take --${stray}\n${usage}` : usage);
   }
-  await command.run(values);
+  await command.run(values, file);
 }
 
 main().catch((err: unknown) => {

@@ -177,7 +177,7 @@ test('history is incremental and saved as it goes', ...); // two drafts, second 
 - [ ] **Step 3:** Implement the client, `syncHistory` and `npm run social -- history`. With no key, exit 1 with `TYPEFULLY_API_KEY not set. Create one in Typefully → Settings → API and add it to .env`. The command prints posts read, files matched in `output/`, and how many of the 23 `post` answers in `post-test.json` were already posted.
 - [ ] **Step 4:** Run the suite. Expected: all pass.
 - [ ] **Step 5:** Commit `feat(social): read posting history from Typefully`.
-- [ ] **Step 6: Needs Varun:** he adds `TYPEFULLY_API_KEY` to `.env`. Then run `npm run social -- history` (read-only) and report the numbers.
+- [ ] **Step 6: Needs Varun:** they add `TYPEFULLY_API_KEY` to `.env`. Then run `npm run social -- history` (read-only) and report the numbers.
 
 ### Task 3: Review page
 

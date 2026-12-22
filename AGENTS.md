@@ -82,6 +82,7 @@ Follow them instead of reconstructing the steps:
 | `fork-sketch`       | a variant of an existing sketch                                  |
 | `implement-sketch`  | turning an idea into code in an existing sketch                  |
 | `atlas-synthesis`   | the Atlas data is behind the archive: tag, threads, insights     |
+| `pick-posts`        | choosing renders for Varun to review before they are posted      |
 
 ## Archive
 
@@ -107,6 +108,14 @@ Follow them instead of reconstructing the steps:
 - `/pilot` hand-labels the attribution pilot; `/?pilot=<t>` shows the stored pilot answers labelled at threshold `t` instead of `sketches.json`.
 - Source: `archive-app/src/review/` (client app + Vite dev-server plugin). Never part of the deployed archive build.
 - Cache/state: `output/.review/` (thumbnails + `keepers.json`, gitignored with `output/`). Thumbnails prewarm on server start (sharp for images, repo ffmpeg for video first-frames).
+
+## Social posts
+
+- **`npm run social -- queue --send` publishes to Varun's public accounts. Never run it unless Varun asks for it in the current conversation.** Without `--send` it only prints the plan.
+- Flow: the `pick-posts` skill saves a batch, Varun marks it at `/posts` on the Light Table, then `queue` schedules what was approved, one a day at noon Toronto.
+- `npm run social -- history` (what was already posted, read-only), `candidates [--count N]` (contact sheets in `output/.review/candidates/`), `batch <file> [--replace]` (save picks), `queue [--send] [--limit N]`.
+- Posts go only to X, Bluesky and Threads on one Typefully account. Both are constants in `scripts/social/typefully.ts`, checked before every send; do not make them configurable.
+- Requires `TYPEFULLY_API_KEY=<key>` in the repo-root `.env`. State lives in `output/.review/` (`posts.json`, `post-marks.json`, `post-alts.json`, `social-history.json`, `social-queue.json`).
 
 ## Atlas (map of the work)
 

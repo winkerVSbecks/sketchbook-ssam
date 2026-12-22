@@ -25,7 +25,8 @@ import {
   setMark,
   setRejected,
 } from '../archive-app/src/review/server/post-marks.ts';
-import { prepare, probe } from './social/media.ts';
+import { checkBatch, pickCandidates, unmarked } from './social/batch.ts';
+import { contactSheets, prepare, probe } from './social/media.ts';
 import {
   emptyHistory,
   planQueue,
@@ -577,6 +578,94 @@ await test('an image over 5 MB becomes a JPEG under it with a safe, matching nam
   assert.equal(stemOf(out.fileName), stemOf('Frame 1.png'));
   assert.ok(readFileSync(out.path).length <= 5 * 1024 * 1024);
   assert.equal((await sharp(out.path).metadata()).width, 2160);
+});
+
+/* ---------- batches ---------- */
+
+await test('candidates are the last export and last video of each session, eligible only', () => {
+  const session = [
+    '2026.02.01-10.00.00.mp4',
+    '2026.02.01-10.05.00.mp4',
+    '2026.02.01-10.10.00.png',
+    '2026.02.01-10.15.00.png',
+  ];
+  const sessions = sessionsOf([...session, a]);
+  assert.deepEqual(pickCandidates(sessions, [...session, a], 10), [a, session[1], session[3]]);
+  // With the last export posted, the one before it stands in.
+  assert.deepEqual(pickCandidates(sessions, session.slice(0, 3), 10), [session[1], session[2]]);
+});
+
+await test('candidates over the count are spread evenly over time', () => {
+  const names = Array.from(
+    { length: 10 },
+    (_, i) => `2026.03.${String(i + 1).padStart(2, '0')}-10.00.00.png`,
+  );
+  const got = pickCandidates(sessionsOf(names), names, 5);
+  assert.deepEqual(
+    got,
+    [0, 2, 4, 6, 8].map((i) => names[i]),
+  );
+});
+
+await test('a batch reports every unusable pick at once', () => {
+  const problems = checkBatch(
+    [
+      { name: a, alt: 'Fine' },
+      { name: a, alt: 'Again' },
+      { name: b, alt: '  ' },
+      { name: 'gone.png', alt: 'Gone' },
+      { name: c, alt: 'Posted' },
+    ],
+    [a, b, c],
+    new Set([a, b]),
+  );
+  assert.equal(problems.length, 4);
+  for (const [i, text] of [
+    `${a}: picked twice`,
+    `${b}: no alt text`,
+    'gone.png: not in output/',
+    `${c}: already posted, marked or rejected`,
+  ].entries()) {
+    assert.equal(problems[i], text);
+  }
+  assert.deepEqual(checkBatch([{ name: a, alt: 'Fine' }], [a], new Set([a])), []);
+  assert.deepEqual(checkBatch({ picks: [] }, [a], new Set([a])), [
+    'expected a non-empty list of { name, alt }',
+  ]);
+});
+
+await test('unmarked ignores answered renders and rejected sketches', () => {
+  const pick = (name: string) => ({
+    name,
+    alt: '',
+    group: { kind: 'session', key: name } as const,
+  });
+  const marks: PostMarks = {
+    marks: { [a]: { verdict: 'no', note: '', at: '' } },
+    rejected: [{ kind: 'session', key: b }],
+  };
+  assert.deepEqual(unmarked([pick(a), pick(b), pick(c)], marks), [c]);
+});
+
+await test('contact sheets number every candidate and show three frames of a video', async () => {
+  const dir = join(tmp, 'sheets');
+  clip('2026.01.05-10.00.00.mp4', '64x64', 2, 10);
+  await sharp({ create: { width: 50, height: 50, channels: 3, background: '#f00' } })
+    .png()
+    .toFile(join(tmp, '2026.01.05-11.00.00.png'));
+  const sheets = await contactSheets(
+    tmp,
+    ['2026.01.05-10.00.00.mp4', '2026.01.05-11.00.00.png', 'broken.png'],
+    dir,
+  );
+  assert.deepEqual(
+    sheets.files.map((f) => basename(f)),
+    ['sheet-01.jpg'],
+  );
+  assert.deepEqual(sheets.unreadable, ['broken.png']);
+  // Four tiles in one row: three frames, then the still.
+  const { width, height } = await sharp(sheets.files[0]).metadata();
+  assert.deepEqual([width, height], [1800, 324]);
 });
 
 console.log(`${passed} tests passed`);
