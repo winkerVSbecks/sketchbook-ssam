@@ -10,6 +10,9 @@
  *   GET  /api/pilot          — pilot labelling set (pilot.json)
  *   GET  /api/pilot-truth    — hand labels { name: sketch | null }
  *   POST /api/pilot-truth    — { name, sketch: string | null } set one label
+ *   GET  /api/posts          — current post batch, answers and group sizes
+ *   POST /api/post-marks     — { name, verdict: 'post' | 'no' | null, note } set one answer
+ *   POST /api/post-rejects   — { group, rejected } reject a whole sketch, or undo it
  *   POST /api/reveal         — { name } → reveal the file in Finder
  *   GET  /api/progress       — thumbnail cache progress { done, total }
  *   GET  /output/<name>      — original file, with Range support for video
@@ -29,7 +32,10 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
 import ffmpeg from '@ffmpeg-installer/ffmpeg';
+import type { AttributionFile } from '../attribution.ts';
+import { groupId, grouper, sessionsOf, type PostPick } from '../posts.ts';
 import { readPilotTruth, setPilotTruth } from './pilot-truth.ts';
+import { readPostMarks, setMark, setRejected } from './post-marks.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -44,6 +50,8 @@ const sketchesPath = join(reviewDir, 'sketches.json');
 const pilotPath = join(reviewDir, 'pilot.json');
 const pilotResultsPath = join(reviewDir, 'pilot-results.json');
 const pilotTruthPath = join(reviewDir, 'pilot-truth.json');
+const postsPath = join(reviewDir, 'posts.json');
+const postMarksPath = join(reviewDir, 'post-marks.json');
 
 const THUMB_SIZE = 320;
 const PREWARM_CONCURRENCY = 3;
@@ -83,6 +91,31 @@ function safeOutputPath(name: string): string | null {
   if (name.includes('/') || name.includes('\\') || name.startsWith('.')) return null;
   const full = join(outputDir, name);
   return resolve(full).startsWith(resolve(outputDir) + '/') ? full : null;
+}
+
+/** The current post batch, or null when none has been picked. */
+async function readBatch(): Promise<PostPick[] | null> {
+  try {
+    return JSON.parse(await readFile(postsPath, 'utf8')) as PostPick[];
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/** How many renders in output/ each of the batch's groups covers, by `groupId`. */
+async function groupSizes(picks: PostPick[]): Promise<Record<string, number>> {
+  const labels = await readFile(sketchesPath, 'utf8')
+    .then((text) => (JSON.parse(text) as AttributionFile).files)
+    .catch(() => ({}));
+  const names = await listMedia();
+  const group = grouper(sessionsOf(names), labels);
+  const sizes = Object.fromEntries(picks.map((p) => [groupId(p.group), 0]));
+  for (const name of names) {
+    const id = groupId(group(name));
+    if (id in sizes) sizes[id]! += 1;
+  }
+  return sizes;
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -390,6 +423,52 @@ export function reviewServer(): Plugin {
             }
             // Serialised read-modify-write: two fast clicks never drop a label.
             if (await setPilotTruth(pilotTruthPath, name, sketch)) sendJson(res, { ok: true });
+            else sendJson(res, { error: 'malformed' }, 503);
+            return;
+          }
+
+          if (route === '/api/posts' && req.method === 'GET') {
+            const picks = await readBatch();
+            const marks = await readPostMarks(postMarksPath);
+            if (!picks) sendJson(res, { error: 'missing' }, 404);
+            else if (!marks) sendJson(res, { error: 'malformed' }, 503);
+            else sendJson(res, { picks, marks, groupSizes: await groupSizes(picks) });
+            return;
+          }
+
+          if (route === '/api/post-marks' && req.method === 'POST') {
+            const { name, verdict, note } = JSON.parse(await readBody(req));
+            const known = (await readBatch())?.some((p) => p.name === name) ?? false;
+            if (typeof name !== 'string' || !safeOutputPath(name) || !known) {
+              sendJson(res, { error: 'bad name' }, 400);
+              return;
+            }
+            if (verdict !== 'post' && verdict !== 'no' && verdict !== null) {
+              sendJson(res, { error: 'bad verdict' }, 400);
+              return;
+            }
+            const mark = verdict && {
+              verdict,
+              note: typeof note === 'string' ? note.trim().slice(0, 500) : '',
+              at: new Date().toISOString(),
+            };
+            if (await setMark(postMarksPath, name, mark)) sendJson(res, { ok: true });
+            else sendJson(res, { error: 'malformed' }, 503);
+            return;
+          }
+
+          if (route === '/api/post-rejects' && req.method === 'POST') {
+            const { group, rejected } = JSON.parse(await readBody(req));
+            // Only a group the batch shows can be rejected; store our copy of it, not the client's.
+            const known = (await readBatch())?.find(
+              (p) => p.group.kind === group?.kind && p.group.key === group?.key,
+            );
+            if (!known || typeof rejected !== 'boolean') {
+              sendJson(res, { error: 'bad group' }, 400);
+              return;
+            }
+            if (await setRejected(postMarksPath, known.group, rejected))
+              sendJson(res, { ok: true });
             else sendJson(res, { error: 'malformed' }, 503);
             return;
           }

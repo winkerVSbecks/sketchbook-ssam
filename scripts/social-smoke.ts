@@ -3,7 +3,7 @@
  * Never touches the network. Run: `npx tsx scripts/social-smoke.ts`.
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AttributionFile, FileAttribution } from '../archive-app/src/review/attribution.ts';
@@ -16,6 +16,11 @@ import {
   torontoDay,
   type PostMarks,
 } from '../archive-app/src/review/posts.ts';
+import {
+  readPostMarks,
+  setMark,
+  setRejected,
+} from '../archive-app/src/review/server/post-marks.ts';
 import { emptyHistory, postedStems, syncHistory, type History } from './social/run.ts';
 import { makeTypefully } from './social/typefully.ts';
 
@@ -314,6 +319,42 @@ await test('an interrupted history keeps what it already read', async () => {
     /boom/,
   );
   assert.deepEqual(saved.drafts, { 1: ['f1.png'] });
+});
+
+/* ---------- marks ---------- */
+
+await test('twenty concurrent marks all land, and one can be cleared', async () => {
+  const file = join(tmp, 'marks.json');
+  const mark = { verdict: 'post', note: '', at: '2026-12-22T00:00:00.000Z' } as const;
+  assert.deepEqual(await readPostMarks(file), NO_MARKS);
+  const names = Array.from({ length: 20 }, (_, i) => `f${i}.png`);
+  await Promise.all(names.map((n) => setMark(file, n, mark)));
+  // Insertion order is the order they were marked in, which is the order they are posted in.
+  assert.deepEqual(Object.keys((await readPostMarks(file))!.marks), names);
+  await setMark(file, 'f0.png', null);
+  assert.deepEqual(Object.keys((await readPostMarks(file))!.marks), names.slice(1));
+});
+
+await test('rejecting is idempotent and can be undone', async () => {
+  const file = join(tmp, 'rejects.json');
+  const group = { kind: 'series', key: 'sketches/nalee' } as const;
+  await setRejected(file, group, true);
+  await setRejected(file, group, true);
+  assert.deepEqual((await readPostMarks(file))?.rejected, [group]);
+  await setRejected(file, { kind: 'session', key: 'sketches/nalee' }, false);
+  assert.deepEqual((await readPostMarks(file))?.rejected, [group]);
+  await setRejected(file, group, false);
+  assert.deepEqual((await readPostMarks(file))?.rejected, []);
+});
+
+await test('a malformed marks file is never overwritten', async () => {
+  const file = join(tmp, 'broken.json');
+  for (const bad of ['{ nope', '[]', '{"marks":3}']) {
+    writeFileSync(file, bad);
+    assert.equal(await readPostMarks(file), null);
+    assert.equal(await setMark(file, 'a.png', { verdict: 'no', note: '', at: '' }), false);
+    assert.equal(readFileSync(file, 'utf8'), bad);
+  }
 });
 
 console.log(`${passed} tests passed`);

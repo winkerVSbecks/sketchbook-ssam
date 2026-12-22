@@ -550,3 +550,103 @@ kbd {
   color: var(--muted);
   font-size: 0.75rem;
 }
+
+/* ---------- /posts: choose what gets posted ---------- */
+.posts {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 0 1.25rem 0.875rem;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.posts.empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.posts-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 2rem;
+  padding: 0.875rem 0 0.625rem;
+}
+.posts-title {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.posts-error {
+  margin-left: auto;
+}
+.posts-figure {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+.posts-figure img,
+.posts-figure video {
+  flex: 1;
+  min-height: 0;
+  max-width: 100%;
+  object-fit: contain;
+}
+.posts-figure figcaption {
+  color: var(--muted);
+}
+.posts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+}
+.posts-actions button,
+.posts-actions input {
+  font: inherit;
+  padding: 0.375rem 0.75rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--muted);
+  border-radius: 0;
+}
+.posts-actions input {
+  width: 16rem;
+}
+.posts-actions button:disabled {
+  opacity: 0.4;
+}
+.posts-actions button[aria-pressed='true'] {
+  color: var(--bg);
+  background: var(--fg);
+}
+.posts-grid {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  align-content: start;
+  gap: 1rem;
+}
+.posts-grid button {
+  font: inherit;
+  color: var(--muted);
+  text-align: left;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.posts-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--img-bg);
+}
+.posts button:focus-visible,
+.posts input:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}

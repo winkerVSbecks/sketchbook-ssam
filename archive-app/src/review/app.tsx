@@ -30,6 +30,7 @@ import {
   type LedgerSort,
   type Timeline,
 } from './model.ts';
+import { PostsSheet } from './posts-sheet.tsx';
 
 const fileUrl = (name: string) => `/output/${encodeURIComponent(name)}`;
 const thumbUrl = (name: string) => `/thumbs/${encodeURIComponent(name)}`;
@@ -1158,5 +1159,7 @@ function PilotSheet() {
 }
 
 export function App() {
-  return window.location.pathname === '/pilot' ? <PilotSheet /> : <LightTable />;
+  if (window.location.pathname === '/pilot') return <PilotSheet />;
+  if (window.location.pathname === '/posts') return <PostsSheet />;
+  return <LightTable />;
 }
