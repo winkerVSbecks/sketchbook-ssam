@@ -3,11 +3,15 @@
  * Never touches the network. Run: `npx tsx scripts/social-smoke.ts`.
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import ffmpeg from '@ffmpeg-installer/ffmpeg';
+import sharp from 'sharp';
 import type { AttributionFile, FileAttribution } from '../archive-app/src/review/attribution.ts';
 import {
+  approvedNames,
   eligible,
   groupOf,
   nextNoons,
@@ -21,8 +25,18 @@ import {
   setMark,
   setRejected,
 } from '../archive-app/src/review/server/post-marks.ts';
-import { emptyHistory, postedStems, syncHistory, type History } from './social/run.ts';
-import { makeTypefully } from './social/typefully.ts';
+import { prepare, probe } from './social/media.ts';
+import {
+  emptyHistory,
+  planQueue,
+  postedStems,
+  sendQueue,
+  syncHistory,
+  type History,
+  type QueueDeps,
+  type QueueEntry,
+} from './social/run.ts';
+import { makeTypefully, type DraftSummary, type Typefully } from './social/typefully.ts';
 
 let passed = 0;
 async function test(name: string, fn: () => void | Promise<void>): Promise<void> {
@@ -355,6 +369,214 @@ await test('a malformed marks file is never overwritten', async () => {
     assert.equal(await setMark(file, 'a.png', { verdict: 'no', note: '', at: '' }), false);
     assert.equal(readFileSync(file, 'utf8'), bad);
   }
+});
+
+/* ---------- queue ---------- */
+
+await test('approved means marked post, in marking order, and not in a rejected sketch', () => {
+  const post = { verdict: 'post', note: '', at: '' } as const;
+  const marks: PostMarks = {
+    marks: { [d]: post, [a]: post, [b]: { ...post, verdict: 'no' }, [c]: post },
+    rejected: [{ kind: 'session', key: c }],
+  };
+  assert.deepEqual(approvedNames(marks, sessionsOf([a, b, c, d]), {}), [d, a]);
+});
+
+const NOW = new Date('2027-01-10T15:00:00Z');
+const noon = (day: number) => `2027-01-${day}T17:00:00.000Z`;
+
+await test('one a day, skipping taken days, posted and already queued renders', () => {
+  const queue: QueueEntry[] = [
+    { name: b, state: 'scheduled', mediaId: 'm', draftId: 1 },
+    { name: c, state: 'uploaded', mediaId: 'm' },
+  ];
+  assert.deepEqual(
+    planQueue([a, b, c, d], new Set([stemOf(a)]), queue, new Set(['2027-01-12']), NOW),
+    [
+      { name: c, publishAt: noon(11) },
+      { name: d, publishAt: noon(13) },
+    ],
+  );
+});
+
+/** An in-memory Typefully. `failAfterCreate` throws once after a draft was really created. */
+function fakeTypefully(drafts: DraftSummary[] = [], failAfterCreate = false) {
+  const uploads: string[] = [];
+  let wrongAccount = false;
+  const api: Typefully = {
+    assertAccount: async () => {
+      if (wrongAccount) throw new Error('Wrong Typefully account');
+    },
+    listDrafts: async (status) => drafts.filter((x) => x.status === status),
+    draftMedia: async () => [],
+    mediaInfo: async () => ({ fileName: '', status: 'ready', error: null }),
+    upload: async (_path, fileName, alt) => {
+      uploads.push(`${fileName}|${alt}`);
+      return `m-${fileName}`;
+    },
+    schedule: async (_media, title, publishAt) => {
+      const id = 100 + drafts.length;
+      drafts.push({ id, title, status: 'scheduled', scheduledDate: publishAt });
+      if (failAfterCreate) {
+        failAfterCreate = false;
+        throw new Error('socket hang up');
+      }
+      return id;
+    },
+  };
+  return { api, drafts, uploads, useWrongAccount: () => (wrongAccount = true) };
+}
+
+function queueDeps(api: Typefully, over: Partial<QueueDeps> = {}) {
+  const saved: { queue: QueueEntry[] } = { queue: [] };
+  const logs: string[] = [];
+  const deps: QueueDeps = {
+    api,
+    prepare: async (name) => ({ path: name, fileName: name }),
+    exists: () => true,
+    save: (q) => (saved.queue = structuredClone(q)),
+    now: NOW,
+    log: (line) => logs.push(line),
+    ...over,
+  };
+  return { deps, saved, logs };
+}
+
+await test('sending uploads with alt text and schedules one a day', async () => {
+  const taken = { id: 1, title: 'other', status: 'planned', scheduledDate: noon(11) };
+  const fake = fakeTypefully([taken]);
+  const { deps, saved } = queueDeps(fake.api);
+  await sendQueue(deps, [a, d], new Set(), [], { [a]: 'Alt A' });
+  assert.deepEqual(fake.uploads, [`${a}|Alt A`, `${d}|`]);
+  assert.deepEqual(
+    fake.drafts.slice(1).map((x) => [x.title, x.scheduledDate]),
+    [
+      [a, noon(12)],
+      [d, noon(13)],
+    ],
+  );
+  assert.deepEqual(
+    saved.queue.map((q) => [q.name, q.state, q.draftId]),
+    [
+      [a, 'scheduled', 101],
+      [d, 'scheduled', 102],
+    ],
+  );
+});
+
+await test('the wrong account stops everything before an upload', async () => {
+  const fake = fakeTypefully();
+  fake.useWrongAccount();
+  const { deps } = queueDeps(fake.api);
+  await assert.rejects(sendQueue(deps, [a], new Set(), [], {}), /Wrong Typefully account/);
+  assert.deepEqual([fake.uploads.length, fake.drafts.length], [0, 0]);
+});
+
+await test('a crash after the draft was created does not post twice', async () => {
+  const fake = fakeTypefully([], true);
+  const { deps, saved } = queueDeps(fake.api);
+  await assert.rejects(sendQueue(deps, [a, d], new Set(), [], {}), /socket hang up/);
+  assert.deepEqual(
+    saved.queue.map((q) => q.state),
+    ['scheduling'],
+  );
+  await sendQueue(deps, [a, d], new Set(), saved.queue, {});
+  assert.deepEqual(
+    fake.drafts.map((x) => x.title),
+    [a, d],
+  );
+  assert.deepEqual(
+    saved.queue.map((q) => [q.state, q.draftId]),
+    [
+      ['scheduled', 100],
+      ['scheduled', 101],
+    ],
+  );
+});
+
+await test('a crash before the draft was created reuses the upload', async () => {
+  const fake = fakeTypefully();
+  const { deps, saved } = queueDeps(fake.api);
+  const stored: QueueEntry[] = [
+    { name: a, state: 'scheduling', mediaId: 'm-old', publishAt: '2027-01-02T17:00:00.000Z' },
+  ];
+  await sendQueue(deps, [a], new Set(), stored, {});
+  assert.equal(fake.uploads.length, 0);
+  assert.equal(fake.drafts[0].scheduledDate, noon(11));
+  assert.equal(saved.queue[0].state, 'scheduled');
+});
+
+await test('a missing or unusable file is named and skipped without losing a day', async () => {
+  const fake = fakeTypefully();
+  const { deps, logs } = queueDeps(fake.api, {
+    exists: (name) => name !== a,
+    prepare: async (name) => {
+      if (name === b) throw new Error('longer than 180 s');
+      return { path: name, fileName: name };
+    },
+  });
+  await sendQueue(deps, [a, b, d], new Set(), [], {});
+  assert.deepEqual(
+    fake.drafts.map((x) => [x.title, x.scheduledDate]),
+    [[d, noon(11)]],
+  );
+  assert.ok(logs.some((l) => l.includes(a) && l.includes('missing')));
+  assert.ok(logs.some((l) => l.includes(b) && l.includes('180 s')));
+});
+
+await test('a limit of 1 schedules exactly one', async () => {
+  const fake = fakeTypefully();
+  await sendQueue(queueDeps(fake.api).deps, [a, b, d], new Set(), [], {}, 1);
+  assert.deepEqual(
+    fake.drafts.map((x) => x.title),
+    [a],
+  );
+});
+
+/* ---------- media ---------- */
+
+const clip = (name: string, size: string, seconds: number, rate: number): string => {
+  const path = join(tmp, name);
+  const source = `testsrc=size=${size}:rate=${rate}:duration=${seconds}`;
+  execFileSync(
+    ffmpeg.path,
+    ['-v', 'error', '-f', 'lavfi', '-i', source, '-pix_fmt', 'yuv420p', '-c:v', 'libx264', path],
+    { stdio: ['ignore', 'ignore', 'inherit'] },
+  );
+  return path;
+};
+
+await test('prepare leaves a clip within limits alone and shrinks a 2160px one', async () => {
+  const small = clip('2026.01.01-10.00.00.mp4', '320x320', 1, 10);
+  assert.deepEqual(await prepare(small, tmp), { path: small, fileName: basename(small) });
+
+  const big = clip('2026.01.01-11.00.00.mp4', '2160x2160', 1, 5);
+  const before = readFileSync(big);
+  const out = await prepare(big, tmp);
+  assert.notEqual(out.path, big);
+  assert.equal(out.fileName, basename(big));
+  const info = await probe(out.path);
+  assert.deepEqual([info.codec, info.pixFmt, info.width], ['h264', 'yuv420p', 1920]);
+  assert.ok(Math.abs(info.seconds - 1) < 0.1);
+  assert.ok(before.equals(readFileSync(big)));
+});
+
+await test('a clip over 180 s is refused by name', async () => {
+  const long = clip('2026.01.01-12.00.00.mp4', '64x64', 181, 1);
+  await assert.rejects(prepare(long, tmp), /2026\.01\.01-12\.00\.00\.mp4.*180 s/);
+});
+
+await test('an image over 5 MB becomes a JPEG under it with a safe, matching name', async () => {
+  const path = join(tmp, 'Frame 1.png');
+  const noise = { type: 'gaussian', mean: 128, sigma: 60 } as const;
+  await sharp({ create: { width: 2400, height: 2400, channels: 3, background: '#000', noise } })
+    .png()
+    .toFile(path);
+  const out = await prepare(path, tmp);
+  assert.equal(out.fileName, 'Frame-1.jpg');
+  assert.equal(stemOf(out.fileName), stemOf('Frame 1.png'));
+  assert.ok(readFileSync(out.path).length <= 5 * 1024 * 1024);
+  assert.equal((await sharp(out.path).metadata()).width, 2160);
 });
 
 console.log(`${passed} tests passed`);

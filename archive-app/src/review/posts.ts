@@ -82,6 +82,19 @@ export function eligible(
   );
 }
 
+/** Renders to post, in the order they were marked. Rejecting a sketch holds back all of it. */
+export function approvedNames(
+  marks: PostMarks,
+  sessions: Session[],
+  files: AttributionFile['files'],
+): string[] {
+  const group = grouper(sessions, files);
+  const rejected = new Set(marks.rejected.map(groupId));
+  return Object.keys(marks.marks).filter(
+    (name) => marks.marks[name]?.verdict === 'post' && !rejected.has(groupId(group(name))),
+  );
+}
+
 const dayFormat = new Intl.DateTimeFormat('en-CA', {
   timeZone: TIME_ZONE,
   year: 'numeric',
