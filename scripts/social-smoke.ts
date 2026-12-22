@@ -27,7 +27,17 @@ import {
 } from '../archive-app/src/review/server/post-marks.ts';
 import { checkBatch, pickCandidates, unmarked } from './social/batch.ts';
 import { contactSheets, prepare, probe } from './social/media.ts';
-import { parseLookups, planQueue, postedStems, postsNear, readPages } from './social/queue.ts';
+import {
+  addSent,
+  madeAt,
+  parseLookups,
+  planQueue,
+  postedStems,
+  postsToCheck,
+  readDrafts,
+  takenDays,
+  unrecorded,
+} from './social/queue.ts';
 
 let passed = 0;
 async function test(name: string, fn: () => void | Promise<void>): Promise<void> {
@@ -135,32 +145,89 @@ process.on('exit', () => rmSync(tmp, { recursive: true, force: true }));
 
 /* ---------- history ---------- */
 
-const page = (results: object[]) =>
-  JSON.stringify({
-    results: results.map((r) => ({ social_set_id: 101486, status: 'published', ...r })),
-  });
+const draft = (id: number, status: string, at: string, title: string | null = null) => ({
+  id,
+  status,
+  social_set_id: 101486,
+  preview: '🌄',
+  draft_title: title,
+  updated_at: at,
+  scheduled_date: status === 'published' ? null : at,
+  published_at: status === 'published' ? at : null,
+});
+const page = (results: object[], count = results.length) => JSON.stringify({ results, count });
 
-await test('past posts come from saved pages, and never from another account', () => {
-  const saved = page([{ id: 7, preview: '🎥', updated_at: '2026-01-04T20:00:00Z' }]);
-  assert.deepEqual(readPages([saved, saved]), [
-    { id: 7, preview: '🎥', updatedAt: '2026-01-04T20:00:00Z' },
+await test('saved pages are read once each, and never from another account', () => {
+  const saved = page([draft(7, 'published', '2026-01-04T20:00:00Z')]);
+  assert.deepEqual(readDrafts([saved, saved]), [
+    {
+      id: 7,
+      status: 'published',
+      preview: '🌄',
+      title: null,
+      updatedAt: '2026-01-04T20:00:00Z',
+      date: '2026-01-04T20:00:00Z',
+    },
   ]);
-  assert.deepEqual(readPages([page([{ id: 8, status: 'draft' }])]), []);
-  assert.throws(() => readPages([page([{ id: 9, social_set_id: 172703 }])]), /172703/);
+  assert.deepEqual(readDrafts([page([draft(8, 'draft', '2026-01-04T20:00:00Z')])]), []);
+  const foreign = { ...draft(9, 'published', '2026-01-04T20:00:00Z'), social_set_id: 172703 };
+  assert.throws(() => readDrafts([page([foreign])]), /172703/);
+});
+
+await test('a cut-off list of waiting posts is refused, a cut-off list of past posts is fine', () => {
+  const at = '2026-01-04T20:00:00Z';
+  assert.throws(() => readDrafts([page([draft(1, 'scheduled', at)], 17)]), /1 of 17 scheduled/);
+  assert.equal(readDrafts([page([draft(1, 'published', at)], 565)]).length, 1);
 });
 
 await test('posts to check are unread ones made up to 7 days after a render of that kind', () => {
-  const at = (id: number, preview: string, updatedAt: string) => ({ id, preview, updatedAt });
-  const posts = [
-    at(1, '🌄', '2026-01-01T09:00:00Z'), // before the render
-    at(2, '🌄', '2026-01-01T15:30:00Z'), // half an hour after it, Toronto time
-    at(3, '🎥', '2026-01-02T15:30:00Z'), // a video cannot be a still
-    at(4, 'Some text', '2026-01-08T14:00:00Z'),
-    at(5, '🌄', '2026-01-09T14:00:00Z'), // too late
-    at(6, '🌄', '2026-01-02T15:30:00Z'), // already read
-  ];
-  assert.deepEqual(postsNear(posts, [a], new Set(['6'])), [2, 4]);
-  assert.deepEqual(postsNear(posts, ['Frame 1.png'], new Set()), []);
+  const at = (id: number, preview: string, updated: string) => ({
+    ...draft(id, 'published', updated),
+    preview,
+  });
+  const posts = readDrafts([
+    page([
+      at(1, '🌄', '2026-01-01T09:00:00Z'), // before the render
+      at(2, '🌄', '2026-01-01T15:30:00Z'), // half an hour after it, Toronto time
+      at(3, '🎥', '2026-01-02T15:30:00Z'), // a video cannot be a still
+      at(4, 'Some text', '2026-01-08T14:00:00Z'),
+      at(5, '🌄', '2026-01-09T14:00:00Z'), // too late
+      at(6, '🌄', '2026-01-02T15:30:00Z'), // already read
+    ]),
+  ]);
+  const known = new Set(['6']);
+  assert.deepEqual(postsToCheck(posts, [a], known, []), [2, 4]);
+  assert.deepEqual(postsToCheck(posts, [`holes-${a}`], known, []), [2, 4]);
+  const shot = 'CleanShot 2026-01-01 at 10.00.00@2x.png';
+  assert.deepEqual(postsToCheck(posts, [shot], known, []), [2, 4]);
+  assert.equal(madeAt('Frame 1.png'), null);
+});
+
+await test('waiting posts are always checked, whatever their date, unless we made them', () => {
+  const posts = readDrafts([
+    page([
+      draft(1, 'scheduled', '2027-05-01T17:00:00Z'),
+      draft(2, 'scheduled', '2027-05-02T17:00:00Z'),
+    ]),
+    page([draft(3, 'planned', '2027-05-03T17:00:00Z')]),
+  ]);
+  const sent = [{ name: b, draftId: 2, publishAt: '2027-05-02T17:00:00Z' }];
+  assert.deepEqual(postsToCheck(posts, [a], new Set(['1']), sent), [1, 3]);
+  assert.deepEqual([...takenDays(posts)], ['2027-05-01', '2027-05-02', '2027-05-03']);
+});
+
+await test('a post from an interrupted run is found by title, even once published', () => {
+  const posts = readDrafts([
+    page([draft(1, 'published', '2026-06-01T17:00:00Z', a)]),
+    page([draft(2, 'error', '2026-06-02T17:00:00Z', b)]),
+    page([draft(3, 'scheduled', '2026-06-03T17:00:00Z', c)]),
+    page([draft(4, 'published', '2026-06-04T17:00:00Z', 'My own title')]),
+  ]);
+  const sent = [{ name: c, draftId: 3, publishAt: '2026-06-03T17:00:00Z' }];
+  assert.deepEqual(unrecorded(posts, [a, b, c, d], sent), [
+    { name: a, draftId: 1, publishAt: '2026-06-01T17:00:00Z' },
+    { name: b, draftId: 2, publishAt: '2026-06-02T17:00:00Z' },
+  ]);
 });
 
 await test('looked-up filenames become history, and a gap in them is refused', () => {
@@ -230,6 +297,15 @@ await test('one a day, skipping taken days, posted and already sent renders', ()
       { name: d, publishAt: noon(14) },
     ],
   );
+});
+
+await test('records made at the same time are all kept, and never twice', async () => {
+  const file = join(tmp, 'sent.json');
+  const entry = (i: number) => ({ name: `f${i}.png`, draftId: i, publishAt: noon(11) });
+  await Promise.all(Array.from({ length: 8 }, (_, i) => addSent(file, entry(i))));
+  const saved = JSON.parse(readFileSync(file, 'utf8')) as { draftId: number }[];
+  assert.deepEqual(saved.map((s) => s.draftId).sort(), [0, 1, 2, 3, 4, 5, 6, 7]);
+  await assert.rejects(addSent(file, entry(3)), /f3\.png was already recorded/);
 });
 
 /* ---------- media ---------- */

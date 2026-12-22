@@ -20,13 +20,13 @@ description: >
 
 1. **Account.** Call `get_social_set_details` for `101486`. The username must be `winkerVSbecks`, X `winkerVSbecks`, Bluesky `varun.ca` and Threads `vvvrnv`. If anything differs, stop and say what.
 
-2. **Repeats.** Call `list_drafts` with `status: published`, `order_by: -published_at`, `limit: 50`, going back far enough to pass the oldest approved render. Full pages are saved to files. Save any page that comes back inline to a file yourself. Run `npm run social -- nearby <page files>`. For each id it prints, call `get_draft`, then `get_media_status` for each media id, and write `<post id> <filename>` lines (`<post id> NONE` for a post without media) to a temporary file. For more than about 15 ids, give the lookups to subagents on a small model, limited to those two read-only tools. Then run `npm run social -- posted <files>`.
+2. **Read Typefully.** Call `list_drafts` with `limit: 50` for each status: `scheduled`, `planned`, `publishing`, `error`, and `published` (with `order_by: -published_at`). Get every page of the first four. For `published`, go back past the date of the oldest approved render. Large pages are saved to files for you; save any page that comes back inline to a file yourself, unchanged. The commands below take all these files together as `<pages>`.
 
-3. **Free days.** Call `list_drafts` for `scheduled` and for `planned`. If a draft's title is an approved filename that is not in `output/.review/social-queue.json`, an earlier run stopped halfway: record it with `npm run social -- sent` and do not schedule it again. Convert the other scheduled dates to Toronto days for `--taken`.
+3. **Repeats.** Run `npm run social -- nearby <pages>`. For each id it prints, call `get_draft`, then `get_media_status` for each media id, and write `<post id> <filename>` lines (`<post id> NONE` for a post without media) to a temporary file. For more than about 15 ids, give the lookups to subagents on a small model, limited to those two read-only tools. Then run `npm run social -- posted <files>`.
 
-4. **Plan and ask.** Run `npm run social -- queue --taken <days>`. Show the list with dates and the three accounts, name anything left out and why, and ask for a yes.
+4. **Prepare.** Run `npm run social -- queue <pages> --prepare`. It records posts left over from an interrupted run, skips days that are taken, converts files that are too large, and writes `output/.review/outbox/outbox.json`.
 
-5. **Prepare.** Run the same command with `--prepare`. It converts files that are too large and writes `output/.review/outbox/outbox.json`.
+5. **Ask.** Show every entry in `outbox.json` with its date and the three accounts, and pass on everything the command said was left out or is no longer approved. Ask for a yes. Do not run `queue --prepare` again after the yes: it would rebuild the list. If the list has to change, or the first date has passed, prepare again and ask again.
 
 6. **Send.** Uploads can run together; create each post only once its file is ready. For each entry in `outbox.json`:
    1. `create_media_upload` with `file_name` and `alt_text`.
@@ -37,4 +37,4 @@ description: >
 
    If `create_draft` fails or times out, do not repeat it. Look for the title in the scheduled drafts first.
 
-7. **Check.** List the scheduled drafts and confirm one a day, on the three platforms, matching the plan. Report what was scheduled and anything skipped. Then delete `output/.review/outbox/`.
+7. **Check.** List the scheduled drafts with `limit: 50`, every page, and confirm one a day, on the three platforms, matching the plan. Report what was scheduled and anything skipped. Then delete `output/.review/outbox/`.

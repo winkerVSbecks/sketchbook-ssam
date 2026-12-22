@@ -88,7 +88,10 @@ export function PostsSheet() {
     isRejected(p)
       ? save(() => post('/api/post-rejects', { group: p.group, rejected: false }), 0)
       : save(async () => {
-          await post('/api/post-marks', { name: p.name, verdict: 'no', note });
+          // Keep an earlier answer, so undoing the rejection brings it back.
+          if (!ready?.marks.marks[p.name]) {
+            await post('/api/post-marks', { name: p.name, verdict: 'no', note });
+          }
           await post('/api/post-rejects', { group: p.group, rejected: true });
         }, 0);
 
