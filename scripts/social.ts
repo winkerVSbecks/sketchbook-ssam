@@ -91,8 +91,9 @@ const readApproved = async () =>
   approvedNames(await readMarks(), sessionsOf(listOutput()), readLabels());
 
 async function nearbyCommand(_: Flags, pages: string[]): Promise<void> {
-  const sent = new Set(readSent().map((s) => s.name));
-  const names = (await readApproved()).filter((name) => !sent.has(name));
+  const done = postedStems(readHistory());
+  for (const { name } of readSent()) done.add(stemOf(name));
+  const names = (await readApproved()).filter((name) => !done.has(stemOf(name)));
   const posts = readPages(pages.map((path) => readFileSync(path, 'utf8')));
   const ids = postsNear(posts, names, new Set(Object.keys(readHistory())));
   console.log(`${ids.length} of ${posts.length} posts to look up:\n${ids.join(' ')}`);
