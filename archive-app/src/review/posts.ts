@@ -116,15 +116,20 @@ function noonOn(day: string): Date {
   return new Date(guess.getTime() + (12 - Number(hourFormat.format(guess))) * 3_600_000);
 }
 
-/** The next `count` free noons as ISO UTC, one a day from tomorrow, skipping `takenDays`. */
+/** Room to upload before a post is due. */
+const LEAD_MS = 30 * 60_000;
+
+/** The next `count` free noons as ISO UTC, one a day, skipping `takenDays`. Today counts if noon is far enough off. */
 export function nextNoons(now: Date, takenDays: Set<string>, count: number): string[] {
   const out: string[] = [];
   // Step through calendar days at 12:00 UTC, where adding a day never lands on the same date twice.
   const cursor = new Date(`${torontoDay(now)}T12:00:00.000Z`);
   while (out.length < count) {
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
     const day = cursor.toISOString().slice(0, 10);
-    if (!takenDays.has(day)) out.push(noonOn(day).toISOString());
+    const noon = noonOn(day);
+    const inTime = noon.getTime() - now.getTime() >= LEAD_MS;
+    if (inTime && !takenDays.has(day)) out.push(noon.toISOString());
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   return out;
 }

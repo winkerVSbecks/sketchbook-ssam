@@ -114,8 +114,8 @@ await test('a rejected series drops every session with that label', () => {
   ]);
 });
 
-await test('noons start tomorrow, skip taken days and survive DST', () => {
-  assert.deepEqual(nextNoons(new Date('2027-03-12T15:00:00Z'), new Set(['2027-03-14']), 2), [
+await test('noons start today if there is time, skip taken days and survive DST', () => {
+  assert.deepEqual(nextNoons(new Date('2027-03-12T16:45:00Z'), new Set(['2027-03-14']), 2), [
     '2027-03-13T17:00:00.000Z',
     '2027-03-15T16:00:00.000Z',
   ]);
@@ -123,6 +123,10 @@ await test('noons start tomorrow, skip taken days and survive DST', () => {
   assert.deepEqual(nextNoons(new Date('2027-03-13T03:00:00Z'), new Set(), 1), [
     '2027-03-13T17:00:00.000Z',
   ]);
+  // Today counts until 30 minutes before noon, unless something is already scheduled.
+  const morning = new Date('2027-03-12T16:29:00Z');
+  assert.deepEqual(nextNoons(morning, new Set(), 1), ['2027-03-12T17:00:00.000Z']);
+  assert.deepEqual(nextNoons(morning, new Set(['2027-03-12']), 1), ['2027-03-13T17:00:00.000Z']);
   assert.equal(torontoDay(new Date('2027-01-01T04:59:00Z')), '2026-12-31');
 });
 
@@ -214,7 +218,7 @@ await test('approved means marked post, in marking order, and not in a rejected 
   assert.deepEqual(approvedNames(marks, sessionsOf([a, b, c, d]), {}), [d, a]);
 });
 
-const NOW = new Date('2027-01-10T15:00:00Z');
+const NOW = new Date('2027-01-10T18:00:00Z');
 const noon = (day: number) => `2027-01-${day}T17:00:00.000Z`;
 
 await test('one a day, skipping taken days, posted and already sent renders', () => {
