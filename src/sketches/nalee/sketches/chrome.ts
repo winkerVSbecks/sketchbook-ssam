@@ -33,7 +33,7 @@ const config = {
   hue: 285,
   chroma: 0.13,
   /** Lightness of the page, tinted with `hue`. */
-  ground: GROUNDS.pale,
+  ground: GROUNDS.dark,
   streaks: 0.75,
   glow: 0.6,
 };
