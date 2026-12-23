@@ -17,6 +17,9 @@ import type { DomainToWorld, Walker } from '..';
 // runs every frame: it inflates that into a normal and looks up a streaked
 // horizon, with the streaks laid along the pipe so they follow it round bends.
 
+/** Page lightness for each background. */
+const GROUNDS = { white: 1, pale: 0.92, dark: 0.16 };
+
 const config = {
   /** Grid steps; one more node than this each way. Low = chunky. */
   resolution: [4, 5],
@@ -29,8 +32,8 @@ const config = {
   thickness: 0.82,
   hue: 285,
   chroma: 0.13,
-  /** Lightness of the page, tinted with `hue`. 1 = white. */
-  ground: 0.92,
+  /** Lightness of the page, tinted with `hue`. */
+  ground: GROUNDS.pale,
   streaks: 0.75,
   glow: 0.6,
 };
@@ -365,7 +368,7 @@ const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRatio, ...
   pane.addBinding(config, 'shear', { min: -0.4, max: 0.4, step: 0.01 }).on('change', updateLayout);
   pane.addBinding(config, 'hue', { min: 0, max: 360, step: 1 }).on('change', updateColors);
   pane.addBinding(config, 'chroma', { min: 0, max: 0.2, step: 0.005 }).on('change', updateColors);
-  pane.addBinding(config, 'ground', { min: 0.05, max: 1, step: 0.01 }).on('change', updateColors);
+  pane.addBinding(config, 'ground', { options: GROUNDS }).on('change', updateColors);
   pane.addBinding(config, 'streaks', { min: 0, max: 1.5, step: 0.01 });
   pane.addBinding(config, 'glow', { min: 0, max: 1, step: 0.01 });
   pane.addButton({ title: 'New layout' }).on('click', () => {
