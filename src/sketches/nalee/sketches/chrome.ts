@@ -29,6 +29,8 @@ const config = {
   thickness: 0.82,
   hue: 285,
   chroma: 0.13,
+  /** Lightness of the page, tinted with `hue`. 1 = white. */
+  ground: 0.92,
   streaks: 0.75,
   glow: 0.6,
 };
@@ -140,6 +142,7 @@ const chromeFrag = /* glsl */ `#version 300 es
   uniform sampler2D uField;
   uniform vec3 uRamp[5];
   uniform vec3 uHaze;
+  uniform vec3 uGround;
   uniform vec2 uGlints[${MAX_GLINTS}];
   uniform int uGlintCount;
   uniform float uDpr;
@@ -222,7 +225,7 @@ const chromeFrag = /* glsl */ `#version 300 es
     // Thin frayed lines where the fine noise crosses its middle.
     tone += (smoothstep(0.52, 0.66, fine) - (1.0 - smoothstep(0.34, 0.48, fine))) * 1.1 * streaks;
 
-    // The rim picks up the white page, then closes with a dark hairline.
+    // The rim catches the light, then closes with a dark hairline.
     tone = mix(tone, 3.7, smoothstep(0.88, 0.96, t) * 0.75);
     tone = mix(tone, 0.9, smoothstep(-2.2, -0.8, edge) * 0.75);
     vec3 chrome = ramp(tone);
@@ -244,7 +247,7 @@ const chromeFrag = /* glsl */ `#version 300 es
         + exp(-abs(g.y) * 1.5 - g.x * g.x * 900.0)) * pulse;
     }
 
-    vec3 page = mix(vec3(1.0), uHaze, min(haze, 1.0) * uGlow);
+    vec3 page = mix(uGround, uHaze, min(haze, 1.0) * uGlow);
     float cover = 1.0 - smoothstep(-0.5, 0.5, edge * uDpr);
     vec3 color = mix(page, chrome, cover);
     color = mix(color, vec3(1.0), clamp(flare * uGlow * 1.4, 0.0, 1.0));
@@ -306,6 +309,7 @@ const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRatio, ...
       uField: { value: fieldTarget.texture },
       uRamp: { value: [] as number[][] },
       uHaze: { value: [1, 1, 1] },
+      uGround: { value: [1, 1, 1] },
       uGlints: { value: Array.from({ length: MAX_GLINTS }, () => [0, 0]) },
       uGlintCount: { value: 0 },
       uDpr: { value: pixelRatio },
@@ -349,9 +353,10 @@ const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRatio, ...
   }
 
   function updateColors(): void {
-    const { ramp, haze } = chromeColors(config.hue, config.chroma);
+    const { ramp, haze, ground } = chromeColors(config.hue, config.chroma, config.ground);
     chromeProgram.uniforms.uRamp.value = ramp;
     chromeProgram.uniforms.uHaze.value = haze;
+    chromeProgram.uniforms.uGround.value = ground;
   }
 
   pane
@@ -360,6 +365,7 @@ const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRatio, ...
   pane.addBinding(config, 'shear', { min: -0.4, max: 0.4, step: 0.01 }).on('change', updateLayout);
   pane.addBinding(config, 'hue', { min: 0, max: 360, step: 1 }).on('change', updateColors);
   pane.addBinding(config, 'chroma', { min: 0, max: 0.2, step: 0.005 }).on('change', updateColors);
+  pane.addBinding(config, 'ground', { min: 0.05, max: 1, step: 0.01 }).on('change', updateColors);
   pane.addBinding(config, 'streaks', { min: 0, max: 1.5, step: 0.01 });
   pane.addBinding(config, 'glow', { min: 0, max: 1, step: 0.01 });
   pane.addButton({ title: 'New layout' }).on('click', () => {
@@ -509,7 +515,11 @@ function packPrimitives(primitives: Primitive[]): Float32Array {
 }
 
 // Black to white through one hue; the middle stops carry the colour.
-function chromeColors(hue: number, chroma: number): { ramp: number[][]; haze: number[] } {
+function chromeColors(
+  hue: number,
+  chroma: number,
+  ground: number,
+): { ramp: number[][]; haze: number[]; ground: number[] } {
   const toRgb = converter('rgb');
   const rgb = (l: number, c: number, h: number): number[] => {
     const { r, g, b } = toRgb({ mode: 'oklch', l, c, h });
@@ -524,5 +534,7 @@ function chromeColors(hue: number, chroma: number): { ramp: number[][]; haze: nu
       rgb(0.995, chroma * 0.02, hue),
     ],
     haze: rgb(0.82, chroma * 0.75, hue + 25),
+    // White stays neutral; the tint deepens as the page darkens.
+    ground: rgb(ground, chroma * 0.55 * Math.sqrt(1 - ground), hue),
   };
 }
