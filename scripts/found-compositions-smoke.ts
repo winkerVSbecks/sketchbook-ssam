@@ -9,6 +9,7 @@ import { detect } from '../found-compositions/detect.js';
 import { flatten, resize, workingCopy } from '../found-compositions/flatten.js';
 import { buildRegions } from '../found-compositions/regions.js';
 import { overlap, scoreFrames, shortlist, windowSizes } from '../found-compositions/score.js';
+import { isColourable, traceShapes } from '../found-compositions/trace.js';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -338,6 +339,102 @@ test('the shortlist frames each set of shapes once', () => {
     kept.map((c: { shapes: string }) => c.shapes),
     ['1,2', '1,3'],
   );
+});
+
+console.log('trace');
+
+const traced = (paint: Paint) => traceShapes(regionsOf(scene(1280, 720, paint), { maxRegions: 5 }));
+type Edge = ReturnType<typeof traceShapes>['shapes'][number]['edges'][number];
+const drawn = (edges: Edge[]) => edges.filter((e) => !e.onFrame);
+const kinds = (edges: Edge[]) => drawn(edges).map((e) => e.kind);
+
+test('a straight edge is one line', () => {
+  const { borders } = traced((x) => (x < 500 ? RED : WHITE));
+  assert.equal(borders.length, 1);
+  assert.match(borders[0].path, /^M[^LAC]*L[^LAC]*$/);
+});
+
+test('a line 1.5° off vertical snaps, 4° does not', () => {
+  const lean = (degrees: number) => {
+    const slope = Math.tan((degrees * Math.PI) / 180);
+    const { shapes } = traced((x, y) => (x < 500 + (y - 360) * slope ? RED : WHITE));
+    const [edge] = drawn(shapes[0].edges);
+    return Math.abs(edge.from[0] - edge.to[0]);
+  };
+  assert.equal(lean(1.5), 0);
+  assert.ok(lean(4) > 40);
+});
+
+test('a circle is arcs only, within 3 px', () => {
+  const { shapes } = traced((x, y) => (Math.hypot(x - 640, y - 360) < 150 ? RED : WHITE));
+  const disc = drawn(shapes[1].edges);
+  assert.ok(disc.length > 0 && disc.every((e) => e.kind === 'arc'));
+  for (const e of disc) assert.ok(Math.abs((e.r ?? 0) - 150) < 3, String(e.r));
+});
+
+test('a rounded corner is line, arc, line', () => {
+  const { borders } = traced((x, y) => {
+    const dx = Math.max(0, 600 - x);
+    const dy = Math.max(0, 400 - y);
+    return x > 480 && y > 280 && Math.hypot(dx, dy) < 120 ? RED : WHITE;
+  });
+  assert.equal(borders.length, 1);
+  assert.equal(borders[0].path.replace(/[^LAC]/g, '').replace(/^L|L$/g, ''), 'A');
+});
+
+test('a wavy border falls back to curves', () => {
+  const { borders } = traced((x, y) =>
+    y < 360 + 70 * Math.sin(x / 95) + 40 * Math.sin(x / 41) ? BLUE : WHITE,
+  );
+  assert.match(borders[0].path, /C/);
+});
+
+test('both sides of a border use identical coordinates', () => {
+  const { shapes } = traced((x, y) => (x + y < 700 ? RED : y > 520 ? BLUE : WHITE));
+  const ends = (e: Edge) => [e.from.join(), e.to.join()].sort().join(' ');
+  const all = shapes.flatMap((s) => drawn(s.edges).map(ends));
+  for (const key of all) assert.equal(all.filter((k) => k === key).length, 2, key);
+});
+
+test('shapes that touch the frame run past it', () => {
+  const { shapes } = traced((x) => (x < 500 ? RED : WHITE));
+  const left = shapes[1];
+  assert.deepEqual(left.touches, ['top', 'bottom', 'left']);
+  const xs = left.edges.flatMap((e) => [e.from[0], e.to[0]]);
+  const ys = left.edges.flatMap((e) => [e.from[1], e.to[1]]);
+  assert.ok(Math.min(...xs) < 0 && Math.min(...ys) < 0 && Math.max(...ys) > 720);
+});
+
+test('areas add up to one, largest first', () => {
+  const { shapes } = traced((x, y) => (inside(x, y, [0, 0, 400, 300]) ? RED : WHITE));
+  assert.ok(Math.abs(shapes[0].area + shapes[1].area - 1) < 0.005);
+  assert.ok(shapes[0].area > shapes[1].area);
+  assert.deepEqual(shapes[1].touches, ['top', 'left']);
+  assert.deepEqual(
+    shapes.map((s) => s.neighbours),
+    [[1], [0]],
+  );
+});
+
+test('a hole stays a hole', () => {
+  const { shapes } = traced((x, y) => {
+    const d = Math.hypot(x - 640, y - 360);
+    return d < 130 ? BLUE : d < 260 ? RED : WHITE;
+  });
+  const ring = shapes.find((s) => s.neighbours.length === 2)!;
+  assert.equal(ring.path.match(/M/g)?.length, 2);
+});
+
+test('four mutually touching shapes need four colours', () => {
+  const k4 = [
+    [1, 2, 3],
+    [0, 2, 3],
+    [0, 1, 3],
+    [0, 1, 2],
+  ];
+  assert.equal(isColourable(k4, 3), false);
+  assert.equal(isColourable(k4, 4), true);
+  assert.equal(isColourable([[1], [0, 2], [1]], 2), true);
 });
 
 console.log('detection');
