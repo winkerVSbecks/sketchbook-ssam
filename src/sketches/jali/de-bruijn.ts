@@ -11,7 +11,15 @@ import type { Opening, Vec2 } from './screen';
 // The wide rhombi are cut out and the narrow ones stay stone, so the bars swell into
 // solid stars and darts that never settle into a repeat.
 
+/** Seeds of the versions worth keeping. */
+const saved = {
+  light: '174947',
+  dark: '885356',
+};
+
 const config = {
+  /** Set to a seed, such as `saved.light`, to redraw that version. Empty draws a new one. */
+  seed: '',
   /** Rhombus edge, as a fraction of the canvas width. */
   edge: 0.05,
   /** Bar thickness and slab depth, in rhombus edges. */
@@ -27,7 +35,7 @@ const GROWTH = FAMILIES / 2;
 
 type Rhombus = { points: Vec2[]; kind: 'thick' | 'thin' };
 
-Random.setSeed(Random.getRandomSeed());
+Random.setSeed(config.seed || Random.getRandomSeed());
 console.log('seed:', Random.getSeed());
 
 const palette = cuspPalette({ count: 3 });
