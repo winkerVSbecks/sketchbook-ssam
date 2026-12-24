@@ -12,7 +12,15 @@ import type { Opening, Vec2 } from './screen';
 // hexagons and squares, and the rays' angle drifts from the foot of the window to its point,
 // so one pattern sharpens from near-polygons into thin stars without a seam.
 
+/** Seeds of the versions worth keeping. */
+const saved = {
+  light: '531637',
+  dark: '960442',
+};
+
 const config = {
+  /** Set to a seed, such as `saved.light`, to redraw that version. Empty draws a new one. */
+  seed: '',
   /** Dodecagons across the opening. */
   columns: 3,
   /** Angle between ray and edge, in degrees, at the two ends of the window. Keep within 20–80. */
@@ -22,7 +30,7 @@ const config = {
   depth: 0.2,
 };
 
-Random.setSeed(Random.getRandomSeed());
+Random.setSeed(config.seed || Random.getRandomSeed());
 console.log('seed:', Random.getSeed());
 
 const palette = cuspPalette({ count: 3 });
