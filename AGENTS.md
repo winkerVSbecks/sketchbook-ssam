@@ -141,6 +141,12 @@ Follow them instead of reconstructing the steps:
 - `src/colors/cusphanger.ts` — `cuspPalette({ hue?, angle?, count?, shuffle?, saturation?, coolWarm?, ground?, gamut? })` builds a tinted ground plus foreground colours grouped by WCAG contrast into `high` (≈9:1 ink), `mid` (≈4.5:1 accent) and `low` (≈1.6:1 wash) tiers. Hues come off a ring: from the base hue (which tints the ground) a hue every `angle` degrees round the wheel, shuffled, `count` taken and sorted — harmony is a dial (small angle ≈ analogous, 120 ≈ triad, 180 ≈ complement) and the shuffle leaves gaps instead of an arc (`shuffle: false` takes the first `count` in sequence); each hue's ramp is `cusphanger`'s Wijffelaars Bézier through the cusp, gamut-clamped by `nutelch` (`oklchP3` default). `colors` is the `[bg, ...fg]` array sketches expect, as `oklch()` strings — pair with `settings.attributes = { colorSpace: 'display-p3' }` for a P3 canvas. Smoke test (`scripts/cusphanger-smoke.ts`) runs under `npm run test`.
 - Explorer: `src/sketches/terminal-ui/cusp-hanger.ts` (`VITE_SKETCH="sketches/terminal-ui/cusp-hanger" npm run dev`) — parameters, palette table, hue strip, the focused hue's chroma–lightness slice (sRGB shell solid, P3 reach hatched), a specimen on the palette's own ground and a copyable snippet; the chrome stays black and white so only the swatches carry colour. Also listed in the palette picker.
 
+## Found compositions (image to flat colour painting)
+
+- `found-compositions/` — a standalone local page in plain JavaScript, not an ssam sketch, so `verify-sketch` does not apply. Run `npx vite --port 5190 --strictPort` and open `/found-compositions/` (the piece) or `/found-compositions/debug.html` (regions, frames, scores, weight sliders).
+- `taste.js` is Varun's: weights, palettes and naming words. Ask before changing it.
+- Tests: `scripts/found-compositions-smoke.ts`, under `npm run test`. Bench: `npx tsx scripts/found-compositions-bench.ts` on `found-compositions/fixtures/` (gitignored: other people's images, never commit them). See `found-compositions/README.md`.
+
 ## Code Style Guidelines
 
 Prettier owns formatting and `tsc --noEmit` under `strict` owns typing; neither is
