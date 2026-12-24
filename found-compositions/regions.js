@@ -16,6 +16,10 @@ const ROW_MIN = 3;
 const ROW_HEIGHT_SPREAD = 0.35;
 const ROW_BASELINE = 0.2;
 const ROW_GAP = 1.5;
+/** Glow: a region this small, this full of lettering, with an edge this soft. */
+const GLOW_AREA = 0.15;
+const GLOW_TEXT = 0.15;
+const GLOW_STEP = 0.15;
 const RECTANGLE_FILL = 0.92;
 const ELLIPSE_MISS = 0.06;
 /** Members this alike are a repeated shape, such as windows, not a word. */
@@ -204,14 +208,13 @@ function markRows(marks, ids, lab, width, height, mask, halo, all = []) {
     if (ground.filter((g) => g !== null).length < ROW_MIN) continue;
     if (isRepeatedShape(row, ids, width)) continue;
     row.forEach((m, i) => {
-      if (ground[i] === null) return;
       found = true;
       const pad = Math.max(2, Math.round((m.y1 - m.y0) * 0.06));
       for (let y = Math.max(0, m.y0 - pad); y < Math.min(height, m.y1 + pad); y++) {
         for (let x = Math.max(0, m.x0 - pad); x < Math.min(width, m.x1 + pad); x++) {
           const p = y * width + x;
           const share = (lab[p * 3] - ground[i]) / (m.colour[0] - ground[i]);
-          if (ids[p] === m.id || (halo && share > 0.25)) mask[p] = 1;
+          if (ids[p] === m.id || (halo && ground[i] !== null && share > 0.25)) mask[p] = 1;
         }
       }
     });
@@ -309,10 +312,15 @@ class Heap {
 }
 
 /**
- * Joins neighbours, cheapest pair first. `reach` is how many pixels to look
- * either side of a border, so an enlarged, soft edge still reads as one step.
+ * Joins neighbours, cheapest pair first.
+ *
+ * @param options.maxRegions keep merging past clear edges until this few remain
+ * @param options.reach pixels to look either side of a border for its colour step, so an
+ *   enlarged, soft edge still reads as one step
+ * @param options.speck regions below this share of the image never survive
+ * @param options.thin nor do regions thinner than this many pixels
  */
-function merge(flat, reach, maxRegions) {
+export function mergeRegions(flat, { maxRegions = 0, reach = 2, speck = SPECK, thin = 0 } = {}) {
   const { labels, palette, lab, width, height } = flat;
   const { ids, count } = components(labels, width, height);
   const total = labels.length;
@@ -359,7 +367,9 @@ function merge(flat, reach, maxRegions) {
     }
   }
 
-  const size = (n) => (n.area / total) * Math.min(1, (2 * n.area) / n.rim / THIN);
+  const thickness = (n) => (2 * n.area) / n.rim;
+  const size = (n) => (n.area / total) * Math.min(1, thickness(n) / THIN);
+  const isScrap = (n) => n.area < total * speck || thickness(n) < thin;
   const heap = new Heap();
   const price = (A, B, link) => {
     const apart = Math.hypot(
@@ -368,7 +378,7 @@ function merge(flat, reach, maxRegions) {
       A.colour[2] - B.colour[2],
     );
     const cost = apart * Math.min(size(A), size(B)) * (link.step / link.length);
-    return Math.min(A.area, B.area) < total * SPECK ? cost * 1e-4 : cost;
+    return isScrap(A) || isScrap(B) ? cost * 1e-4 : cost;
   };
   const offer = (i, j) => {
     const a = Math.min(i, j);
@@ -453,23 +463,55 @@ function merge(flat, reach, maxRegions) {
   return { ids: final, regions, forced };
 }
 
-/**
- * @param options.textMask known lettering, used instead of looking for it
- * @param options.maxRegions keep merging past clear edges until this few remain
- */
-export function buildRegions(flat, { textMask, maxRegions = 0, reach = 2 } = {}) {
+/** Adds small, soft-edged regions that mostly surround lettering: its glow. Returns whether any. */
+function markGlow({ ids, regions, lab }, width, height, mask) {
+  const text = new Int32Array(regions.length);
+  const step = new Float64Array(regions.length);
+  const rim = new Int32Array(regions.length);
+  const add = (i, j, from, to) => {
+    const d = Math.hypot(
+      lab[from * 3] - lab[to * 3],
+      lab[from * 3 + 1] - lab[to * 3 + 1],
+      lab[from * 3 + 2] - lab[to * 3 + 2],
+    );
+    for (const id of [ids[i], ids[j]]) {
+      step[id] += d;
+      rim[id]++;
+    }
+  };
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i++) {
+      text[ids[i]] += mask[i];
+      if (x > 1 && x < width - 3 && ids[i] !== ids[i + 1]) add(i, i + 1, i - 1, i + 2);
+      if (y > 1 && y < height - 3 && ids[i] !== ids[i + width]) {
+        add(i, i + width, i - width, i + width * 2);
+      }
+    }
+  }
+  const glows = regions.map(
+    (r) =>
+      r.area < ids.length * GLOW_AREA &&
+      text[r.id] > r.area * GLOW_TEXT &&
+      step[r.id] < rim[r.id] * GLOW_STEP,
+  );
+  if (!glows.includes(true)) return false;
+  for (let i = 0; i < ids.length; i++) if (glows[ids[i]]) mask[i] = 1;
+  return true;
+}
+
+/** Regions of the whole image, with lettering found and dissolved. */
+export function buildRegions(flat, options) {
   const { width, height } = flat;
   const settle = (mask) => {
     const clean = mask.includes(1) ? dissolve(flat, mask) : flat;
-    return { ...merge(clean, reach, maxRegions), lab: clean.lab };
+    return { ...mergeRegions(clean, options), lab: clean.lab };
   };
-  const mask = textMask ?? findText(flat);
+  const mask = findText(flat);
   let result = settle(mask);
   // Letters painted in several tones only look like letters once they have merged.
-  if (!textMask) {
-    const { regions, ids, lab } = result;
-    const marks = regions.filter((r) => couldBeGlyph(r, height));
-    if (markRows(marks, ids, lab, width, height, mask, false, regions)) result = settle(mask);
-  }
+  const { regions, ids, lab } = result;
+  const marks = regions.filter((r) => couldBeGlyph(r, height));
+  if (markRows(marks, ids, lab, width, height, mask, false, regions)) result = settle(mask);
+  if (markGlow(result, width, height, mask)) result = settle(mask);
   return { ...result, textMask: mask, width, height };
 }

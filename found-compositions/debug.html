@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Found compositions: debug</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body {
+        margin: 24px;
+        background: #fff;
+        color: #111;
+        font:
+          13px/1.5 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      header,
+      #weights {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        align-items: center;
+        margin-bottom: 16px;
+      }
+      #weights label {
+        display: grid;
+        grid-template-columns: auto 3em;
+      }
+      #weights input {
+        grid-column: 1 / -1;
+        width: 130px;
+        accent-color: #111;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
+        gap: 24px;
+        align-items: start;
+      }
+      #map {
+        width: 100%;
+      }
+      #found {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 12px;
+        margin: 16px 0;
+      }
+      figure {
+        margin: 0;
+      }
+      figure canvas,
+      figure svg {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        margin-bottom: 4px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 2px 6px;
+        text-align: right;
+        font-weight: 400;
+        border-bottom: 1px solid #ddd;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span id="fixtures"></span>
+      <input id="file" type="file" accept="image/*" aria-label="Image" />
+      <button id="copy">Copy weights</button>
+      <span id="status" role="status">Drop an image, or pick a fixture.</span>
+    </header>
+    <div id="weights"></div>
+    <main>
+      <div>
+        <canvas id="map" width="0" height="0"></canvas>
+        <div id="found"></div>
+      </div>
+      <table>
+        <thead id="head"></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </main>
+    <script type="module" src="./debug.js"></script>
+  </body>
+</html>

@@ -48,6 +48,23 @@ async function load(file: string) {
   return { data: new Uint8ClampedArray(data), width: info.width, height: info.height };
 }
 
+/** A 12-megapixel stand-in for a photo: three planes, a disc, a soft shadow and grain. */
+function photo() {
+  const [width, height] = [4000, 3000];
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i += 4) {
+      const grain = ((x * 7919 + y * 104729) % 23) - 11;
+      const shade = Math.min(1, Math.max(0, (x * 0.6 + y - 2600) / 60)) * 70;
+      const disc = Math.hypot(x - 1100, y - 900) < 420;
+      const base = disc ? [230, 180, 40] : y > 2100 ? [90, 95, 105] : [205, 90, 60];
+      for (let c = 0; c < 3; c++) data[i + c] = base[c] - shade + grain;
+      data[i + 3] = 255;
+    }
+  }
+  return { data, width, height };
+}
+
 async function main() {
   if (!existsSync(FIXTURES)) throw new Error(`no fixtures in ${FIXTURES}`);
   let matched = 0;
@@ -55,20 +72,18 @@ async function main() {
   for (const file of readdirSync(FIXTURES).sort()) {
     if (!/\.(jpe?g|png|webp)$/i.test(file)) continue;
     const pixels = await load(join(FIXTURES, file));
-    detect(pixels); // warm up, so timings are not of cold code
+    const { timings: _, ...first } = detect(pixels); // also warms up the code being timed
     const started = performance.now();
-    const { timings, ...first } = detect(pixels);
+    const { timings, ...second } = detect(pixels);
     const ms = Math.round(performance.now() - started);
-    const { timings: _, ...second } = detect(pixels);
     assert.deepEqual(first, second, `${file} changed between runs`);
 
     const steps = Object.entries(timings).map(([k, v]) => `${k} ${Math.round(v as number)}`);
     console.log(`${file}: ${ms} ms (${steps.join(', ')}), repeatable`);
     console.log(
-      `  scores ${first.candidates
-        .slice(0, 5)
-        .map((c) => c.score.toFixed(2))
-        .join(' ')}`,
+      `  traced score (first score): ${first.compositions
+        .map((c) => `${c.score.toFixed(2)} (${c.firstScore.toFixed(2)})`)
+        .join('  ')}`,
     );
     for (const [x, y, w] of PROTOTYPE[parse(file).name] ?? []) {
       const right = Math.min(pixels.width, x + w);
@@ -79,6 +94,11 @@ async function main() {
       console.log(`  prototype ${x}, ${y}, ${w}: best overlap ${best.toFixed(2)}`);
     }
   }
+  const large = photo();
+  const started = performance.now();
+  const { compositions } = detect(large);
+  const ms = Math.round(performance.now() - started);
+  console.log(`12-megapixel stand-in: ${ms} ms, ${compositions.length} compositions`);
   console.log(`prototype frames matched: ${matched}/${known}`);
 }
 

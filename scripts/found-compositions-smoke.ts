@@ -7,8 +7,15 @@ import assert from 'node:assert/strict';
 
 import { detect } from '../found-compositions/detect.js';
 import { flatten, resize, workingCopy } from '../found-compositions/flatten.js';
+import { createLatest } from '../found-compositions/intake.js';
 import { buildRegions } from '../found-compositions/regions.js';
-import { overlap, scoreFrames, shortlist, windowSizes } from '../found-compositions/score.js';
+import {
+  overlap,
+  scoreFrames,
+  scoreShapes,
+  shortlist,
+  windowSizes,
+} from '../found-compositions/score.js';
 import { isColourable, traceShapes } from '../found-compositions/trace.js';
 
 let passed = 0;
@@ -209,6 +216,29 @@ test('thousands of specks on one ground merge quickly', () => {
   assert.ok(ms < 1500, `${Math.round(ms)} ms`);
 });
 
+test('the glow round lettering goes with it, a label box stays', () => {
+  const ink = word('HULTHEL', 60, 60, 60);
+  const near = (x: number, y: number) => {
+    for (const [dx, dy] of [
+      [0, 0],
+      [9, 0],
+      [-9, 0],
+      [0, 9],
+      [0, -9],
+      [6, 6],
+      [-6, -6],
+    ]) {
+      if (ink(x + dx, y + dy)) return true;
+    }
+    return false;
+  };
+  const page = (ground: Paint) =>
+    regionsOf(scene(640, 360, (x, y) => (ink(x, y) ? [250, 170, 70] : ground(x, y))));
+  assert.equal(page((x, y) => (near(x, y) ? [52, 14, 40] : [30, 0, 30])).regions.length, 1);
+  const box: Box = [40, 40, 350, 100];
+  assert.equal(page((x, y) => (inside(x, y, box) ? BLACK : WHITE)).regions.length, 2);
+});
+
 test('rows of plain rectangles and of circles are not text', () => {
   const bars = regionsOf(
     scene(600, 200, (x, y) => (x % 120 > 40 && x % 120 < 100 && y > 40 && y < 160 ? RED : WHITE)),
@@ -220,14 +250,6 @@ test('rows of plain rectangles and of circles are not text', () => {
     assert.equal(map.regions.length, 6);
     assert.ok(map.textMask.every((v: number) => v === 0));
   }
-});
-
-test('a supplied text mask dissolves a lone cropped letter', () => {
-  const ink = word('U', 100, 40, 150);
-  const page = scene(400, 225, (x, y) => (ink(x, y) ? BLACK : YELLOW));
-  const textMask = new Uint8Array(400 * 225).map((_, i) => (ink(i % 400, (i / 400) | 0) ? 1 : 0));
-  assert.equal(regionsOf(page).regions.length, 2);
-  assert.equal(regionsOf(page, { textMask }).regions.length, 1);
 });
 
 test('maxRegions forces merging and reports how much', () => {
@@ -382,6 +404,24 @@ test('a rounded corner is line, arc, line', () => {
   assert.equal(borders[0].path.replace(/[^LAC]/g, '').replace(/^L|L$/g, ''), 'A');
 });
 
+test('a small pill is lines and arcs, not flat facets', () => {
+  const { borders } = traced((x, y) => {
+    const dx = Math.max(0, Math.abs(x - 640) - 120);
+    return Math.hypot(dx, y - 360) < 60 ? BLUE : WHITE;
+  });
+  const lines = borders[0].path.match(/L/g)?.length ?? 0;
+  assert.ok(lines <= 2 && /A/.test(borders[0].path), borders[0].path);
+});
+
+test('a ragged border comes back calm, and quickly', () => {
+  const rough = (x: number) => 14 * Math.sin(x / 5) + 9 * Math.sin(x / 2.3) + ((x * 7919) % 11);
+  const start = performance.now();
+  const { borders } = traced((x, y) => (y < 360 + rough(x) ? BLUE : WHITE));
+  assert.ok(performance.now() - start < 4000);
+  const main = borders.sort((a, b) => b.path.length - a.path.length)[0];
+  assert.ok((main.path.match(/[LAC]/g)?.length ?? 0) <= 14, main.path);
+});
+
 test('a wavy border falls back to curves', () => {
   const { borders } = traced((x, y) =>
     y < 360 + 70 * Math.sin(x / 95) + 40 * Math.sin(x / 41) ? BLUE : WHITE,
@@ -414,6 +454,17 @@ test('areas add up to one, largest first', () => {
     shapes.map((s) => s.neighbours),
     [[1], [0]],
   );
+});
+
+test('every outline is unbroken where three shapes meet', () => {
+  const { shapes } = traced((x, y) =>
+    y > 400 ? BLUE : Math.hypot(x - 500, y - 300) < 180 ? YELLOW : x > 640 ? RED : WHITE,
+  );
+  assert.equal(shapes.length, 4);
+  for (const s of shapes) {
+    assert.equal(s.path.match(/M/g)?.length, 1, s.path);
+    s.edges.forEach((e, i) => assert.deepEqual(e.to, s.edges[(i + 1) % s.edges.length].from));
+  }
 });
 
 test('a hole stays a hole', () => {
@@ -456,6 +507,89 @@ test('candidates never overlap by more than 30%', () => {
   for (const a of candidates) {
     for (const b of candidates) if (a !== b) assert.ok(overlap(a.frame, b.frame) <= 0.3);
   }
+});
+
+test('a composition has two to five shapes and takes three colours', () => {
+  const { compositions, reason } = detect(flag);
+  assert.equal(reason, null);
+  assert.ok(compositions.length > 0 && compositions.length <= 5);
+  for (const c of compositions) {
+    assert.ok(c.shapes.length >= 2 && c.shapes.length <= 5);
+    assert.ok(
+      isColourable(
+        c.shapes.map((s) => s.neighbours),
+        3,
+      ),
+    );
+  }
+});
+
+test('a frame that needed forcing scores below a clean one', () => {
+  const { shapes } = traced((x, y) => (x + y < 700 ? RED : y > 520 ? BLUE : WHITE));
+  assert.ok(scoreShapes(shapes, 1, 0.3).score < scoreShapes(shapes, 1, 0).score);
+  assert.equal(scoreShapes(shapes, 1, 0).parts.tension, 1);
+});
+
+test('fussy outlines score below calm ones', () => {
+  const { shapes } = traced((x, y) => (x + y < 700 ? RED : WHITE));
+  const fussy = shapes.map((s) => ({ ...s, edges: Array(40).fill(drawn(s.edges)[0]) }));
+  assert.ok(scoreShapes(fussy, 1, 0).score < scoreShapes(shapes, 1, 0).score);
+});
+
+test('flat colour gives no composition and says so', () => {
+  const { compositions, reason } = detect(scene(800, 450, () => YELLOW));
+  assert.deepEqual([compositions.length, reason], [0, 'none']);
+});
+
+test('a letter from a giant headline never becomes a shape', () => {
+  const ink = word('HULTHEL', 60, 80, 220);
+  const page = scene(1280, 720, (x, y) =>
+    ink(x, y) ? [20, 160, 60] : x + y > 1300 ? RED : y < 40 ? BLUE : WHITE,
+  );
+  const { compositions } = detect(page);
+  assert.ok(compositions.length > 0);
+  for (const s of compositions.flatMap((c) => c.shapes)) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(s.sourceColour.slice(i, i + 2), 16));
+    assert.ok(!(g > r + 40 && g > b + 40), s.sourceColour);
+  }
+});
+
+test('enlarging a soft edge adds no sliver between the shapes', () => {
+  // every edge is a 3 px ramp, as in a scaled-down screenshot
+  const ramp = (d: number) => Math.min(1, Math.max(0, d / 3 + 0.5));
+  const page = scene(1280, 720, (x, y) => {
+    const k = ramp(620 - x - y * 0.5);
+    return WHITE.map((c, i) => c * (1 - k) + BLACK[i] * k);
+  });
+  const { compositions } = detect(page);
+  assert.ok(compositions.length > 0);
+  for (const c of compositions) assert.equal(c.shapes.length, 2);
+});
+
+test('a small lone word does not come back as shapes in an enlarged frame', () => {
+  const ink = word('UT', 300, 200, 15);
+  const page = scene(1280, 720, (x, y) => (ink(x, y) ? BLACK : x > 340 + y / 3 ? RED : WHITE));
+  for (const s of detect(page).compositions.flatMap((c) => c.shapes)) {
+    assert.notEqual(s.sourceColour, '#000000');
+  }
+});
+
+test('an image no frame fits is a plain no', () => {
+  for (const [w, h] of [
+    [2000, 40],
+    [1, 1],
+  ]) {
+    assert.equal(detect(scene(w, h, (x) => (x % 200 < 100 ? RED : BLUE))).reason, 'none');
+  }
+});
+
+console.log('intake');
+
+test('only the newest request is current', () => {
+  const latest = createLatest();
+  const first = latest.next();
+  const second = latest.next();
+  assert.deepEqual([latest.isCurrent(first), latest.isCurrent(second)], [false, true]);
 });
 
 console.log(`\n${passed} passed`);

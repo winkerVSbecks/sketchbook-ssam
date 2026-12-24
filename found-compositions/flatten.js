@@ -154,7 +154,7 @@ export function workingCopy(pixels) {
   return { pixels: resize(pixels, whole, width, height), scale };
 }
 
-function toLab({ data, width, height }) {
+export function toLab({ data, width, height }) {
   const lab = new Float32Array(width * height * 3);
   let last = -1;
   for (let i = 0, p = 0, o = 0; i < width * height; i++, p += 4, o += 3) {
@@ -246,7 +246,8 @@ function meltTexture(lab, width, height, smoothing) {
   const share = textureOf(lab, width, height);
   let textured = 0;
   for (let i = 0; i < share.length; i++) if (share[i]) textured++;
-  if (textured === 0) return { lab, texture: 0 };
+  const melted = new Uint8Array(width * height);
+  if (textured === 0) return { lab, texture: 0, melted };
 
   const radius = Math.max(1, Math.round(TEXTURE_SIGMA * smoothing));
   let soft = lab;
@@ -257,9 +258,20 @@ function meltTexture(lab, width, height, smoothing) {
 
   const cols = Math.ceil(width / TEXTURE_BLOCK);
   const rows = Math.ceil(height / TEXTURE_BLOCK);
+  // One block further out, so pattern running up to an edge is melted all the way to it.
+  const grown = share.map((_, i) => {
+    const c = i % cols;
+    const r = (i / cols) | 0;
+    for (let v = Math.max(0, r - 1); v <= Math.min(rows - 1, r + 1); v++) {
+      for (let u = Math.max(0, c - 1); u <= Math.min(cols - 1, c + 1); u++) {
+        if (share[v * cols + u]) return 1;
+      }
+    }
+    return 0;
+  });
   const mask = (c, r) => {
     const i = Math.min(rows - 1, Math.max(0, r)) * cols + Math.min(cols - 1, Math.max(0, c));
-    return share[i];
+    return grown[i];
   };
   const out = new Float32Array(lab.length);
   for (let y = 0; y < height; y++) {
@@ -272,10 +284,11 @@ function meltTexture(lab, width, height, smoothing) {
       const lower = mask(c, r + 1) * (1 - u + c) + mask(c + 1, r + 1) * (u - c);
       const k = upper * (1 - v + r) + lower * (v - r);
       const i = (y * width + x) * 3;
+      melted[y * width + x] = k > 0.5 ? 1 : 0;
       for (let j = i; j < i + 3; j++) out[j] = lab[j] + (soft[j] - lab[j]) * k;
     }
   }
-  return { lab: out, texture: textured / share.length };
+  return { lab: out, texture: textured / share.length, melted };
 }
 
 /** Bilateral filter along one axis. Neighbours of a different colour barely count. */
@@ -414,7 +427,7 @@ function quantise(lab, width, height, colours) {
  */
 export function flatten(pixels, { smoothing = 1, colours = 12 } = {}) {
   const { width, height } = pixels;
-  const { lab, texture } = meltTexture(toLab(pixels), width, height, smoothing);
+  const { lab, texture, melted } = meltTexture(toLab(pixels), width, height, smoothing);
   let smooth = lab;
   for (let pass = 0; pass < SMOOTH_PASSES; pass++) {
     smooth = bilateral(smooth, width, height, 3, SMOOTH_COLOUR * smoothing);
@@ -425,5 +438,5 @@ export function flatten(pixels, { smoothing = 1, colours = 12 } = {}) {
   for (let i = 0; i < labels.length; i++) {
     labels[i] = nearest(palette, smooth[i * 3], smooth[i * 3 + 1], smooth[i * 3 + 2]);
   }
-  return { lab, labels, palette, width, height, texture };
+  return { lab, labels, palette, width, height, texture, melted };
 }

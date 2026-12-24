@@ -14,6 +14,11 @@ const CORNER_REACH = 12;
 const CORNER_TURN = 0.4;
 const BREAK_SPACING = 16;
 const MAX_BREAKS = 90;
+const CURVE_BREAKS = 40;
+/** A border with more than about one edge per this length is fussy. */
+const FUSSY_LENGTH = 220;
+/** How far either side a fussy border is averaged, tried in turn until it is calm. */
+const CALMING = [10, 24, 60, 120];
 const SNAP = Math.sin((2 * Math.PI) / 180);
 const SNAP_AREA_CHANGE = 0.05;
 
@@ -96,6 +101,13 @@ function findChains({ ids, width, height }) {
     edges[i] = 0;
   };
 
+  const exists = (x, y, d) => {
+    if ((d === 0 && x === width) || (d === 1 && y === height)) return false;
+    if ((d === 2 && x === 0) || (d === 3 && y === 0)) return false;
+    return isBorder(x, y, d);
+  };
+  const turnLeft = (x, y, d) => [(d + 3) % 4, d, (d + 1) % 4].find((way) => exists(x, y, way));
+
   const chains = [];
   const walk = (x, y, d) => {
     const start = y * line + x;
@@ -103,15 +115,12 @@ function findChains({ ids, width, height }) {
       left: idAt(left(x, y, d)),
       right: idAt(right(x, y, d)),
       start,
-      startLeft: left(x, y, d),
-      startRight: right(x, y, d),
+      firstWay: d,
       points: [[x, y]],
       turns: [],
     };
     for (;;) {
       take(x, y, d);
-      chain.endLeft = left(x, y, d);
-      chain.endRight = right(x, y, d);
       chain.points.push([x + DX[d] / 2, y + DY[d] / 2]);
       x += DX[d];
       y += DY[d];
@@ -121,6 +130,11 @@ function findChains({ ids, width, height }) {
       d = [d, (d + 1) % 4, (d + 3) % 4].find((next) => open(x, y, next));
     }
     chain.end = y * line + x;
+    // At each end, the way a region's outline carries on: as far left as it can,
+    // which keeps the region on its left.
+    chain.nextWay = turnLeft(x, y, d);
+    chain.previousWay = turnLeft(start % line, (start / line) | 0, (chain.firstWay + 2) % 4);
+    chain.lastWay = (d + 2) % 4;
     chain.points.push([x, y]);
     chain.closed = chain.end === start && degree[start] === 2;
     chains.push(chain);
@@ -145,14 +159,14 @@ function findChains({ ids, width, height }) {
 // ---------------------------------------------------------------- fitting
 
 /** Averages out the pixel staircase. The two ends stay put unless the chain is a loop. */
-function smooth(points, closed) {
+function smooth(points, closed, radius) {
   const n = points.length;
-  if (n < SMOOTH_RADIUS * 2 + 2) return points;
+  if (n < radius * 2 + 2) return points;
   let out = points;
   for (let pass = 0; pass < 2; pass++) {
     const src = out;
     out = src.map((p, i) => {
-      const reach = closed ? SMOOTH_RADIUS : Math.min(SMOOTH_RADIUS, i, n - 1 - i);
+      const reach = closed ? radius : Math.min(radius, i, n - 1 - i);
       if (reach === 0) return p;
       let x = 0;
       let y = 0;
@@ -167,25 +181,25 @@ function smooth(points, closed) {
   return out;
 }
 
-const turnAt = (points, i, closed) => {
+const turnAt = (points, i, closed, reach) => {
   const n = points.length;
   const at = (k) => (closed ? points[(k + n) % n] : points[k]);
-  if (!closed && (i < CORNER_REACH || i >= n - CORNER_REACH)) return 0;
-  const [ax, ay] = at(i - CORNER_REACH);
+  if (!closed && (i < reach || i >= n - reach)) return 0;
+  const [ax, ay] = at(i - reach);
   const [bx, by] = points[i];
-  const [cx, cy] = at(i + CORNER_REACH);
+  const [cx, cy] = at(i + reach);
   const a = Math.atan2(by - ay, bx - ax);
   const b = Math.atan2(cy - by, cx - bx);
   return Math.abs(((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
 };
 
-function corners(points, closed) {
-  const turns = points.map((_, i) => turnAt(points, i, closed));
+function corners(points, closed, reach) {
+  const turns = points.map((_, i) => turnAt(points, i, closed, reach));
   const found = [];
   for (let i = 0; i < turns.length; i++) {
     if (turns[i] < CORNER_TURN) continue;
     let top = true;
-    for (let k = -CORNER_REACH; k <= CORNER_REACH && top; k++) {
+    for (let k = -reach; k <= reach && top; k++) {
       const j = closed ? (i + k + turns.length) % turns.length : i + k;
       if (turns[j] > turns[i] || (turns[j] === turns[i] && k < 0)) top = false;
     }
@@ -206,7 +220,13 @@ function momentsOf(points) {
       sums[k][i + 1] = sums[k][i] + v;
     });
   });
-  return { ox, oy, over: (i, j) => sums.map((s) => s[j + 1] - s[i]) };
+  const out = new Float64Array(sums.length);
+  // Reuses one array: read it before asking for the next stretch.
+  const over = (i, j) => {
+    for (let k = 0; k < out.length; k++) out[k] = sums[k][j + 1] - sums[k][i];
+    return out;
+  };
+  return { ox, oy, over };
 }
 
 function lineOver(moments, i, j) {
@@ -244,15 +264,18 @@ const distanceTo = (fit, [x, y]) =>
     ? Math.abs((x - fit.x) * fit.dy - (y - fit.y) * fit.dx)
     : Math.abs(Math.hypot(x - fit.x, y - fit.y) - fit.r);
 
-/** How well a stretch follows a line or circle: null when any point strays too far. */
-function errorOf(fit, points, i, j) {
-  const slack = Math.min(CORNER_SLACK, (j - i) * 0.2);
+/**
+ * How well a stretch follows a line or circle: null when any point strays too far.
+ * `soft` holds the ends that are corners or junctions, where points may stray further.
+ */
+function errorOf(fit, points, i, j, density, soft) {
+  const slack = Math.min(CORNER_SLACK * density, (j - i) * 0.2);
   const step = Math.max(1, Math.floor((j - i) / 48));
   let sum = 0;
   let count = 0;
   for (let k = i; k <= j; k += step) {
     const d = distanceTo(fit, points[k]);
-    const nearEnd = k - i < slack || j - k < slack;
+    const nearEnd = (k - i < slack && soft.has(i)) || (j - k < slack && soft.has(j));
     if (d > (nearEnd ? CORNER_SLACK / 2 : TOLERANCE)) return null;
     if (nearEnd) continue;
     sum += d * d;
@@ -283,7 +306,7 @@ function curveOver(points, i, j) {
     );
   }
   const whole = along.at(-1) || 1;
-  let ts = along.map((l) => l / whole);
+  const ts = along.map((l) => l / whole);
   let fit = null;
   for (let round = 0; round < 4; round++) {
     let [aa, ab, bb, ax, bx] = [0, 0, 0, 0, 0];
@@ -308,31 +331,33 @@ function curveOver(points, i, j) {
     const c2 = [b[0] + tb[0] * lb, b[1] + tb[1] * lb];
     let worst = 0;
     let sum = 0;
-    ts = picked.map((p, k) => {
+    // Written out in x and y: this is the busiest loop in the tracer.
+    for (let k = 0; k < picked.length; k++) {
       const t = ts[k];
       const u = 1 - t;
-      const at = [0, 1].map(
-        (c) => u * u * u * a[c] + 3 * u * u * t * c1[c] + 3 * u * t * t * c2[c] + t * t * t * b[c],
-      );
-      const d1 = [0, 1].map(
-        (c) =>
-          3 * u * u * (c1[c] - a[c]) + 6 * u * t * (c2[c] - c1[c]) + 3 * t * t * (b[c] - c2[c]),
-      );
-      const off = Math.hypot(at[0] - p[0], at[1] - p[1]);
-      worst = Math.max(worst, off);
-      sum += off * off;
-      const slope = d1[0] * d1[0] + d1[1] * d1[1];
-      const moved = slope ? ((at[0] - p[0]) * d1[0] + (at[1] - p[1]) * d1[1]) / slope : 0;
-      return Math.min(1, Math.max(0, t - moved));
-    });
+      const [b0, b1, b2, b3] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+      const ox = b0 * a[0] + b1 * c1[0] + b2 * c2[0] + b3 * b[0] - picked[k][0];
+      const oy = b0 * a[1] + b1 * c1[1] + b2 * c2[1] + b3 * b[1] - picked[k][1];
+      const [d0, d1, d2] = [3 * u * u, 6 * u * t, 3 * t * t];
+      const sx = d0 * (c1[0] - a[0]) + d1 * (c2[0] - c1[0]) + d2 * (b[0] - c2[0]);
+      const sy = d0 * (c1[1] - a[1]) + d1 * (c2[1] - c1[1]) + d2 * (b[1] - c2[1]);
+      const off = ox * ox + oy * oy;
+      if (off > worst) worst = off;
+      sum += off;
+      const slope = sx * sx + sy * sy;
+      if (slope) ts[k] = Math.min(1, Math.max(0, t - (ox * sx + oy * sy) / slope));
+    }
+    worst = Math.sqrt(worst);
     if (!fit || worst < fit.worst)
       fit = { kind: 'curve', a, b, c1, c2, worst, error: sum / picked.length };
+    // Later rounds only polish: a curve this far out will not come back.
+    if (worst > TOLERANCE * 4) return null;
   }
   return fit.worst <= TOLERANCE ? fit : null;
 }
 
 /** The cheapest way to split a chain into lines, arcs and, if allowed, curves. */
-function split(points, breaks, withCurves) {
+function split(points, breaks, withCurves, density, soft) {
   const moments = momentsOf(points);
   const best = breaks.map(() => ({ cost: Infinity }));
   best[0] = { cost: 0 };
@@ -346,12 +371,12 @@ function split(points, breaks, withCurves) {
         if (all < best[e].cost) best[e] = { cost: all, from: s, fit };
       };
       const line = lineOver(moments, i, j);
-      const straight = errorOf(line, points, i, j);
+      const straight = errorOf(line, points, i, j, density, soft);
       if (straight !== null) offer(LINE_COST + straight * ERROR_COST, line);
       else if (s === e - 1) offer(MISFIT_COST, line);
       if (best[s].cost + ARC_COST >= best[e].cost || j - i < 12) continue;
       const circle = circleOver(moments, i, j);
-      const curved = circle && errorOf(circle, points, i, j);
+      const curved = circle && errorOf(circle, points, i, j, density, soft);
       if (circle && curved !== null) {
         const mid = points[(i + j) >> 1];
         const chord = { kind: 'line', x: points[i][0], y: points[i][1] };
@@ -375,9 +400,18 @@ function split(points, breaks, withCurves) {
   return { pieces, cost: best.at(-1).cost };
 }
 
+const lengthOf = (points) => {
+  let length = 0;
+  for (let i = 1; i < points.length; i++) {
+    length += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  }
+  return length;
+};
+
 /** Fits one border. Returns the pieces and, between them, the points where they meet. */
-function fitChain(chain) {
-  let points = smooth(chain.points, chain.closed);
+function fitChain(chain, density) {
+  const reach = Math.max(4, Math.round(CORNER_REACH * density));
+  let points = smooth(chain.points, chain.closed, Math.max(2, Math.round(SMOOTH_RADIUS * density)));
   if (chain.closed) {
     points = points.slice(0, -1);
     const whole = circleOver(momentsOf(points), 0, points.length - 1);
@@ -391,16 +425,32 @@ function fitChain(chain) {
         points: [...points, points[0]],
       };
     }
-    const sharpest = corners(points, true).sort((a, b) => b.turn - a.turn || a.i - b.i)[0]?.i ?? 0;
+    const sharpest =
+      corners(points, true, reach).sort((a, b) => b.turn - a.turn || a.i - b.i)[0]?.i ?? 0;
     points = [...points.slice(sharpest), ...points.slice(0, sharpest), points[sharpest]];
   }
   const last = points.length - 1;
-  const gap = Math.max(BREAK_SPACING, last / MAX_BREAKS);
-  const marks = new Set([0, last, ...corners(points, false).map((c) => c.i)]);
-  for (let k = gap; k < last - gap / 2; k += gap) marks.add(Math.round(k));
-  const breaks = [...marks].sort((a, b) => a - b);
-  let result = split(points, breaks, false);
-  if (result.pieces.length > 2) result = split(points, breaks, true);
+  const fit = (radius, withCurves) => {
+    const calmer = radius ? smooth(points, false, radius) : points;
+    const soft = new Set([0, last, ...corners(calmer, false, reach).map((c) => c.i)]);
+    const gap = Math.max(BREAK_SPACING * density, last / (withCurves ? CURVE_BREAKS : MAX_BREAKS));
+    const marks = new Set(soft);
+    for (let k = gap; k < last - gap / 2; k += gap) marks.add(Math.round(k));
+    const breaks = [...marks].sort((a, b) => a - b);
+    return { ...split(calmer, breaks, withCurves, density, soft), points: calmer };
+  };
+  let result = fit(0, false);
+  const allowed = () => 3 + lengthOf(result.points) / FUSSY_LENGTH;
+  // Curves cannot rescue a very ragged edge, and trying them is slow: go straight to smoothing.
+  if (result.pieces.length > 3 && result.pieces.length <= allowed() * 3) result = fit(0, true);
+  // A ragged edge is smoothed until it can be drawn with a few calm strokes.
+  for (const radius of CALMING) {
+    // Length after smoothing: a zigzag is far longer than the edge it follows.
+    if (result.pieces.length <= allowed()) break;
+    result = fit(Math.round(radius * density), true);
+  }
+  points = result.points;
+  for (const p of result.pieces) p.span = (p.j - p.i) / density;
   return { pieces: result.pieces, points };
 }
 
@@ -506,7 +556,7 @@ function placeEdges(borders, snap) {
       const node = nodes.get(key);
       node.fits.push(fit);
       // A line that was turned upright moves its ends by more than a corner would.
-      if (fit.axis) node.limit = Math.max(node.limit, 4 + (fit.j - fit.i) * SNAP);
+      if (fit.axis) node.limit = Math.max(node.limit, 4 + fit.span * SNAP);
     };
     join(chain.start, points[0], pieces[0]);
     join(chain.end, points.at(-1), pieces.at(-1));
@@ -522,10 +572,7 @@ function placeEdges(borders, snap) {
     const stops = [ends.get(chain.start)];
     for (let k = 1; k < pieces.length; k++) {
       const both = [pieces[k - 1], pieces[k]];
-      const limit = Math.max(
-        CORNER_SLACK,
-        ...both.map((f) => (f.axis ? 4 + (f.j - f.i) * SNAP : 0)),
-      );
+      const limit = Math.max(CORNER_SLACK, ...both.map((f) => (f.axis ? 4 + f.span * SNAP : 0)));
       stops.push(meet(points[pieces[k].i], both, limit));
     }
     stops.push(ends.get(chain.end));
@@ -544,7 +591,7 @@ function edgeOf(piece, from, to, points) {
     const move = (c, was, now) => [round(c[0] + now[0] - was[0]), round(c[1] + now[1] - was[1])];
     edge.c1 = move(piece.c1, piece.a, from);
     edge.c2 = move(piece.c2, piece.b, to);
-    edge.length = piece.j - piece.i;
+    edge.length = piece.span;
   }
   if (piece.kind === 'arc') {
     const mid = points[(piece.i + piece.j) >> 1];
@@ -668,21 +715,22 @@ function assemble(map, chains, fitted, snap) {
   const starts = new Map();
   const halves = [];
   for (const { chain, edges } of [...interior, ...frame]) {
-    const forward = { id: chain.left, edges, from: chain.start, to: chain.end };
-    forward.enter = chain.startLeft;
-    forward.leave = chain.endLeft;
+    const forward = {
+      id: chain.left,
+      edges,
+      key: `${chain.start}:${chain.firstWay}`,
+      next: `${chain.end}:${chain.nextWay}`,
+    };
     const backward = {
       id: chain.right,
       edges: edges.map(reversed).reverse(),
-      from: chain.end,
-      to: chain.start,
-      enter: chain.endRight,
-      leave: chain.startRight,
+      key: `${chain.end}:${chain.lastWay}`,
+      next: `${chain.start}:${chain.previousWay}`,
     };
     for (const half of [forward, backward]) {
       if (half.id === OUTSIDE) continue;
       halves.push(half);
-      starts.set(`${half.from}:${half.enter}`, half);
+      starts.set(half.key, half);
     }
   }
   const loops = map.regions.map(() => []);
@@ -690,7 +738,7 @@ function assemble(map, chains, fitted, snap) {
   for (const first of halves) {
     if (used.has(first)) continue;
     const loop = [];
-    for (let half = first; half && !used.has(half); half = starts.get(`${half.to}:${half.leave}`)) {
+    for (let half = first; half && !used.has(half); half = starts.get(half.next)) {
       used.add(half);
       loop.push(...half.edges);
     }
@@ -714,12 +762,23 @@ function touchesOf({ ids, width, height }, id) {
   return Object.keys(count).filter((side) => count[side] > span[side] * 0.01);
 }
 
+/** Each region's centre, as shares of the frame's width and height. */
+function centresOf({ ids, regions, width, height }) {
+  const sums = regions.map(() => [0, 0]);
+  for (let i = 0; i < ids.length; i++) {
+    sums[ids[i]][0] += (i % width) + 0.5;
+    sums[ids[i]][1] += Math.floor(i / width) + 0.5;
+  }
+  return regions.map((r) => [sums[r.id][0] / r.area / width, sums[r.id][1] / r.area / height]);
+}
+
 /** Traces a map of a few regions into shapes, largest first, in 1280 x 720 space. */
 export function traceShapes(map) {
   const chains = findChains(map);
+  const density = map.width / WIDTH;
   const fitted = chains
     .filter((c) => c.left !== OUTSIDE && c.right !== OUTSIDE)
-    .map((chain) => ({ chain, ...fitChain(chain) }));
+    .map((chain) => ({ chain, ...fitChain(chain, density) }));
 
   const total = map.width * map.height;
   const wrong = ({ loops }) =>
@@ -744,9 +803,11 @@ export function traceShapes(map) {
     }
     return { path: pathOf(edges), shapes: pair.sort((a, b) => a - b) };
   });
+  const centres = centresOf(map);
   const shapes = order.map((region, k) => ({
     path: result.loops[region.id].map((loop) => `${pathOf(loop)}Z`).join(''),
     area: region.area / total,
+    centre: centres[region.id],
     touches: touchesOf(map, region.id),
     neighbours: [...shared[k]]
       .filter(([, length]) => length >= NEIGHBOUR_LENGTH)

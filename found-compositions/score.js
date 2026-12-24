@@ -52,7 +52,7 @@ export const imbalance = (share, dx, dy) =>
   goodSize(share) / 2 + clamp(Math.hypot(dx, dy) / OFF_CENTRE) / 2;
 
 /** Mean colour step across the border of every pair of regions. */
-function borderSteps({ ids, lab, width, height, regions }) {
+export function borderSteps({ ids, lab, width, height, regions }, reach = 1) {
   const n = regions.length;
   const sum = new Float32Array(n * n);
   const count = new Uint32Array(n * n);
@@ -68,15 +68,26 @@ function borderSteps({ ids, lab, width, height, regions }) {
   for (let y = 0, i = 0; y < height; y++) {
     for (let x = 0; x < width; x++, i++) {
       if (x < width - 1 && ids[i] !== ids[i + 1]) {
-        add(i, i + 1, i - Math.min(1, x), i + Math.min(2, width - 1 - x));
+        add(i, i + 1, i - Math.min(reach, x), i + Math.min(reach + 1, width - 1 - x));
       }
       if (y < height - 1 && ids[i] !== ids[i + width]) {
-        add(i, i + width, i - Math.min(1, y) * width, i + Math.min(2, height - 1 - y) * width);
+        const from = i - Math.min(reach, y) * width;
+        add(i, i + width, from, i + Math.min(reach + 1, height - 1 - y) * width);
       }
     }
   }
-  for (let i = 0; i < sum.length; i++) if (count[i]) sum[i] /= count[i];
-  return (a, b) => sum[Math.min(a, b) * n + Math.max(a, b)];
+  let total = 0;
+  let length = 0;
+  for (let i = 0; i < sum.length; i++) {
+    if (!count[i]) continue;
+    total += sum[i];
+    length += count[i];
+    sum[i] /= count[i];
+  }
+  return {
+    between: (a, b) => sum[Math.min(a, b) * n + Math.max(a, b)],
+    mean: length ? total / length : 0,
+  };
 }
 
 /**
@@ -125,7 +136,7 @@ function slantedBorders({ ids, width, height }) {
  */
 export function scoreFrames(map, scale, weights = WEIGHTS) {
   const { ids, regions, textMask, width, height } = map;
-  const stepAcross = borderSteps(map);
+  const { between: stepAcross } = borderSteps(map);
   const slanted = slantedBorders(map);
   const seen = new Int32Array(regions.length);
   const sumX = new Float64Array(regions.length);
@@ -268,6 +279,38 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
   // Array.prototype.sort is stable, so equal scores keep the order they were scored in.
   ranked.sort((a, b) => b.score - a.score);
   return { ranked, searched, count };
+}
+
+/** Length of one curve or diagonal, in 1280 x 720 space, for full tension. */
+const TENSE_LENGTH = 720 / 4;
+
+/** Edges a composition can have before its outlines count as fussy. */
+const CALM_EDGES = 14;
+
+/** `hard` is the mean colour step across borders; `forced` the area merged past clear edges. */
+export function scoreShapes(shapes, hard, forced, weights = WEIGHTS) {
+  const [largest, ...rest] = shapes;
+  const main = shapes.filter((s) => s.area >= MAIN_SHARE);
+  const pull = (e) => {
+    if (e.onFrame) return 0;
+    if (e.kind === 'line') {
+      const lean = Math.min(Math.abs(e.from[0] - e.to[0]), Math.abs(e.from[1] - e.to[1]));
+      if (lean < SLANT * e.length) return 0;
+    }
+    return e.length / TENSE_LENGTH;
+  };
+  // Each border belongs to two shapes, so its edges are counted twice.
+  const edges = shapes.reduce((n, s) => n + s.edges.filter((e) => !e.onFrame).length, 0) / 2;
+  const calm = Math.min(1, CALM_EDGES / Math.max(1, edges));
+  const parts = {
+    few: FEW_SHAPES[shapes.length] ?? 0,
+    clean: calm * clamp(main.reduce((sum, s) => sum + s.area, 0) - forced),
+    crop: Math.min(1, rest.filter((s) => s.touches.length > 0).length / 2),
+    imbalance: imbalance(largest.area, largest.centre[0] - 0.5, (largest.centre[1] - 0.5) * ASPECT),
+    hard: clamp(hard / HARD_STEP),
+    tension: clamp(Math.max(0, ...shapes.flatMap((s) => s.edges.map(pull)))),
+  };
+  return { score: total(parts, weights), parts };
 }
 
 export function overlap(a, b) {
