@@ -5,11 +5,13 @@ import { cuspPalette } from '../../colors/cusphanger';
 
 // De Bruijn's multigrid. Five families of parallel lines are laid over each other and
 // every crossing of two lines becomes a rhombus, which together make a Penrose tiling.
-// The learning part is `rhombusAt`.
+// The technique is in `rhombusAt`.
 
 const config = {
   /** Distance from the canvas centre to its edge, in rhombus edges. */
   extent: 9,
+  /** Draw the five line families instead of the tiling they turn into. */
+  showGrid: false,
 };
 
 const FAMILIES = 5;
@@ -47,16 +49,29 @@ function crossing(j: number, kj: number, l: number, kl: number): Vec2 {
   return [(a * by - b * ay) / det, (ax * b - bx * a) / det];
 }
 
-// TODO(varun): turn a crossing into a rhombus.
-//   1. p = crossing(j, kj, l, kl).
-//   2. For every family i, index[i] = Math.ceil(p · directions[i] + shifts[i]).
-//      Set index[j] = kj and index[l] = kl exactly, because rounding is unreliable on a line.
-//   3. A corner is the sum of index[i] * directions[i] over all families. The four corners use
-//      (kj, kl), (kj + 1, kl), (kj + 1, kl + 1), (kj, kl + 1) for index[j] and index[l].
-//   4. Neighbouring families (l - j is 1 or 4) give a thick rhombus, the others a thin one.
-// Stand-in: returns nothing, so the sketch draws the five line families instead.
-function rhombusAt(_j: number, _kj: number, _l: number, _kl: number): Rhombus | null {
-  return null;
+// Each family's lines cut the plane into numbered strips, so any point has five strip numbers.
+// Read those as "take index[i] steps in direction i" and every region of the grid becomes one
+// corner of the tiling. Four regions touch where two lines cross, and their numbers differ only
+// in those two families, so the four corners are a rhombus with sides along the two directions.
+function rhombusAt(j: number, kj: number, l: number, kl: number): Rhombus {
+  const [px, py] = crossing(j, kj, l, kl);
+  const index = directions.map(([dx, dy], i) => Math.ceil(px * dx + py * dy + shifts[i]));
+
+  const corner = (stepJ: number, stepL: number): Vec2 => {
+    // Set these two by hand: the crossing lies on both lines, where rounding is unreliable.
+    index[j] = kj + stepJ;
+    index[l] = kl + stepL;
+    return [
+      directions.reduce((sum, [dx], i) => sum + index[i] * dx, 0),
+      directions.reduce((sum, [, dy], i) => sum + index[i] * dy, 0),
+    ];
+  };
+
+  return {
+    points: [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)],
+    // Neighbouring directions are 72° apart (thick); the others are 144° apart (thin).
+    kind: l - j === 1 || l - j === 4 ? 'thick' : 'thin',
+  };
 }
 
 /** Enough lines in each family to cover the canvas corners. */
@@ -68,8 +83,7 @@ function rhombi(): Rhombus[] {
     for (let l = j + 1; l < FAMILIES; l++) {
       for (let kj = -reach; kj <= reach; kj++) {
         for (let kl = -reach; kl <= reach; kl++) {
-          const rhombus = rhombusAt(j, kj, l, kl);
-          if (rhombus) found.push(rhombus);
+          found.push(rhombusAt(j, kj, l, kl));
         }
       }
     }
@@ -124,8 +138,8 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     const scale = width / (2 * config.extent);
     context.save();
     context.translate(width / 2, height / 2);
-    if (tiles.length > 0) drawTiles(scale);
-    else drawGrid(scale * GROWTH);
+    if (config.showGrid) drawGrid(scale * GROWTH);
+    else drawTiles(scale);
     context.restore();
   };
 };
