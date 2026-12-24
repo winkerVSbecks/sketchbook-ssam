@@ -7,14 +7,17 @@ import { cuspPalette } from '../../colors/cusphanger';
 
 // Repeated circle inversion. A few uneven circles nearly touch; every pixel is
 // reflected through whichever circle it is in until it lands outside all of them.
-// The learning part is `fold` in the fragment shader.
+// The technique is in `fold` in the fragment shader.
 
 const config = {
   seed: Random.getRandomSeed(),
   /** How far each circle drifts over the loop, in half-canvas units. */
-  drift: 0.02,
-  /** Space left between neighbouring circles, in half-canvas units. */
-  gap: 0.02,
+  drift: 0.015,
+  /**
+   * Space left between neighbouring circles, in half-canvas units. Keep it over twice `drift`,
+   * or two circles drifting toward each other overlap and the copies get cut off at the seam.
+   */
+  gap: 0.035,
 };
 
 const CIRCLES = 6;
@@ -87,14 +90,22 @@ int circleAt(vec2 p) {
   return -1;
 }
 
-// TODO(varun): repeat the inversion.
-//   While p is inside a circle (centre c, radius r), and for at most MAX_STEPS:
-//     p = c + (p - c) * r * r / dot(p - c, p - c);
-//   Set 'last' to the last circle used and return how many inversions it took.
-// Stand-in: stops at the first circle and never moves p, so the circles draw flat.
+// Inversion swaps a circle's inside and outside: a point at distance d from the centre moves
+// to distance r * r / d along the same ray. A pixel inside a circle is therefore showing what
+// lies outside it, including the other circles, which is where the nested copies come from.
+// Every landing in another circle is one more level of nesting.
 int fold(inout vec2 p, out int last) {
-  last = circleAt(p);
-  return last < 0 ? 0 : 1;
+  last = -1;
+  for (int n = 0; n < MAX_STEPS; n++) {
+    int i = circleAt(p);
+    if (i < 0) return n;
+    vec2 d = p - uCircles[i].xy;
+    float r = uCircles[i].z;
+    // The max() keeps the exact centre, which belongs at infinity, from dividing by zero.
+    p = uCircles[i].xy + d * r * r / max(dot(d, d), 1e-12);
+    last = i;
+  }
+  return MAX_STEPS;
 }
 
 vec3 shade(vec2 p) {
