@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 
 import { flatten, resize, workingCopy } from '../found-compositions/flatten.js';
 import { buildRegions } from '../found-compositions/regions.js';
+import { overlap, scoreFrames, shortlist, windowSizes } from '../found-compositions/score.js';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -235,6 +236,79 @@ test('maxRegions forces merging and reports how much', () => {
   const tight = regionsOf(stripes, { maxRegions: 5 });
   assert.equal(tight.regions.length, 5);
   assert.ok(tight.forced > 0.1);
+});
+
+console.log('frames');
+
+const framesOf = (p: Pixels) => scoreFrames(regionsOf(p), 1);
+
+test('ten sizes from 8% to 60%, evenly spaced by ratio', () => {
+  const s = windowSizes(1600, 900, 1600);
+  assert.equal(s.length, 10);
+  assert.ok(Math.abs(s[0] - 128) < 1 && Math.abs(s[9] - 960) < 1);
+  assert.ok(Math.abs(s[1] / s[0] - s[9] / s[8]) < 0.02);
+});
+
+test('a 16:9 image gives about 21,000 frames', () => {
+  const { count } = framesOf(scene(1600, 900, (x) => (x < 700 ? RED : WHITE)));
+  assert.ok(count > 19000 && count < 23000, String(count));
+});
+
+test('small sources only use frames at least 160 px wide', () => {
+  assert.ok(windowSizes(300, 200, 300).length > 0);
+  assert.ok(windowSizes(300, 200, 300).every((w: number) => w >= 160));
+});
+
+test('an image no frame fits gives nothing, without throwing', () => {
+  for (const [w, h] of [
+    [2000, 40],
+    [1, 1],
+    [120, 900],
+  ]) {
+    const { ranked, count } = framesOf(scene(w, h, (x) => (x % 200 < 100 ? RED : BLUE)));
+    assert.equal(ranked.length, 0);
+    assert.ok(count < 200 || h === 40);
+  }
+});
+
+test('flat colour is rejected', () => {
+  assert.equal(framesOf(scene(800, 450, () => RED)).ranked.length, 0);
+});
+
+test('a frame over marked text is rejected', () => {
+  const map = regionsOf(scene(800, 450, (x) => (x < 400 ? RED : WHITE)));
+  assert.ok(scoreFrames(map, 1).ranked.length > 0);
+  map.textMask = new Uint8Array(800 * 450).map((_, i) => (i % 13 === 0 ? 1 : 0));
+  assert.equal(scoreFrames(map, 1).ranked.length, 0);
+});
+
+test('three cropped shapes with a diagonal beat a centred box', () => {
+  const cropped = scene(800, 450, (x, y) => (x + y < 420 ? RED : y > 330 ? BLUE : WHITE));
+  const centred = scene(800, 450, (x, y) => (inside(x, y, [350, 180, 100, 90]) ? RED : WHITE));
+  assert.ok(framesOf(cropped).ranked[0].score > framesOf(centred).ranked[0].score);
+  assert.equal(framesOf(cropped).ranked[0].parts.tension, 1);
+});
+
+test('frames come back in source pixels', () => {
+  const map = regionsOf(scene(800, 450, (x, y) => (x + y < 420 ? RED : WHITE)));
+  const { frame } = scoreFrames(map, 0.5).ranked[0];
+  assert.ok(frame.w >= 128 && frame.x + frame.w <= 1600 && frame.y + frame.h <= 900);
+  assert.ok(Math.abs(frame.w / frame.h - 16 / 9) < 1e-6);
+});
+
+test('overlap is intersection over union', () => {
+  const a = { x: 0, y: 0, w: 16, h: 9 };
+  assert.equal(overlap(a, { x: 8, y: 0, w: 16, h: 9 }), 1 / 3);
+  assert.equal(overlap(a, { x: 40, y: 0, w: 16, h: 9 }), 0);
+});
+
+test('the shortlist keeps the better of two overlapping frames', () => {
+  const at = (x: number, score: number) => ({ frame: { x, y: 0, w: 16, h: 9 }, score, parts: {} });
+  const kept = shortlist([at(0, 0.9), at(4, 0.8), at(20, 0.7), at(60, 0.6)], 2);
+  assert.deepEqual(
+    kept.map((c: { frame: { x: number } }) => c.frame.x),
+    [0, 20],
+  );
 });
 
 console.log(`\n${passed} passed`);
