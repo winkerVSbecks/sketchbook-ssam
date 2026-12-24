@@ -1,0 +1,1430 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Chrome nalee rendering</title>
+    <meta
+      name="claude:search"
+      content="An interactive explainer of a two-pass WebGL shader that draws walking paths as liquid chrome pipes. Step through nine stages of the same frame, change thickness, lean, hue and streaks, point at a pixel to read its values, and trace reflected rays through a pipe's cross-section."
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #131313);
+        --ink: light-dark(#111, #eee);
+        --pencil: light-dark(#6b6b6b, #a0a0a0);
+        --hair: light-dark(#0000001f, #ffffff2b);
+        --well: light-dark(#f4f4f3, #1e1e1e);
+      }
+      :root[data-theme='light'] {
+        color-scheme: light;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        overflow-x: clip;
+      }
+      main {
+        max-width: 1240px;
+        margin: auto;
+        padding: 32px max(16px, 3vw) 72px;
+      }
+      h1 {
+        font-size: clamp(2rem, 1.55rem + 1.6vw, 3rem);
+        line-height: 1.1;
+        letter-spacing: -0.02em;
+        margin: 0 0 12px;
+      }
+      h2 {
+        font-size: 1.6rem;
+        line-height: 1.2;
+        letter-spacing: -0.015em;
+        margin: 0 0 10px;
+      }
+      h3 {
+        font-size: 1rem;
+        margin: 0 0 4px;
+      }
+      p {
+        margin: 0 0 14px;
+        max-width: 66ch;
+        text-wrap: pretty;
+      }
+      section {
+        border-top: 1px solid var(--hair);
+        margin-top: 56px;
+        padding-top: 28px;
+      }
+      .note {
+        color: var(--pencil);
+        font-size: 14px;
+      }
+      #bench {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+        gap: 20px 36px;
+        margin-top: 24px;
+      }
+      #print {
+        position: relative;
+        aspect-ratio: 1;
+        background: var(--well);
+        touch-action: pan-y;
+        cursor: crosshair;
+      }
+      #print canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #dot {
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        margin: -8px;
+        border: 2px solid #fff;
+        outline: 1px solid #000;
+        border-radius: 50%;
+        pointer-events: none;
+      }
+      #read {
+        min-height: 3em;
+        margin: 8px 0 0;
+        font-size: 14px;
+      }
+      #thumbs {
+        grid-column: 1/-1;
+        display: grid;
+        grid-template-columns: repeat(9, minmax(0, 1fr));
+        gap: 10px;
+      }
+      #thumbs button {
+        all: unset;
+        box-sizing: border-box;
+        cursor: pointer;
+        font-size: 13px;
+        line-height: 1.3;
+        color: var(--pencil);
+      }
+      #thumbs canvas {
+        width: 100%;
+        aspect-ratio: 1;
+        display: block;
+        margin-bottom: 6px;
+        outline: 1px solid var(--hair);
+      }
+      #thumbs [aria-current] {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      #thumbs [aria-current] canvas {
+        outline: 2px solid var(--ink);
+        outline-offset: 2px;
+      }
+      :focus-visible {
+        outline: 2px solid var(--ink) !important;
+        outline-offset: 3px;
+      }
+      pre {
+        font:
+          13px/1.55 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: var(--well);
+        padding: 12px 14px;
+        margin: 0 0 16px;
+        overflow-x: auto;
+      }
+      code {
+        font:
+          0.9em ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .btn,
+      select {
+        font: inherit;
+        font-size: 15px;
+        min-height: 44px;
+        padding: 0 14px;
+        border: 1px solid var(--hair);
+        background: var(--bg);
+        color: var(--ink);
+        border-radius: 0;
+        cursor: pointer;
+      }
+      .btn:hover {
+        border-color: var(--ink);
+      }
+      #say {
+        min-height: 15em;
+      }
+      .ctl {
+        display: grid;
+        grid-template-columns: 5.5em minmax(0, 1fr) 3em;
+        align-items: center;
+        gap: 0 12px;
+        font-size: 15px;
+        min-height: 40px;
+      }
+      .ctl output {
+        text-align: right;
+        color: var(--pencil);
+      }
+      input[type='range'] {
+        width: 100%;
+        accent-color: var(--ink);
+        height: 32px;
+        margin: 0;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 28px 40px;
+        margin-top: 20px;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      svg text {
+        fill: currentColor;
+        font-size: 14px;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        font-size: 14px;
+        color: var(--pencil);
+        margin-top: 8px;
+      }
+      .flow {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        margin: 10px 0 28px;
+        border-top: 2px solid var(--ink);
+      }
+      .flow > div {
+        padding: 12px 28px 4px 0;
+        position: relative;
+        font-size: 15px;
+      }
+      .flow > div:not(:last-child)::after {
+        content: '→';
+        position: absolute;
+        right: 9px;
+        top: 9px;
+      }
+      .flow canvas {
+        display: block;
+        width: 100%;
+        max-width: 150px;
+        aspect-ratio: 1;
+        margin-top: 10px;
+      }
+      .three {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 20px 36px;
+      }
+      .three p {
+        font-size: 15px;
+        margin: 0;
+      }
+      @media (max-width: 760px) {
+        #bench,
+        .two,
+        .three {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #thumbs {
+          display: flex;
+          overflow-x: auto;
+          padding: 3px 3px 8px;
+          order: 1;
+        }
+        #thumbs button {
+          flex: 0 0 84px;
+        }
+        #side {
+          order: 2;
+        }
+        #say {
+          min-height: 0;
+        }
+        .flow {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+        .flow > div {
+          padding-bottom: 16px;
+        }
+        svg text {
+          font-size: 17px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>How chrome nalee is rendered</h1>
+      <p>
+        There is no 3D model here. Each pixel finds its nearest pipe, pretends the surface there is
+        rounded, and looks up what a mirror at that angle would reflect. Step through the nine
+        stages, or point at the picture to read a pixel.
+      </p>
+
+      <div id="bench">
+        <div>
+          <div id="print">
+            <canvas
+              id="gl"
+              width="1080"
+              height="1080"
+              role="img"
+              aria-label="The chrome nalee sketch at the selected rendering stage"
+            ></canvas
+            ><canvas id="over" width="1080" height="1080" aria-hidden="true"></canvas
+            ><i id="dot" hidden></i>
+          </div>
+          <p id="read">Point at a pipe to read its values.</p>
+        </div>
+        <div id="side">
+          <div id="say" aria-live="polite">
+            <h2 id="st"></h2>
+            <p id="sd"></p>
+            <pre id="sc" tabindex="0"></pre>
+          </div>
+          <div class="row" style="margin-bottom: 14px">
+            <button class="btn" id="prev">Previous</button
+            ><button class="btn" id="next">Next</button><button class="btn" id="play">Pause</button
+            ><button class="btn" id="layout">New layout</button>
+          </div>
+          <div id="ctls"></div>
+          <label class="ctl" for="ground"
+            >Ground<select id="ground">
+              <option value="0.16">dark</option>
+              <option value="0.92">pale</option>
+              <option value="1">white</option>
+            </select></label
+          >
+        </div>
+        <div id="thumbs"></div>
+      </div>
+
+      <section>
+        <h2>A pipe is a bent mirror in a painted room</h2>
+        <p>
+          Slice across a horizontal pipe. You look straight down, and your line of sight bounces off
+          the surface. The shader paints the pixel with whatever part of the room that bounce points
+          at.
+        </p>
+        <label class="ctl" for="cut" style="max-width: 640px"
+          >Position<input type="range" id="cut" min="-1" max="1" step="0.01" value="-0.2" /><output
+            id="cuto"
+          ></output
+        ></label>
+        <p id="cutsay" style="min-height: 3em"></p>
+        <div class="two">
+          <figure>
+            <svg
+              id="sec"
+              viewBox="0 0 560 560"
+              role="img"
+              aria-label="Cross-section of a pipe with view rays reflecting into a ring that represents the room"
+            ></svg>
+            <figcaption>
+              The ring is the room, coloured by direction. The strip is the pipe seen from above.
+              The height is reconstructed for this drawing: the shader only ever has the surface
+              angle. The room is really infinitely far away.
+            </figcaption>
+          </figure>
+          <figure>
+            <svg
+              id="room"
+              viewBox="0 0 560 560"
+              role="img"
+              aria-label="Graph of the room function, tone against how far the reflection points toward the light"
+            ></svg>
+            <figcaption>
+              The same room as a graph. The jump from black to white at zero is the horizon, and it
+              is what makes the surface read as metal.
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section>
+        <h2>Finding the pipe is done once, shading it every frame</h2>
+        <p>
+          The geometry only changes with the layout, so its answer is stored in a texture. The
+          animation reads that texture back and never touches the paths.
+        </p>
+        <h3>When the layout, thickness or shear changes</h3>
+        <div class="flow">
+          <div>
+            Walkers fill a 4 by 5 step grid<canvas data-t="1" width="240" height="240"></canvas>
+          </div>
+          <div><span id="np"></span><canvas data-t="2" width="240" height="240"></canvas></div>
+          <div>Field pass: every pixel tests every shape and keeps the nearest</div>
+          <div>
+            Field texture, four floats per pixel<canvas
+              data-t="3"
+              width="240"
+              height="240"
+            ></canvas>
+          </div>
+        </div>
+        <h3>Every frame</h3>
+        <div class="flow">
+          <div>Field texture<canvas data-t="3" width="240" height="240"></canvas></div>
+          <div>Chrome pass: angle, reflection, noise, colour, glints</div>
+          <div>Canvas<canvas data-t="9" width="240" height="240"></canvas></div>
+          <div>Phase moves on. After 8 seconds it is back where it began</div>
+        </div>
+        <div class="three">
+          <div>
+            <h3>Field <code>x, y</code></h3>
+            <p>
+              Which way the pixel lies from the centreline, and how far. Length 1 is the pipe's
+              edge. This becomes the surface angle.
+            </p>
+          </div>
+          <div>
+            <h3>Field <code>z</code></h3>
+            <p>
+              Distance travelled along the pipe, in pipe radii. Noise is stretched along it, so
+              streaks follow bends.
+            </p>
+          </div>
+          <div>
+            <h3>Field <code>w</code></h3>
+            <p>
+              Signed distance across the pipe. It separates one streak from the next and tells round
+              caps from straight sides.
+            </p>
+          </div>
+        </div>
+        <p class="note" style="margin-top: 28px">
+          Source: <code>src/sketches/nalee/sketches/chrome.ts</code>. This page runs that file's two
+          shaders as of commit <code>6eef807</code>, with early exits added for the stages. Layouts
+          were generated by the sketch's walker code.
+        </p>
+      </section>
+    </main>
+    <script>
+      {
+        const LAYOUTS = [
+            {
+              seed: '6',
+              walks: [
+                [
+                  [0, 5],
+                  [1, 5],
+                  [1, 4],
+                  [0, 4],
+                  [0, 3],
+                ],
+                [
+                  [1, 0],
+                  [2, 0],
+                  [2, 1],
+                  [2, 2],
+                  [3, 2],
+                  [3, 1],
+                ],
+                [
+                  [4, 4],
+                  [4, 3],
+                  [4, 2],
+                  [4, 1],
+                  [4, 0],
+                  [3, 0],
+                ],
+                [
+                  [2, 5],
+                  [2, 4],
+                  [2, 3],
+                  [1, 3],
+                ],
+                [
+                  [1, 1],
+                  [0, 1],
+                  [0, 2],
+                  [1, 2],
+                ],
+                [
+                  [3, 3],
+                  [3, 4],
+                  [3, 5],
+                  [4, 5],
+                ],
+                [[0, 0]],
+              ],
+              glints: [
+                [1, 2],
+                [1, 3],
+              ],
+            },
+            {
+              seed: '20',
+              walks: [
+                [
+                  [2, 1],
+                  [2, 2],
+                  [1, 2],
+                  [0, 2],
+                ],
+                [
+                  [1, 0],
+                  [1, 1],
+                  [0, 1],
+                  [0, 0],
+                ],
+                [
+                  [2, 3],
+                  [1, 3],
+                  [0, 3],
+                ],
+                [
+                  [1, 5],
+                  [0, 5],
+                  [0, 4],
+                  [1, 4],
+                ],
+                [
+                  [3, 0],
+                  [2, 0],
+                ],
+                [
+                  [2, 4],
+                  [2, 5],
+                  [3, 5],
+                  [3, 4],
+                  [3, 3],
+                  [3, 2],
+                  [3, 1],
+                  [4, 1],
+                  [4, 2],
+                  [4, 3],
+                  [4, 4],
+                  [4, 5],
+                ],
+                [[4, 0]],
+              ],
+              glints: [
+                [0, 0],
+                [1, 4],
+              ],
+            },
+            {
+              seed: '9',
+              walks: [
+                [
+                  [4, 1],
+                  [4, 2],
+                  [3, 2],
+                ],
+                [
+                  [3, 5],
+                  [4, 5],
+                ],
+                [
+                  [4, 4],
+                  [3, 4],
+                ],
+                [
+                  [2, 4],
+                  [2, 3],
+                  [2, 2],
+                  [2, 1],
+                  [2, 0],
+                  [1, 0],
+                  [1, 1],
+                  [1, 2],
+                  [1, 3],
+                  [1, 4],
+                  [1, 5],
+                  [2, 5],
+                ],
+                [
+                  [4, 0],
+                  [3, 0],
+                  [3, 1],
+                ],
+                [
+                  [3, 3],
+                  [4, 3],
+                ],
+                [
+                  [0, 4],
+                  [0, 5],
+                ],
+                [
+                  [0, 1],
+                  [0, 2],
+                  [0, 3],
+                ],
+                [[0, 0]],
+              ],
+              glints: [
+                [0, 3],
+                [0, 5],
+              ],
+            },
+            {
+              seed: '2',
+              walks: [
+                [[4, 0]],
+                [
+                  [1, 0],
+                  [1, 1],
+                  [2, 1],
+                ],
+                [
+                  [4, 1],
+                  [3, 1],
+                  [3, 2],
+                  [4, 2],
+                ],
+                [
+                  [2, 3],
+                  [3, 3],
+                  [4, 3],
+                  [4, 4],
+                  [3, 4],
+                  [2, 4],
+                  [1, 4],
+                  [0, 4],
+                  [0, 3],
+                  [1, 3],
+                ],
+                [
+                  [1, 2],
+                  [2, 2],
+                ],
+                [
+                  [3, 0],
+                  [2, 0],
+                ],
+                [
+                  [2, 5],
+                  [1, 5],
+                  [0, 5],
+                ],
+                [
+                  [0, 0],
+                  [0, 1],
+                  [0, 2],
+                ],
+                [
+                  [4, 5],
+                  [3, 5],
+                ],
+              ],
+              glints: [
+                [2, 1],
+                [4, 2],
+              ],
+            },
+            {
+              seed: '8',
+              walks: [
+                [
+                  [0, 1],
+                  [1, 1],
+                  [2, 1],
+                ],
+                [
+                  [3, 1],
+                  [3, 2],
+                  [3, 3],
+                  [3, 4],
+                  [3, 5],
+                  [4, 5],
+                  [4, 4],
+                  [4, 3],
+                ],
+                [
+                  [2, 3],
+                  [1, 3],
+                  [0, 3],
+                  [0, 4],
+                  [1, 4],
+                  [2, 4],
+                  [2, 5],
+                  [1, 5],
+                  [0, 5],
+                ],
+                [
+                  [0, 0],
+                  [1, 0],
+                  [2, 0],
+                  [3, 0],
+                ],
+                [
+                  [4, 2],
+                  [4, 1],
+                  [4, 0],
+                ],
+                [
+                  [1, 2],
+                  [2, 2],
+                ],
+                [[0, 2]],
+              ],
+              glints: [
+                [0, 5],
+                [3, 0],
+              ],
+            },
+            {
+              seed: '16',
+              walks: [
+                [
+                  [0, 3],
+                  [1, 3],
+                  [1, 4],
+                  [2, 4],
+                  [3, 4],
+                  [4, 4],
+                  [4, 3],
+                ],
+                [
+                  [0, 5],
+                  [0, 4],
+                ],
+                [
+                  [3, 0],
+                  [3, 1],
+                  [3, 2],
+                  [4, 2],
+                  [4, 1],
+                  [4, 0],
+                ],
+                [
+                  [0, 2],
+                  [0, 1],
+                  [0, 0],
+                ],
+                [
+                  [2, 0],
+                  [1, 0],
+                  [1, 1],
+                  [2, 1],
+                ],
+                [
+                  [3, 3],
+                  [2, 3],
+                  [2, 2],
+                  [1, 2],
+                ],
+                [
+                  [2, 5],
+                  [3, 5],
+                  [4, 5],
+                ],
+                [[1, 5]],
+              ],
+              glints: [
+                [4, 5],
+                [0, 4],
+              ],
+            },
+            {
+              seed: '18',
+              walks: [
+                [
+                  [3, 3],
+                  [2, 3],
+                  [2, 2],
+                  [1, 2],
+                  [0, 2],
+                  [0, 1],
+                ],
+                [
+                  [2, 4],
+                  [3, 4],
+                  [4, 4],
+                  [4, 5],
+                  [3, 5],
+                  [2, 5],
+                ],
+                [
+                  [4, 3],
+                  [4, 2],
+                  [4, 1],
+                  [4, 0],
+                  [3, 0],
+                ],
+                [
+                  [1, 3],
+                  [0, 3],
+                  [0, 4],
+                  [1, 4],
+                  [1, 5],
+                  [0, 5],
+                ],
+                [
+                  [3, 1],
+                  [3, 2],
+                ],
+                [
+                  [1, 1],
+                  [2, 1],
+                  [2, 0],
+                  [1, 0],
+                  [0, 0],
+                ],
+              ],
+              glints: [
+                [0, 5],
+                [2, 5],
+              ],
+            },
+          ],
+          FIELD =
+            "#version 300 es\n  precision highp float;\n  precision highp sampler2D;\n  uniform sampler2D uPrimitives;\n  uniform int uCount;\n  uniform float uDpr;\n  uniform float uRadius;\n  uniform float uStar;\n  out vec4 outColor;\n\n  const float TAU = 6.28318530718;\n\n  void main() {\n    vec2 p = gl_FragCoord.xy / uDpr;\n    float best = 1e9;\n    vec4 result = vec4(1e3, 0.0, 0.0, 0.0);\n\n    for (int i = 0; i < uCount; i++) {\n      vec4 shape = texelFetch(uPrimitives, ivec2(0, i), 0);\n      vec4 info = texelFetch(uPrimitives, ivec2(1, i), 0);\n      vec2 closest;\n      vec2 tangent;\n      float along;\n\n      if (info.x < 0.5) {\n        vec2 ab = shape.zw - shape.xy;\n        float len = length(ab);\n        tangent = ab / max(len, 1e-4);\n        along = clamp(dot(p - shape.xy, tangent), 0.0, len);\n        closest = shape.xy + tangent * along;\n      } else if (info.x < 1.5) {\n        vec2 q = p - shape.xy;\n        float dir = sign(shape.w);\n        float sweep = abs(shape.w);\n        // Centre the wrap on the arc's middle so both ends clamp correctly.\n        float a = (atan(q.y, q.x) - shape.z) * dir - sweep * 0.5;\n        a = clamp(a - TAU * round(a / TAU), -sweep * 0.5, sweep * 0.5) + sweep * 0.5;\n        float angle = shape.z + a * dir;\n        vec2 radial = vec2(cos(angle), sin(angle));\n        closest = shape.xy + radial * info.y;\n        tangent = vec2(-radial.y, radial.x) * dir;\n        along = a * info.y;\n      } else {\n        // Superellipse with concave sides; f = 1 on the outline.\n        vec2 q = (p - shape.xy) / uStar;\n        vec2 m = abs(q) + 1e-3;\n        vec2 root = sqrt(m);\n        float f = (root.x + root.y) * (root.x + root.y);\n        vec2 grad = (root.x + root.y) / root * sign(q);\n        float edge = (f - 1.0) / length(grad) * uStar;\n        if (edge < best) {\n          best = edge;\n          // Inside, height falls from the centre; outside, keep true distance.\n          float t = edge < 0.0 ? max(f, 1.0 + edge / uRadius) : 1.0 + edge / uRadius;\n          vec2 d = normalize(grad) * t;\n          result = vec4(d, info.z / uRadius + q.x + q.y, d.x);\n        }\n        continue;\n      }\n\n      vec2 d = p - closest;\n      float edge = length(d) - uRadius;\n      if (edge < best) {\n        best = edge;\n        d /= uRadius;\n        // Past a cap the pipe keeps going as far as the streaks are concerned.\n        result = vec4(d, (info.z + along) / uRadius + dot(d, tangent),\n          tangent.x * d.y - tangent.y * d.x);\n      }\n    }\n    outColor = result;\n  }\n",
+          CHROME =
+            '#version 300 es\n  precision highp float;\n  precision highp sampler2D;\n  uniform sampler2D uField;\n  uniform vec3 uRamp[5];\n  uniform vec3 uHaze;\n  uniform vec3 uGround;\n  uniform vec2 uGlints[3];\n  uniform int uGlintCount;\n  uniform float uDpr;\n  uniform float uRadius;\n  uniform float uPhase;\n  uniform float uStreaks;\n  uniform float uGlow;\nuniform int uStage;\n  out vec4 outColor;\n\n  float hash(vec2 p) {\n    vec3 q = fract(vec3(p.xyx) * 0.1031);\n    q += dot(q, q.yzx + 33.33);\n    return fract((q.x + q.y) * q.z);\n  }\n\n  float noise(vec2 p) {\n    vec2 i = floor(p);\n    vec2 f = fract(p);\n    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);\n    return mix(\n      mix(hash(i), hash(i + vec2(1, 0)), f.x),\n      mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x),\n      f.y\n    );\n  }\n\n  float fbm(vec2 p) {\n    float sum = 0.0;\n    float amp = 0.5;\n    for (int i = 0; i < 5; i++) {\n      sum += amp * noise(p);\n      p = mat2(1.6, 0.5, -0.5, 1.6) * p + 17.3;\n      amp *= 0.5;\n    }\n    return sum / 0.97;\n  }\n\n  // 0 = black … 4 = white\n  vec3 ramp(float x) {\n    x = clamp(x, 0.0, 3.999);\n    int i = int(x);\n    return mix(uRamp[i], uRamp[i + 1], smoothstep(0.0, 1.0, fract(x)));\n  }\n\n  // The room the chrome reflects: white overhead, violet sky down to a bright\n  // horizon, a hard black ground line, then a floor that lifts to pale again.\n  float room(float e, float soft) {\n    float sky = mix(4.0, 2.1, smoothstep(0.02, 0.45, e));\n    sky = mix(sky, 4.0, smoothstep(0.5, 0.85, e));\n    float ground = mix(0.0, 1.5, smoothstep(0.0, 0.3, -e));\n    ground = mix(ground, 3.7, smoothstep(0.3, 0.8, -e));\n    return mix(ground, sky, smoothstep(-soft, soft, e));\n  }\n\n  void main() {\n    vec4 field = texture(uField, gl_FragCoord.xy / vec2(textureSize(uField, 0)));\n    vec2 p = gl_FragCoord.xy / uDpr;\n    float t = length(field.xy);\n    float edge = (t - 1.0) * uRadius;\nfloat inside = 1.0 - smoothstep(-0.5, 0.5, edge * uDpr);\n if (uStage == 0) { outColor = vec4(uGround, 1.0); return; }\n if (uStage == 3) {\n  float gz = abs(fract(field.z * 2.0 - 0.5) - 0.5) / fwidth(field.z * 2.0);\n  float gw = abs(fract(field.w * 4.0 - 0.5) - 0.5) / fwidth(field.w * 4.0);\n  vec3 c = mix(uRamp[1], uRamp[3], field.w * 0.5 + 0.5);\n  c = mix(uRamp[0], c, smoothstep(0.6, 1.8, min(gz, gw)));\n  c = mix(uRamp[4], c, smoothstep(2.0, 3.5, abs(field.w) / fwidth(field.w)));\n  float ring = abs(fract(t * 4.0 - 0.5) - 0.5) / fwidth(t * 4.0);\n  vec3 page = mix(mix(uGround, uRamp[2], 0.45), uGround, smoothstep(0.5, 1.5, ring));\n  outColor = vec4(mix(page, c, inside), 1.0); return;\n }\n\n    // Flat-topped inflation: most of the turn happens near the rim.\n    vec2 dir = field.xy / max(t, 1e-4);\n    float tilt = pow(min(t, 1.0), 1.5) * 1.35;\n    vec3 n = vec3(dir * sin(tilt), cos(tilt));\nif (uStage == 4) { outColor = vec4(mix(uGround, n * 0.5 + 0.5, inside), 1.0); return; }\n\n    // Liquid: a slow swell plus fine streaks, both stretched along the pipe.\n    vec2 orbit = vec2(cos(uPhase), sin(uPhase));\n    vec2 flow = vec2(field.z * 0.3, field.w * 1.3);\n    float swell = fbm(flow + orbit * 0.22);\n    float fine = fbm(vec2(field.z * 0.55, field.w * 5.0) + swell * 2.6 - orbit.yx * 0.18 + 40.0);\n\n    vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);\n    float e = dot(r, normalize(vec3(-0.45, 1.0, 0.25)));\nfloat e0 = e;\n if (uStage == 5) { outColor = vec4(mix(uGround, vec3(clamp(room(e0, clamp(fwidth(e0), 0.025, 0.2)) / 4.0, 0.0, 1.0)), inside), 1.0); return; }\n    // Streaks meet a cap end-on and would fray its reflection, so calm them there.\n    float cap = sqrt(max(t * t - field.w * field.w, 0.0));\n    float streaks = uStreaks * mix(1.0, 0.25, smoothstep(0.0, 0.6, cap));\n    e += (swell - 0.5) * 1.5 * uStreaks + (fine - 0.5) * 1.3 * streaks;\n    float tone = room(e, clamp(fwidth(e), 0.025, 0.2));\nfloat tone0 = tone;\n if (uStage == 6) { outColor = vec4(mix(uGround, vec3(clamp(tone / 4.0, 0.0, 1.0)), inside), 1.0); return; }\n\n    // Thin frayed lines where the fine noise crosses its middle.\n    tone += (smoothstep(0.52, 0.66, fine) - (1.0 - smoothstep(0.34, 0.48, fine))) * 1.1 * streaks;\n\n    // The rim catches the light, then closes with a dark hairline.\n    tone = mix(tone, 3.7, smoothstep(0.88, 0.96, t) * 0.75);\n    tone = mix(tone, 0.9, smoothstep(-2.2, -0.8, edge) * 0.75);\nif (uStage == 99) { outColor = vec4(e0, e, tone0, tone); return; }\n if (uStage == 7) { outColor = vec4(mix(uGround, vec3(clamp(tone / 4.0, 0.0, 1.0)), inside), 1.0); return; }\n    vec3 chrome = ramp(tone);\nif (uStage == 8) { outColor = vec4(mix(uGround, chrome, inside), 1.0); return; }\n\n    // Overhead softbox: a clean highlight on the upper-left shoulder.\n    vec3 h = normalize(normalize(vec3(-0.5, 0.75, 0.9)) + vec3(0.0, 0.0, 1.0));\n    chrome += pow(max(dot(n, h), 0.0), 90.0) * 0.7;\n\n    float haze = 0.0;\n    float flare = 0.0;\n    for (int i = 0; i < uGlintCount; i++) {\n      vec2 g = (p - uGlints[i]) / uRadius;\n      float pulse = 0.8 + 0.2 * sin(uPhase + float(i) * 2.1);\n      float d2 = dot(g, g);\n      haze += exp(-d2 * 0.28) * pulse;\n      // Two crossed needles and a hot core.\n      flare += (exp(-d2 * 7.0)\n        + exp(-abs(g.x) * 2.2 - g.y * g.y * 900.0)\n        + exp(-abs(g.y) * 1.5 - g.x * g.x * 900.0)) * pulse;\n    }\n\n    vec3 page = mix(uGround, uHaze, min(haze, 1.0) * uGlow);\n    float cover = 1.0 - smoothstep(-0.5, 0.5, edge * uDpr);\n    vec3 color = mix(page, chrome, cover);\n    color = mix(color, vec3(1.0), clamp(flare * uGlow * 1.4, 0.0, 1.0));\n    outColor = vec4(clamp(color, 0.0, 1.0), 1.0);\n  }\n',
+          VERT =
+            '#version 300 es\n  in vec2 position;\n  void main() {\n    gl_Position = vec4(position, 0.0, 1.0);\n  }\n';
+        function lineToPrimitives(points, pitch, offset) {
+          if (points.length === 1) {
+            const [x, y] = points[0];
+            return [{ kind: 'star', shape: [x, y, 0, 0], radius: 0, start: offset }];
+          }
+          const primitives = [];
+          let start = offset;
+          let from = points[0];
+          const addLine = (to) => {
+            const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+            if (length < 1e-3) return;
+            primitives.push({ kind: 'line', shape: [...from, ...to], radius: 0, start });
+            start += length;
+          };
+          for (let i = 1; i < points.length - 1; i++) {
+            const corner = points[i];
+            const a = unit(points[i - 1], corner);
+            const b = unit(corner, points[i + 1]);
+            const cross = a[0] * b[1] - a[1] * b[0];
+            if (Math.abs(cross) < 1e-3) continue;
+            const turn = Math.atan2(cross, a[0] * b[0] + a[1] * b[1]);
+            const cut = pitch / 2;
+            const radius = cut / Math.tan(Math.abs(turn) / 2);
+            const side = Math.sign(turn);
+            const entry = [corner[0] - a[0] * cut, corner[1] - a[1] * cut];
+            const centre = [entry[0] - a[1] * radius * side, entry[1] + a[0] * radius * side];
+            addLine(entry);
+            primitives.push({
+              kind: 'arc',
+              shape: [...centre, Math.atan2(entry[1] - centre[1], entry[0] - centre[0]), turn],
+              radius,
+              start,
+            });
+            start += radius * Math.abs(turn);
+            from = [corner[0] + b[0] * cut, corner[1] + b[1] * cut];
+          }
+          addLine(points[points.length - 1]);
+          return primitives;
+        }
+        function unit(from, to) {
+          const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+          return [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+        }
+
+        const $ = (i) => document.getElementById(i),
+          W = 1080,
+          still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+        const cfg = {
+          thickness: 0.82,
+          shear: 0.2,
+          hue: 285,
+          chroma: 0.13,
+          streaks: 0.75,
+          glow: 0.6,
+          ground: 0.16,
+        };
+        const STAGES = [
+          {
+            n: 'Walk',
+            t: 'Walkers fill a leaning grid',
+            d: 'Six walkers start on a coarse grid, 4 steps wide and 5 tall. When they are all stuck, more join one at a time until every point is taken. Each row is shifted sideways for the italic lean. A walker boxed in on its first point has no direction, so it will become a star.',
+            c: 'width / 2 + (x - cols / 2 - (y - rows / 2) * config.shear) * pitch,',
+          },
+          {
+            n: 'Shapes',
+            t: 'Corners become arcs',
+            d: 'Each path is split into straight lines and circular arcs. Corners are cut back half a grid step, the most they can take before running into the next one. The coloured pieces are arcs, and every piece remembers how far along the path it begins.',
+            c: 'const cut = pitch / 2;\nconst radius = cut / Math.tan(Math.abs(turn) / 2);',
+          },
+          {
+            n: 'Field',
+            t: 'Every pixel finds its pipe',
+            d: 'A first shader measures each pixel against every shape and keeps the nearest. The result is a coordinate system that bends with the pipe: along it, and across it. The pale line is the centre. The rings on the page are the same distance, carried on past the edge.',
+            c: 'float edge = length(d) - uRadius;\nif (edge < best) {\n  best = edge;',
+          },
+          {
+            n: 'Angle',
+            t: 'Flat distance becomes a round surface',
+            d: 'Distance from the centre sets how far the surface leans, from flat in the middle to 77° at the edge. The power of 1.5 saves most of the turn for the rim, giving a flat-topped, inflated look. Colour here encodes the direction the surface faces.',
+            c: 'float tilt = pow(min(t, 1.0), 1.5) * 1.35;\nvec3 n = vec3(dir * sin(tilt), cos(tilt));',
+          },
+          {
+            n: 'Reflect',
+            t: 'The surface mirrors a painted room',
+            d: 'The view bounces off that surface, and one number says how far the bounce points toward a light up and to the left. It picks a tone from a made-up room: bright horizon, hard black ground line, paler floor. This is already chrome, just perfectly smooth.',
+            c: 'vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);\nfloat e = dot(r, normalize(vec3(-0.45, 1.0, 0.25)));',
+          },
+          {
+            n: 'Liquid',
+            t: 'Noise bends the reflection',
+            d: 'A slow swell and a finer noise are added before the room lookup, so the horizon itself wobbles. Both are stretched along the pipe, which is why they follow bends. To animate, the noise is sampled around a small circle, so the 8 second loop has no seam.',
+            c: 'e += (swell - 0.5) * 1.5 * uStreaks + (fine - 0.5) * 1.3 * streaks;\nfloat tone = room(e, clamp(fwidth(e), 0.025, 0.2));',
+          },
+          {
+            n: 'Edges',
+            t: 'Frayed lines and a clean rim',
+            d: 'The fine noise also lightens and darkens the tone directly, leaving thin scratches. Then the rim is lifted toward white and closed with a dark hairline, which cuts the pipe cleanly from the page.',
+            c: 'tone = mix(tone, 3.7, smoothstep(0.88, 0.96, t) * 0.75);\ntone = mix(tone, 0.9, smoothstep(-2.2, -0.8, edge) * 0.75);',
+          },
+          {
+            n: 'Colour',
+            t: 'Five colours replace the greys',
+            d: 'Everything so far is one number from 0 to 4. It indexes five stops of a single hue, from near black to near white. The colour sits in the middle stops, so the extremes stay neutral like real metal.',
+            c: 'vec3 chrome = ramp(tone);',
+          },
+          {
+            n: 'Finish',
+            t: 'Highlights, haze and glints',
+            d: 'A soft highlight lands wherever the surface faces a lamp at the upper left. Up to two pipe ends get a glint: a hot core, two crossed needles, and a haze that tints the page behind.',
+            c: 'chrome += pow(max(dot(n, h), 0.0), 90.0) * 0.7;',
+          },
+        ];
+        let li = 0,
+          stage = 9,
+          playing = !still,
+          phase = 0,
+          last = 0,
+          visible = true,
+          probe = null,
+          G,
+          C,
+          dirty = true,
+          cdirty = true;
+
+        // colour: OKLCH to sRGB, clipped, as the sketch does
+        const rgb = (l, c, h) => {
+          h *= Math.PI / 180;
+          const a = c * Math.cos(h),
+            b = c * Math.sin(h),
+            L = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3,
+            M = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3,
+            S = (l - 0.0894841775 * a - 1.291485548 * b) ** 3;
+          return [
+            4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S,
+            -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S,
+            -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S,
+          ].map((v) =>
+            Math.min(1, Math.max(0, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)),
+          );
+        };
+        const colours = () => {
+          const { hue: h, chroma: c, ground: g } = cfg;
+          return {
+            ramp: [
+              rgb(0.1, c * 0.3, h),
+              rgb(0.4, c, h - 5),
+              rgb(0.64, c * 0.85, h),
+              rgb(0.86, c * 0.45, h + 8),
+              rgb(0.995, c * 0.02, h),
+            ],
+            haze: rgb(0.82, c * 0.75, h + 25),
+            ground: rgb(g, c * 0.55 * Math.sqrt(1 - g), h),
+          };
+        };
+        const css = (c, a = 1) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')} / ${a})`;
+        const clamp = (x, a, b) => Math.min(b, Math.max(a, x)),
+          mix = (a, b, t) => a + (b - a) * t,
+          ss = (a, b, x) => {
+            x = clamp((x - a) / (b - a), 0, 1);
+            return x * x * (3 - 2 * x);
+          };
+        const ramp = (x) => {
+          x = clamp(x, 0, 3.999);
+          const i = x | 0,
+            t = ss(0, 1, x - i);
+          return C.ramp[i].map((v, k) => mix(v, C.ramp[i + 1][k], t));
+        };
+        const room = (e, s = 0.025) => {
+          let k = mix(4, 2.1, ss(0.02, 0.45, e));
+          k = mix(k, 4, ss(0.5, 0.85, e));
+          let g = mix(0, 1.5, ss(0, 0.3, -e));
+          g = mix(g, 3.7, ss(0.3, 0.8, -e));
+          return mix(g, k, ss(-s, s, e));
+        };
+
+        function geometry() {
+          const { walks, glints } = LAYOUTS[li],
+            { shear, thickness } = cfg,
+            lean = Math.abs(shear) * 5;
+          const pitch = Math.min((W * 0.82) / (4 + lean + thickness), (W * 0.82) / (5 + thickness)),
+            at = ([x, y]) => [
+              W / 2 + (x - 2 - (y - 2.5) * shear) * pitch,
+              W / 2 - (y - 2.5) * pitch,
+            ];
+          const lines = walks.map((w) => w.map(at)),
+            sh = pitch * thickness * 0.24;
+          return {
+            pitch,
+            at,
+            lines,
+            radius: (pitch * thickness) / 2,
+            prims: lines.flatMap((l, i) => lineToPrimitives(l, pitch, i * pitch * 40)),
+            glints: glints.map((p) => {
+              const [x, y] = at(p);
+              return [x - sh, y + sh];
+            }),
+          };
+        }
+
+        // WebGL
+        const cv = $('gl'),
+          gl = cv.getContext('webgl2', { alpha: false }),
+          ok = gl && gl.getExtension('EXT_color_buffer_float');
+        if (!ok)
+          $('read').textContent =
+            'This browser cannot run the shader (it needs WebGL 2 with float textures), so the pictures are missing. The diagrams below still work.';
+        let F, P, prim, fieldT, fieldB, valB;
+        if (ok) {
+          const prog = (f) => {
+            const p = gl.createProgram();
+            for (const [t, s] of [
+              [gl.VERTEX_SHADER, VERT],
+              [gl.FRAGMENT_SHADER, f],
+            ]) {
+              const o = gl.createShader(t);
+              gl.shaderSource(o, s);
+              gl.compileShader(o);
+              if (!gl.getShaderParameter(o, gl.COMPILE_STATUS))
+                console.error(gl.getShaderInfoLog(o));
+              gl.attachShader(p, o);
+            }
+            gl.bindAttribLocation(p, 0, 'position');
+            gl.linkProgram(p);
+            const c = {};
+            return { p, u: (n) => (c[n] ??= gl.getUniformLocation(p, n)) };
+          };
+          F = prog(FIELD);
+          P = prog(CHROME);
+          gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(0);
+          gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+          const tex = () => {
+            const t = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, t);
+            for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
+              gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+            for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+              gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+            return t;
+          };
+          const target = () => {
+            const t = tex();
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, W, W, 0, gl.RGBA, gl.FLOAT, null);
+            const b = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, b);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+            return [t, b];
+          };
+          prim = tex();
+          [fieldT, fieldB] = target();
+          [, valB] = target();
+          gl.viewport(0, 0, W, W);
+        }
+        function fieldPass() {
+          if (!ok) return;
+          const K = { line: 0, arc: 1, star: 2 },
+            n = G.prims.length;
+          gl.useProgram(F.p);
+          gl.bindTexture(gl.TEXTURE_2D, prim);
+          gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA32F,
+            2,
+            n,
+            0,
+            gl.RGBA,
+            gl.FLOAT,
+            new Float32Array(G.prims.flatMap((p) => [...p.shape, K[p.kind], p.radius, p.start, 0])),
+          );
+          gl.uniform1i(F.u('uCount'), n);
+          gl.uniform1f(F.u('uDpr'), 1);
+          gl.uniform1f(F.u('uRadius'), G.radius);
+          gl.uniform1f(F.u('uStar'), G.pitch * 0.56);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fieldB);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        }
+        function chromePass(s, buf = null) {
+          if (!ok) return;
+          gl.useProgram(P.p);
+          gl.bindTexture(gl.TEXTURE_2D, fieldT);
+          const f = (n, v) => gl.uniform1f(P.u(n), v);
+          gl.uniform3fv(P.u('uRamp'), C.ramp.flat());
+          gl.uniform3fv(P.u('uHaze'), C.haze);
+          gl.uniform3fv(P.u('uGround'), C.ground);
+          gl.uniform2fv(P.u('uGlints'), [...G.glints, [0, 0], [0, 0], [0, 0]].slice(0, 3).flat());
+          gl.uniform1i(P.u('uGlintCount'), G.glints.length);
+          f('uDpr', 1);
+          f('uRadius', G.radius);
+          f('uPhase', phase * Math.PI * 2);
+          f('uStreaks', cfg.streaks);
+          f('uGlow', cfg.glow);
+          gl.uniform1i(P.u('uStage'), s);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, buf);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        }
+
+        // Stages 1 and 2 happen before any shader runs, so they are drawn as lines
+        const ox = $('over').getContext('2d');
+        function overlay(s) {
+          const x = ox,
+            ink = cfg.ground < 0.5 ? '#fff' : '#111';
+          x.clearRect(0, 0, W, W);
+          if (s > 2) return;
+          x.save();
+          x.translate(0, W);
+          x.scale(1, -1);
+          x.lineCap = 'round';
+          x.lineJoin = 'round';
+          const poly = (ps, w, c) => {
+              x.lineWidth = w;
+              x.strokeStyle = c;
+              x.beginPath();
+              ps.forEach((p) => x.lineTo(...p));
+              x.stroke();
+            },
+            dot = (p, r, c) => {
+              x.fillStyle = c;
+              x.beginPath();
+              x.arc(...p, r, 0, 7);
+              x.fill();
+            };
+          const faint = css(C.ramp[2], 0.45);
+          if (s === 1) {
+            for (let i = 0; i < 5; i++) poly([G.at([i, 0]), G.at([i, 5])], 2, faint);
+            for (let j = 0; j < 6; j++) poly([G.at([0, j]), G.at([4, j])], 2, faint);
+            for (const l of G.lines) {
+              if (l.length > 1) poly(l, 12, ink);
+              dot(l[0], 22, css(C.ramp[2]));
+              if (l.length < 2) dot(l[0], 10, ink);
+            }
+          } else {
+            const draw = (p, w, c) => {
+              x.lineWidth = w;
+              x.strokeStyle = c;
+              x.beginPath();
+              const [a, b, d, e] = p.shape;
+              if (p.kind === 'line') {
+                x.moveTo(a, b);
+                x.lineTo(d, e);
+              } else if (p.kind === 'arc') x.arc(a, b, p.radius, d, d + e, e < 0);
+              x.stroke();
+            };
+            for (const p of G.prims) {
+              if (p.kind === 'star') {
+                const [a, b] = p.shape,
+                  r = G.pitch * 0.56;
+                x.fillStyle = faint;
+                x.beginPath();
+                for (let i = 0; i <= 200; i++) {
+                  const t = (i / 100) * Math.PI,
+                    c = Math.cos(t),
+                    q = Math.sin(t);
+                  x.lineTo(a + r * Math.sign(c) * c ** 4, b + r * Math.sign(q) * q ** 4);
+                }
+                x.fill();
+              }
+            }
+            x.globalAlpha = 0.35;
+            for (const l of G.lines)
+              if (l.length > 1) {
+                x.lineWidth = G.radius * 2;
+                x.strokeStyle = css(C.ramp[2]);
+                x.beginPath();
+                const own = lineToPrimitives(l, G.pitch, 0);
+                x.moveTo(...l[0]);
+                for (const p of own) {
+                  const [a, b, d, e] = p.shape;
+                  p.kind === 'line'
+                    ? (x.lineTo(a, b), x.lineTo(d, e))
+                    : x.arc(a, b, p.radius, d, d + e, e < 0);
+                }
+                x.stroke();
+              }
+            x.globalAlpha = 1;
+            x.lineCap = 'butt';
+            for (const p of G.prims)
+              if (p.kind !== 'star') draw(p, 12, p.kind === 'arc' ? css(C.ramp[2]) : ink);
+            for (const p of G.prims) {
+              const [a, b, d] = p.shape;
+              dot(
+                p.kind === 'arc'
+                  ? [a + p.radius * Math.cos(d), b + p.radius * Math.sin(d)]
+                  : [a, b],
+                11,
+                ink,
+              );
+            }
+          }
+          x.restore();
+        }
+
+        $('thumbs').innerHTML = STAGES.map(
+          (s, i) =>
+            `<button data-s="${i + 1}"><canvas width="240" height="240" data-t="${i + 1}"></canvas>${s.n}</button>`,
+        ).join('');
+        const paint = (s) => {
+          chromePass(s < 3 ? 0 : s);
+          overlay(s);
+        };
+        function thumbs() {
+          for (let s = 1; s <= 9; s++) {
+            paint(s);
+            for (const c of document.querySelectorAll(`canvas[data-t="${s}"]`)) {
+              const x = c.getContext('2d');
+              x.imageSmoothingQuality = 'high';
+              if (ok) x.drawImage(cv, 0, 0, 240, 240);
+              else {
+                x.fillStyle = css(C.ground);
+                x.fillRect(0, 0, 240, 240);
+              }
+              x.drawImage($('over'), 0, 0, 240, 240);
+            }
+          }
+        }
+        function pick(s) {
+          stage = clamp(s, 1, 9);
+          const d = STAGES[stage - 1];
+          $('st').textContent = d.t;
+          $('sd').textContent = d.d;
+          $('sc').textContent = d.c;
+          for (const b of $('thumbs').children)
+            +b.dataset.s === stage
+              ? b.setAttribute('aria-current', 'step')
+              : b.removeAttribute('aria-current');
+          $('prev').disabled = stage < 2;
+          $('next').disabled = stage > 8;
+          overlay(stage);
+          cdirty = true;
+        }
+        function readProbe() {
+          if (!ok || !probe) return;
+          const [x, y] = probe,
+            v = new Float32Array(4),
+            q = new Float32Array(4);
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(x & ~1, y & ~1, 2, 2);
+          chromePass(99, valB);
+          gl.disable(gl.SCISSOR_TEST);
+          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, q);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fieldB);
+          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, v);
+          const t = Math.hypot(v[0], v[1]),
+            f = (n) => n.toFixed(2);
+          $('read').textContent =
+            t > 1
+              ? `Page. The nearest pipe's centreline is ${f(t)} radii away; past 1.00 there is no chrome.`
+              : `${f(t)} radii from the centreline, tilted ${((t ** 1.5 * 1.35 * 180) / Math.PI).toFixed(0)}°. Reflection height ${f(q[0])}, or ${f(q[1])} once the noise bends it. Tone ${f(clamp(q[3], 0, 4))} of 4.`;
+        }
+
+        // Cross-section
+        const cx = 280,
+          cy = 225,
+          R = 205,
+          U = 72,
+          tilt = (s) => Math.abs(s) ** 1.5 * 1.35,
+          H = [0];
+        for (let i = 1; i <= 100; i++) H[i] = H[i - 1] - Math.tan(tilt((i - 0.5) / 100)) / 100;
+        const hAt = (s) => H[Math.round(Math.abs(s) * 100)] + 0.45,
+          dirOf = (s) => {
+            const a = 2 * tilt(s);
+            return [Math.sign(s) * Math.sin(a), Math.cos(a)];
+          },
+          eOf = ([y, z]) => (y + 0.25 * z) / Math.hypot(0.45, 1, 0.25);
+        function section() {
+          const s = +$('cut').value,
+            d = dirOf(s),
+            e = eOf(d),
+            k = room(e),
+            X = (s) => cx + s * U,
+            Y = (s) => cy - hAt(s) * U,
+            end = (d) => [cx + d[0] * R, cy - d[1] * R];
+          let o = '';
+          for (let i = 0; i < 180; i++) {
+            const a = (i * Math.PI) / 90,
+              b = a + Math.PI / 85,
+              p = (a) => `${cx + Math.sin(a) * (R + 9)} ${cy - Math.cos(a) * (R + 9)}`;
+            o += `<path d="M${p(a)}A${R + 9} ${R + 9} 0 0 1 ${p(b)}" fill="none" stroke-width="18" stroke="${css(ramp(room(eOf([Math.sin(a + 0.017), Math.cos(a + 0.017)]))))}"/>`;
+          }
+          o += `<circle cx="${cx}" cy="${cy}" r="${R + 18}" fill="none" stroke="var(--hair)"/>`;
+          for (let i = -9; i <= 9; i++) {
+            const q = i / 10,
+              [a, b] = end(dirOf(q));
+            o += `<path d="M${X(q)} ${Y(q)}L${a} ${b}" stroke="currentColor" opacity=".16"/>`;
+          }
+          let path = '';
+          for (let i = -100; i <= 100; i++)
+            path += `${i > -100 ? 'L' : 'M'}${X(i / 100)} ${Y(i / 100)}`;
+          o += `<path d="${path}Z" fill="var(--well)" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>`;
+          const [a, b] = end(d);
+          o += `<path d="M${X(s)} ${cy - R}V${Y(s)}" stroke="currentColor" stroke-width="2" stroke-dasharray="5 4"/><path d="M${X(s)} ${Y(s)}L${a} ${b}" stroke="currentColor" stroke-width="3"/><circle cx="${X(s)}" cy="${Y(s)}" r="5" fill="currentColor"/><circle cx="${a}" cy="${b}" r="10" fill="${css(ramp(k))}" stroke="currentColor" stroke-width="2.5"/>`;
+          const w = 400 / 160;
+          for (let i = 0; i < 160; i++)
+            o += `<rect x="${80 + i * w}" y="482" width="${w + 0.6}" height="42" fill="${css(ramp(room(eOf(dirOf((i + 0.5) / 80 - 1)))))}"/>`;
+          o += `<path d="M${80 + (s + 1) * 200} 474V532" stroke="currentColor" stroke-width="3"/><text x="80" y="553">lower edge</text><text x="280" y="553" text-anchor="middle">centre</text><text x="480" y="553" text-anchor="end">upper edge</text>`;
+          $('sec').innerHTML = o;
+          const x = (v) => 60 + ((v + 1.1) / 2.2) * 480,
+            y = (v) => 470 - v * 105;
+          let g = '';
+          for (let i = 0; i < 120; i++) {
+            const v = i / 30;
+            g += `<rect x="60" y="${y(v + 1 / 30)}" width="480" height="4.2" fill="${css(ramp(v + 1 / 60))}"/>`;
+          }
+          let c = '';
+          for (let i = 0; i <= 600; i++) {
+            const v = -1.1 + (i * 2.2) / 600;
+            c += `${i ? 'L' : 'M'}${x(v).toFixed(1)} ${y(room(v)).toFixed(1)}`;
+          }
+          g += `<path d="${c}" fill="none" stroke="#000" stroke-width="7" stroke-linejoin="round"/><path d="${c}" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><circle cx="${x(e)}" cy="${y(k)}" r="10" fill="${css(ramp(k))}" stroke="#000" stroke-width="6"/><circle cx="${x(e)}" cy="${y(k)}" r="10" fill="none" stroke="#fff" stroke-width="3"/>`;
+          for (let v = 0; v < 5; v++)
+            g += `<text x="46" y="${y(v) + 5}" text-anchor="end">${v}</text>`;
+          for (const v of [-1, -0.5, 0, 0.5, 1])
+            g += `<path d="M${x(v)} 470v7" stroke="currentColor"/><text x="${x(v)}" y="496" text-anchor="middle">${v}</text>`;
+          g += `<text x="60" y="30">Tone, 0 black to 4 white</text><text x="60" y="532">below the horizon</text><text x="540" y="532" text-anchor="end">toward the light</text>`;
+          $('room').innerHTML = g;
+          $('cuto').textContent = s.toFixed(2);
+          const deg = (tilt(s) * 180) / Math.PI;
+          $('cutsay').textContent =
+            `${s === 0 ? 'At the centre' : `${Math.round(Math.abs(s) * 100)}% of the way to the ${s < 0 ? 'lower' : 'upper'} edge`}, the surface tilts ${deg.toFixed(0)}° and the reflection swings ${(deg * 2).toFixed(0)}°. It lands at height ${e.toFixed(2)}, which is tone ${k.toFixed(1)}.${Math.abs(e) < 0.06 ? ' This is the horizon, where black flips to white: the hard line just below the middle of a horizontal pipe.' : ''}`;
+        }
+
+        const CT = [
+          ['thickness', 0.5, 0.96, 0.01],
+          ['shear', -0.4, 0.4, 0.01],
+          ['hue', 0, 360, 1],
+          ['chroma', 0, 0.2, 0.005],
+          ['streaks', 0, 1.5, 0.01],
+          ['glow', 0, 1, 0.01],
+        ];
+        $('ctls').innerHTML = CT.map(
+          ([k, a, b, s]) =>
+            `<label class="ctl" for="c-${k}">${k[0].toUpperCase() + k.slice(1)}<input type="range" id="c-${k}" min="${a}" max="${b}" step="${s}" value="${cfg[k]}"><output id="o-${k}">${cfg[k]}</output></label>`,
+        ).join('');
+        for (const [k] of CT)
+          $('c-' + k).addEventListener('input', (e) => {
+            cfg[k] = +e.target.value;
+            $('o-' + k).textContent = cfg[k];
+            dirty = true;
+          });
+        $('ground').addEventListener('change', (e) => {
+          cfg.ground = +e.target.value;
+          dirty = true;
+        });
+        $('cut').addEventListener('input', section);
+        $('thumbs').addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (b) pick(+b.dataset.s);
+        });
+        $('prev').onclick = () => pick(stage - 1);
+        $('next').onclick = () => pick(stage + 1);
+        const setPlay = () => ($('play').textContent = playing ? 'Pause' : 'Play');
+        $('play').onclick = () => {
+          playing = !playing;
+          setPlay();
+        };
+        setPlay();
+        $('layout').onclick = () => {
+          li = (li + 1) % LAYOUTS.length;
+          dirty = true;
+        };
+        addEventListener('keydown', (e) => {
+          if (/INPUT|SELECT|PRE/.test(e.target.tagName)) return;
+          if (e.key === 'ArrowRight') pick(stage + 1);
+          if (e.key === 'ArrowLeft') pick(stage - 1);
+        });
+        const point = (e) => {
+          const r = $('print').getBoundingClientRect(),
+            x = (e.clientX - r.left) / r.width,
+            y = (e.clientY - r.top) / r.height;
+          if (x < 0 || y < 0 || x >= 1 || y >= 1) return;
+          probe = [(x * W) | 0, ((1 - y) * W) | 0];
+          $('dot').hidden = false;
+          $('dot').style.left = x * 100 + '%';
+          $('dot').style.top = y * 100 + '%';
+          cdirty = true;
+        };
+        $('print').addEventListener('pointermove', point);
+        $('print').addEventListener('pointerdown', point);
+        const seen = new IntersectionObserver(([e]) => {
+          visible = e.isIntersecting;
+        });
+        seen.observe($('print'));
+        function frame(now) {
+          const dt = Math.min(now - last, 100);
+          last = now;
+          const run = playing && visible;
+          if (run) phase = (phase + dt / 8000) % 1;
+          if (dirty) {
+            G = geometry();
+            C = colours();
+            fieldPass();
+            thumbs();
+            section();
+            overlay(stage);
+            $('np').textContent =
+              `Corners become arcs: ${G.prims.length} shapes, packed two texels each`;
+            dirty = false;
+            cdirty = true;
+          }
+          if (cdirty || run) {
+            readProbe();
+            chromePass(stage < 3 ? 0 : stage);
+            cdirty = false;
+          }
+          requestAnimationFrame(frame);
+        }
+        pick(9);
+        requestAnimationFrame(frame);
+      }
+    </script>
+  </body>
+</html>
