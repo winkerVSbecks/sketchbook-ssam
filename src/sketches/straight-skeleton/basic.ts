@@ -5,7 +5,7 @@ import { cuspPalette } from '../../colors/cusphanger';
 
 // Straight skeleton. Move every edge of a polygon inward at the same speed and its
 // corners trace ridges that split it into one facet per edge, like a hip roof.
-// The learning part is `facetsOf`.
+// The technique is in `facetsOf`.
 
 const config = {
   /** Straight cuts through the canvas; each adds one polygon. */
@@ -83,18 +83,30 @@ function cutCanvas(width: number, height: number): Polygon[] {
   return polygons;
 }
 
-// TODO(varun): build the real facets.
-//   In a convex polygon, edge i's facet is every point closer to edge i's line than to
-//   any other edge's line. Start from the whole polygon and, for each other edge j, `clip`
-//   it by the bisector of i and j. With inward unit normals ni, nj and a point ai, aj on
-//   each edge, the side to keep is (p - ai)·ni <= (p - aj)·nj, so the clip normal is nj - ni.
-//   (Parallel edges have no crossing point; the inequality still gives you the line.)
-// Stand-in: a triangle from each edge to the centre, which has facets but no ridges.
+// Every edge moves inward at the same speed, so a point is swept by whichever edge's line is
+// closest. Edge i's facet is the region where that is edge i: start from the whole polygon and,
+// for each other edge j, cut away the side of their bisector that is closer to j. Distance to
+// an edge's line is p · normal - offset, so the bisector is where the two distances are equal.
+// This shortcut only holds for convex polygons, where no edge ever splits another.
 function facetsOf(polygon: Polygon): Facet[] {
-  const c = centre(polygon);
-  return polygon.map((a, i) => {
+  const edges = polygon.map((a, i) => {
     const b = polygon[(i + 1) % polygon.length];
-    return { points: [a, b, c], direction: Math.atan2(b[1] - a[1], b[0] - a[0]) };
+    const direction = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    // The points run clockwise on screen, so a quarter turn clockwise faces inward.
+    const normal: Vec2 = [-Math.sin(direction), Math.cos(direction)];
+    return { direction, normal, offset: a[0] * normal[0] + a[1] * normal[1] };
+  });
+  return edges.map((edge, i) => {
+    let points = polygon;
+    edges.forEach((other, j) => {
+      if (i === j) return;
+      // Keep p where p · n >= d: closer to `edge` than to `other`.
+      const n: Vec2 = [other.normal[0] - edge.normal[0], other.normal[1] - edge.normal[1]];
+      const d = other.offset - edge.offset;
+      const lengthSq = n[0] ** 2 + n[1] ** 2;
+      points = clip(points, [(n[0] * d) / lengthSq, (n[1] * d) / lengthSq], n);
+    });
+    return { points, direction: edge.direction };
   });
 }
 
