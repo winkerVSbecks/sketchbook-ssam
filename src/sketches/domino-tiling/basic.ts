@@ -5,11 +5,11 @@ import { cuspPalette } from '../../colors/cusphanger';
 
 // Random domino tiling of an Aztec diamond, grown by domino shuffling. The corners
 // freeze into brickwork around a disordered circle (the arctic circle theorem).
-// The learning part is `shuffle`.
+// The technique is in `shuffle`.
 
 const config = {
-  /** Rounds of shuffling, which is also the diamond's order. Try 150–200 once it works. */
-  order: 60,
+  /** Rounds of shuffling, which is also the diamond's order. */
+  order: 160,
   /** Chance a hole fills with horizontal dominoes. Away from 0.5 the circle becomes an ellipse. */
   bias: 0.5,
 };
@@ -35,29 +35,49 @@ function inDiamond(x: number, y: number, order: number): boolean {
   return Math.abs(x + 0.5) + Math.abs(y + 0.5) <= order;
 }
 
-/** The plainest valid tiling: flat rows, the top half heading N and the bottom half S. */
-function brickwork(order: number): Domino[] {
-  const dominoes: Domino[] = [];
-  for (let y = -order; y < order; y++) {
-    for (let x = -order; x < order; x++) {
-      if (!inDiamond(x, y, order)) continue;
-      dominoes.push({ x, y, dir: y < 0 ? 'N' : 'S' });
-      x++;
+const STEP: Record<Direction, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+
+/** The direction a domino would collide with, if that domino sits one step ahead of it. */
+const OPPOSITE: Record<Direction, Direction> = { N: 'S', E: 'W', S: 'N', W: 'E' };
+
+// One round of domino shuffling, from `order` to `order + 1`: delete, slide, fill.
+// Near the corners all dominoes slide the same way, so none are deleted and the brickwork
+// is frozen. Only the middle keeps colliding and being refilled by coin flips. If the coin
+// is fair, every tiling of the diamond is equally likely.
+function shuffle(dominoes: Domino[], order: number): Domino[] {
+  const key = (x: number, y: number) => `${x},${y}`;
+
+  // 1. Delete both dominoes of every pair about to swap places.
+  const directionAt = new Map(dominoes.map(({ x, y, dir }) => [key(x, y), dir]));
+  const survivors = dominoes.filter(({ x, y, dir }) => {
+    const [dx, dy] = STEP[dir];
+    return directionAt.get(key(x + dx, y + dy)) !== OPPOSITE[dir];
+  });
+
+  // 2. Slide the rest one cell.
+  const next = survivors.map(({ x, y, dir }): Domino => {
+    const [dx, dy] = STEP[dir];
+    return { x: x + dx, y: y + dy, dir };
+  });
+
+  // 3. The first empty cell in reading order is always the top-left of a 2×2 hole.
+  const filled = new Set<string>();
+  for (const { x, y, dir } of next) {
+    const flat = dir === 'N' || dir === 'S';
+    filled.add(key(x, y)).add(flat ? key(x + 1, y) : key(x, y + 1));
+  }
+  for (let y = -order - 1; y <= order; y++) {
+    for (let x = -order - 1; x <= order; x++) {
+      if (!inDiamond(x, y, order + 1) || filled.has(key(x, y))) continue;
+      if (Random.value() < config.bias) {
+        next.push({ x, y, dir: 'N' }, { x, y: y + 1, dir: 'S' });
+      } else {
+        next.push({ x, y, dir: 'W' }, { x: x + 1, y, dir: 'E' });
+      }
+      filled.add(key(x, y)).add(key(x + 1, y)).add(key(x, y + 1)).add(key(x + 1, y + 1));
     }
   }
-  return dominoes;
-}
-
-// TODO(varun): one round of domino shuffling, from `order` to `order + 1`.
-//   1. Delete pairs about to collide: an S directly above an N, or an E directly left of a W.
-//   2. Slide every survivor one cell in its own direction.
-//   3. The cells of the larger diamond left empty form 2×2 blocks. Scan top to bottom, left to
-//      right; at each empty cell fill its block with an N above an S when
-//      Random.value() < config.bias, otherwise with a W left of an E.
-//   `inDiamond(x, y, order + 1)` says which cells to scan.
-// Stand-in: ignores the tiling and returns plain brickwork of the next order.
-function shuffle(_dominoes: Domino[], order: number): Domino[] {
-  return brickwork(order + 1);
+  return next;
 }
 
 function grow(): Domino[] {
