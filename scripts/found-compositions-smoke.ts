@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 
 import { flatten, resize, workingCopy } from '../found-compositions/flatten.js';
+import { buildRegions } from '../found-compositions/regions.js';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -28,6 +29,51 @@ function scene(width: number, height: number, paint: Paint): Pixels {
   }
   return { data, width, height };
 }
+
+type Box = [x: number, y: number, w: number, h: number];
+const inside = (x: number, y: number, [bx, by, w, h]: Box) =>
+  x >= bx && x < bx + w && y >= by && y < by + h;
+
+/** Letters built from strokes on a unit cell 0.6 wide and 1 tall. */
+const LETTERS: Record<string, Box[]> = {
+  U: [
+    [0, 0, 0.17, 1],
+    [0.43, 0, 0.17, 1],
+    [0, 0.83, 0.6, 0.17],
+  ],
+  L: [
+    [0, 0, 0.17, 1],
+    [0, 0.83, 0.6, 0.17],
+  ],
+  T: [
+    [0, 0, 0.6, 0.17],
+    [0.215, 0, 0.17, 1],
+  ],
+  H: [
+    [0, 0, 0.17, 1],
+    [0.43, 0, 0.17, 1],
+    [0, 0.42, 0.6, 0.17],
+  ],
+  E: [
+    [0, 0, 0.17, 1],
+    [0, 0, 0.6, 0.17],
+    [0, 0.42, 0.5, 0.17],
+    [0, 0.83, 0.6, 0.17],
+  ],
+};
+/** True where a word set at `size` px with its top left at (left, top) has ink. */
+const word = (text: string, left: number, top: number, size: number) => (x: number, y: number) => {
+  const i = Math.floor((x - left) / (size * 0.75));
+  if (i < 0 || i >= text.length) return false;
+  const u = (x - left) / size - i * 0.75;
+  return LETTERS[text[i]].some((stroke) => inside(u, (y - top) / size, stroke));
+};
+
+const WHITE = [255, 255, 255];
+const BLACK = [0, 0, 0];
+const RED = [214, 40, 30];
+const BLUE = [20, 60, 200];
+const YELLOW = [250, 200, 20];
 
 console.log('flatten');
 
@@ -96,6 +142,99 @@ test('flattening is repeatable and uses at most 12 colours', () => {
   const s = scene(200, 120, (x, y) => [x, y * 2, (x * y) % 256]);
   assert.deepEqual(flatten(s).labels, flatten(s).labels);
   assert.ok(flatten(s).palette.length <= 12);
+});
+
+console.log('regions');
+
+const regionsOf = (p: Pixels, options = {}) => buildRegions(flatten(p), options);
+
+test('noise specks merge away and a clear edge stays', () => {
+  const speck = (x: number, y: number) => x % 40 < 2 && y % 60 < 2;
+  const map = regionsOf(
+    scene(400, 240, (x, y) => (speck(x, y) ? [128, 128, 128] : x < 200 ? RED : BLUE)),
+  );
+  assert.equal(map.regions.length, 2);
+  for (const r of map.regions) assert.ok(Math.abs(r.area - 48000) < 480);
+});
+
+for (const size of [12, 300]) {
+  test(`a row of letters ${size} px tall is marked and dissolved`, () => {
+    const ink = word('HULTHEL', 40, 40, size);
+    const width = Math.ceil(size * 5.3 + 80);
+    const map = regionsOf(scene(width, size + 80, (x, y) => (ink(x, y) ? WHITE : BLACK)));
+    assert.equal(map.regions.length, 1);
+    let letters = 0;
+    let marked = 0;
+    for (let y = 0; y < map.height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!ink(x, y)) continue;
+        letters++;
+        marked += map.textMask[y * width + x];
+      }
+    }
+    assert.ok(marked / letters > 0.9, `${marked} of ${letters}`);
+  });
+}
+
+test('a short word with a descender is still lettering', () => {
+  const big = word('H', 40, 40, 120);
+  const tail = word('U', 140, 70, 118);
+  const small = word('E', 240, 70, 90);
+  const ink = (x: number, y: number) => big(x, y) || tail(x, y) || small(x, y);
+  const map = regionsOf(scene(360, 240, (x, y) => (ink(x, y) ? WHITE : BLACK)));
+  assert.equal(map.regions.length, 1);
+});
+
+test('letters broken into several tones are caught once they merge', () => {
+  const ink = word('HULTHEL', 40, 40, 120);
+  const tones = [
+    [250, 200, 90],
+    [235, 180, 80],
+    [250, 215, 120],
+  ];
+  const patch = (x: number, y: number) => tones[(((x / 14) | 0) + ((y / 14) | 0)) % 3];
+  const map = regionsOf(scene(720, 200, (x, y) => (ink(x, y) ? patch(x, y) : [40, 5, 40])));
+  assert.equal(map.regions.length, 1);
+});
+
+test('thousands of specks on one ground merge quickly', () => {
+  const page = scene(1600, 900, (x, y) => (x % 9 < 3 && y % 9 < 4 && (x * y) % 7 ? BLACK : WHITE));
+  const flat = flatten(page, { smoothing: 0.01 });
+  const start = performance.now();
+  buildRegions(flat);
+  const ms = performance.now() - start;
+  assert.ok(ms < 1500, `${Math.round(ms)} ms`);
+});
+
+test('rows of plain rectangles and of circles are not text', () => {
+  const bars = regionsOf(
+    scene(600, 200, (x, y) => (x % 120 > 40 && x % 120 < 100 && y > 40 && y < 160 ? RED : WHITE)),
+  );
+  const discs = regionsOf(
+    scene(600, 200, (x, y) => (Math.hypot((x % 120) - 60, y - 100) < 42 ? BLUE : WHITE)),
+  );
+  for (const map of [bars, discs]) {
+    assert.equal(map.regions.length, 6);
+    assert.ok(map.textMask.every((v: number) => v === 0));
+  }
+});
+
+test('a supplied text mask dissolves a lone cropped letter', () => {
+  const ink = word('U', 100, 40, 150);
+  const page = scene(400, 225, (x, y) => (ink(x, y) ? BLACK : YELLOW));
+  const textMask = new Uint8Array(400 * 225).map((_, i) => (ink(i % 400, (i / 400) | 0) ? 1 : 0));
+  assert.equal(regionsOf(page).regions.length, 2);
+  assert.equal(regionsOf(page, { textMask }).regions.length, 1);
+});
+
+test('maxRegions forces merging and reports how much', () => {
+  const stripes = scene(400, 225, (x) => [RED, WHITE, BLUE, YELLOW][((x / 50) | 0) % 4]);
+  const free = regionsOf(stripes);
+  assert.equal(free.regions.length, 8);
+  assert.equal(free.forced, 0);
+  const tight = regionsOf(stripes, { maxRegions: 5 });
+  assert.equal(tight.regions.length, 5);
+  assert.ok(tight.forced > 0.1);
 });
 
 console.log(`\n${passed} passed`);
