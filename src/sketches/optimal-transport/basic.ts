@@ -5,13 +5,15 @@ import { interpolate, formatCss } from 'culori';
 import { cuspPalette } from '../../colors/cusphanger';
 
 // Optimal transport. The cells of one picture move to make another, with as little
-// travel as possible. The learning part is `assign`.
+// travel as possible. The technique is in `assign`.
 
 const config = {
   /** Cells along each side. */
   grid: 48,
   /** How much a cell's travel counts against matching the target's tone. */
   travel: 0.5,
+  /** Swaps to try. More gets closer to the cheapest assignment, with less gained each time. */
+  tries: 4_000_000,
 };
 
 type Cell = { x: number; y: number; tone: number };
@@ -46,14 +48,21 @@ function cost(from: Cell, to: Cell): number {
   return tone + config.travel * distance;
 }
 
-// TODO(varun): find a cheap assignment. result[i] is the target cell that source cell i moves
-//   to, and every target is used exactly once.
-//   The simple way: start from the identity, pick two source cells at random, and swap their
-//   targets whenever that lowers the total `cost`. A few million tries gets close to the best.
-//   The exact way is the Hungarian algorithm, but it is far too slow for this many cells.
-// Stand-in: the identity, so every cell stays put.
-function assign(from: Cell[], _to: Cell[]): number[] {
-  return from.map((_, i) => i);
+// Find a cheap assignment: result[i] is the target cell that source cell i moves to, and every
+// target is used exactly once. Start with everyone staying put, then keep picking two cells and
+// swapping their targets whenever that lowers the total cost. Swapping keeps the one-to-one
+// match intact, and only the two cells involved need checking, so each try is very cheap.
+// It settles close to the best answer; the exact one (the Hungarian algorithm) is far slower.
+function assign(from: Cell[], to: Cell[]): number[] {
+  const result = from.map((_, i) => i);
+  for (let n = 0; n < config.tries; n++) {
+    const a = Math.floor(Random.value() * from.length);
+    const b = Math.floor(Random.value() * from.length);
+    const now = cost(from[a], to[result[a]]) + cost(from[b], to[result[b]]);
+    const swapped = cost(from[a], to[result[b]]) + cost(from[b], to[result[a]]);
+    if (swapped < now) [result[a], result[b]] = [result[b], result[a]];
+  }
+  return result;
 }
 
 const assignment = assign(source, target);
