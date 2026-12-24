@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 
+import { detect } from '../found-compositions/detect.js';
 import { flatten, resize, workingCopy } from '../found-compositions/flatten.js';
 import { buildRegions } from '../found-compositions/regions.js';
 import { overlap, scoreFrames, shortlist, windowSizes } from '../found-compositions/score.js';
@@ -289,6 +290,20 @@ test('three cropped shapes with a diagonal beat a centred box', () => {
   assert.equal(framesOf(cropped).ranked[0].parts.tension, 1);
 });
 
+test('a ragged level edge is not tension, a curve is', () => {
+  const ragged = scene(800, 450, (x, y) => (y < 220 + ((x * 7919) % 4) ? RED : WHITE));
+  const curved = scene(800, 450, (x, y) => (Math.hypot(x - 300, y - 500) < 330 ? RED : WHITE));
+  const best = (p: Pixels) => Math.max(...framesOf(p).ranked.map((c) => c.parts.tension));
+  assert.ok(best(ragged) < 0.3, String(best(ragged)));
+  assert.equal(best(curved), 1);
+});
+
+test('black on white is sharper than two close tones', () => {
+  const pair = (a: number[], b: number[]) =>
+    framesOf(scene(800, 450, (x) => (x < 300 ? a : b))).ranked[0].parts.hard;
+  assert.ok(pair(BLACK, WHITE) > pair([150, 150, 150], WHITE));
+});
+
 test('frames come back in source pixels', () => {
   const map = regionsOf(scene(800, 450, (x, y) => (x + y < 420 ? RED : WHITE)));
   const { frame } = scoreFrames(map, 0.5).ranked[0];
@@ -309,6 +324,41 @@ test('the shortlist keeps the better of two overlapping frames', () => {
     kept.map((c: { frame: { x: number } }) => c.frame.x),
     [0, 20],
   );
+});
+
+test('the shortlist frames each set of shapes once', () => {
+  const at = (x: number, shapes: string) => ({
+    frame: { x, y: 0, w: 16, h: 9 },
+    score: 1,
+    parts: {},
+    shapes,
+  });
+  const kept = shortlist([at(0, '1,2'), at(50, '1,2'), at(100, '1,3')], 3);
+  assert.deepEqual(
+    kept.map((c: { shapes: string }) => c.shapes),
+    ['1,2', '1,3'],
+  );
+});
+
+console.log('detection');
+
+/** A diagonal, a band and a ground, all clearly separate. */
+const flag = scene(1280, 720, (x, y) => (x + y < 700 ? RED : y > 520 ? BLUE : WHITE));
+
+test('the same pixels give the same result twice', () => {
+  const again = { ...flag, data: flag.data.slice() };
+  const { timings: _a, ...first } = detect(flag);
+  const { timings: _b, ...second } = detect(again);
+  assert.deepEqual(first, second);
+  assert.ok(first.candidates.length > 0);
+});
+
+test('candidates never overlap by more than 30%', () => {
+  const { candidates } = detect(flag);
+  assert.ok(candidates.length > 1 && candidates.length <= 20);
+  for (const a of candidates) {
+    for (const b of candidates) if (a !== b) assert.ok(overlap(a.frame, b.frame) <= 0.3);
+  }
 });
 
 console.log(`\n${passed} passed`);

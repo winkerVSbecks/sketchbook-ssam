@@ -17,12 +17,17 @@ const MAX_MAIN = 6;
 const MAX_SINGLE = 0.85;
 const MAX_TEXT = 0.05;
 
-/** A colour step this big across a border counts as fully sharp. */
-const HARD_STEP = 0.25;
+/** A colour step this big across a border counts as fully sharp. Black to white is 1. */
+const HARD_STEP = 0.6;
 const OFF_CENTRE = 0.15;
-/** Staircase corners allowed before a border reads as a diagonal or curve, and those needed. */
-const STAIRS_FREE = 4;
-const STAIRS_FULL = 7;
+/** How far round a border pixel to look for its direction, in working pixels. */
+const DIRECTION_REACH = 8;
+/** Anything within 10 degrees of level or upright is straight. */
+const SLANT = Math.sin((10 * Math.PI) / 180);
+/** Square corners also lean, for about this many pixels in all, and do not count. */
+const CORNERS = 3 * DIRECTION_REACH;
+/** Slanted or curved border beyond that, in grid cells, for full tension: a quarter of the height. */
+const SLANT_FULL = ROWS / 4;
 const SHOWN = 120;
 
 const clamp = (v) => Math.min(1, Math.max(0, v));
@@ -75,12 +80,53 @@ function borderSteps({ ids, lab, width, height, regions }) {
 }
 
 /**
+ * Marks border pixels that slant or curve. The direction comes from the whole
+ * neighbourhood of each pixel, so a ragged level edge still reads as level.
+ */
+function slantedBorders({ ids, width, height }) {
+  const around = [];
+  for (const radius of [0.4, 0.7, 1]) {
+    for (let i = 0; i < 16; i++) {
+      const angle = ((i + 0.5) / 16) * Math.PI * 2;
+      around.push(Math.round(Math.cos(angle) * radius * DIRECTION_REACH));
+      around.push(Math.round(Math.sin(angle) * radius * DIRECTION_REACH));
+    }
+  }
+  const lean = (x, y, id) => {
+    let vx = 0;
+    let vy = 0;
+    for (let k = 0; k < around.length; k += 2) {
+      const px = Math.min(width - 1, Math.max(0, x + around[k]));
+      const py = Math.min(height - 1, Math.max(0, y + around[k + 1]));
+      if (ids[py * width + px] !== id) continue;
+      vx += around[k];
+      vy += around[k + 1];
+    }
+    return [vx, vy, Math.hypot(vx, vy)];
+  };
+  const slanted = new Uint8Array(ids.length);
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i++) {
+      const right = x < width - 1 && ids[i + 1] !== ids[i];
+      const down = y < height - 1 && ids[i + width] !== ids[i];
+      if (!right && !down) continue;
+      const here = lean(x, y, ids[i]);
+      const there = right ? lean(x + 1, y, ids[i + 1]) : lean(x, y + 1, ids[i + width]);
+      const [vx, vy, size] = here[2] >= there[2] ? here : there;
+      if (size > 0 && Math.min(Math.abs(vx), Math.abs(vy)) / size > SLANT) slanted[i] = 1;
+    }
+  }
+  return slanted;
+}
+
+/**
  * Scores every window. `scale` is working pixels per source pixel; frames come
  * back in source pixels. `searched` is a sample of them in the order scored.
  */
 export function scoreFrames(map, scale, weights = WEIGHTS) {
   const { ids, regions, textMask, width, height } = map;
   const stepAcross = borderSteps(map);
+  const slanted = slantedBorders(map);
   const seen = new Int32Array(regions.length);
   const sumX = new Float64Array(regions.length);
   const sumY = new Float64Array(regions.length);
@@ -88,8 +134,10 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
   const touched = new Int32Array(regions.length);
   const grid = new Int32Array(SAMPLES);
   const columns = new Int32Array(COLS);
+  const lines = new Int32Array(ROWS);
   const ranked = [];
   let count = 0;
+  let shapes = '';
 
   const scoreAt = (x, y, w) => {
     const h = w * ASPECT;
@@ -100,6 +148,7 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
     let text = 0;
     for (let r = 0, s = 0; r < ROWS; r++) {
       const line = Math.min(height - 1, Math.floor(y + ((r + 0.5) / ROWS) * h)) * width;
+      lines[r] = line;
       for (let c = 0; c < COLS; c++, s++) {
         const p = line + columns[c];
         const id = ids[p];
@@ -130,7 +179,11 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
     const share = seen[largest] / SAMPLES;
     let parts = null;
     if (main >= 2 && main <= MAX_MAIN && share <= MAX_SINGLE && text <= SAMPLES * MAX_TEXT) {
-      parts = measure(largest, share, main, covered);
+      parts = measure(largest, share, main, covered, w / COLS);
+      shapes = [...touched.subarray(0, kinds)]
+        .filter((id) => isMain[id])
+        .sort((a, b) => a - b)
+        .join();
     }
     for (let k = 0; k < kinds; k++) {
       seen[touched[k]] = 0;
@@ -139,7 +192,13 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
     return parts;
   };
 
-  const measure = (largest, share, main, covered) => {
+  /** Whether the border between two neighbouring samples slants or curves. */
+  const slants = (from, to, step) => {
+    for (let p = from; p < to; p += step) if (slanted[p]) return 1;
+    return 0;
+  };
+
+  const measure = (largest, share, main, covered, cell) => {
     const cut = new Set();
     const rim = (s) => isMain[grid[s]] && grid[s] !== largest && cut.add(grid[s]);
     for (let c = 0; c < COLS; c++) {
@@ -153,7 +212,7 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
 
     let steps = 0;
     let borders = 0;
-    let stairs = 0;
+    let slanting = 0;
     for (let r = 0, s = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++, s++) {
         const a = grid[s];
@@ -162,16 +221,14 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
         const down = r < ROWS - 1 ? grid[s + COLS] : a;
         if (right !== a && isMain[right]) {
           steps += stepAcross(a, right);
+          slanting += slants(lines[r] + columns[c], lines[r] + columns[c + 1], 1);
           borders++;
         }
         if (down !== a && isMain[down]) {
           steps += stepAcross(a, down);
+          slanting += slants(lines[r] + columns[c], lines[r + 1] + columns[c], width);
           borders++;
         }
-        if (c === COLS - 1 || r === ROWS - 1) continue;
-        const across = grid[s + COLS + 1];
-        // One odd corner in a 2 x 2 block: the border turns here.
-        if ((a !== right) !== (across !== down) && (a !== down) !== (across !== right)) stairs++;
       }
     }
 
@@ -183,11 +240,12 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
       crop: Math.min(1, cut.size / 2),
       imbalance: imbalance(share, dx, dy),
       hard: borders ? clamp(steps / borders / HARD_STEP) : 0,
-      tension: clamp((stairs - STAIRS_FREE) / STAIRS_FULL),
+      tension: clamp((slanting - CORNERS / cell) / SLANT_FULL),
     };
   };
 
-  for (const w of windowSizes(width, height, width / scale)) {
+  // Largest first, so when two frames tie the one with more source pixels wins.
+  for (const w of windowSizes(width, height, width / scale).reverse()) {
     const h = w * ASPECT;
     const dx = w / STEPS_PER_WINDOW;
     const dy = h / STEPS_PER_WINDOW;
@@ -197,7 +255,7 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
         const parts = scoreAt(x, y, w);
         if (!parts) continue;
         const frame = { x: x / scale, y: y / scale, w: w / scale, h: h / scale };
-        ranked.push({ frame, score: total(parts, weights), parts });
+        ranked.push({ frame, score: total(parts, weights), parts, shapes });
       }
     }
   }
@@ -219,12 +277,19 @@ export function overlap(a, b) {
   return (w * h) / (a.w * a.h + b.w * b.h - w * h);
 }
 
-/** The best `n`, skipping any that overlap a better one by more than 30%. */
+/**
+ * The best `n`, skipping any that overlap a better one by more than 30% or
+ * frame exactly the same shapes.
+ */
 export function shortlist(ranked, n) {
   const kept = [];
+  const framed = new Set();
   for (const candidate of ranked) {
     if (kept.length === n) break;
-    if (kept.every((k) => overlap(k.frame, candidate.frame) <= 0.3)) kept.push(candidate);
+    if (candidate.shapes !== undefined && framed.has(candidate.shapes)) continue;
+    if (kept.some((k) => overlap(k.frame, candidate.frame) > 0.3)) continue;
+    kept.push(candidate);
+    framed.add(candidate.shapes);
   }
   return kept;
 }
