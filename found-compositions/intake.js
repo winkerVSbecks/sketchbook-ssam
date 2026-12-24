@@ -29,8 +29,8 @@ export async function readImage(file) {
   return { pixels: { data, width, height }, bitmap: await createImageBitmap(canvas) };
 }
 
-/** The first image file in a drop or paste, or null. Unknown types are left for the decoder. */
+/** The first image in a drop or paste, or null. A file with no type is left for the decoder. */
 export function fileFrom(event) {
   const files = [...((event.dataTransfer ?? event.clipboardData)?.files ?? [])];
-  return files.find((f) => f.type.startsWith('image/')) ?? files[0] ?? null;
+  return files.find((f) => f.type.startsWith('image/')) ?? files.find((f) => !f.type) ?? null;
 }

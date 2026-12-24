@@ -1,0 +1,160 @@
+{
+  "shapes": [
+    {
+      "path": "M-8 67.96L727.72 68.14L727.89 371.79L-8 372.06L-8 644L1288 644L1288 -8L-8 -8L-8 67.96Z",
+      "area": 0.6543576388888889,
+      "centre": [0.579136286679844, 0.4992003690830997],
+      "touches": ["top", "right", "left"],
+      "neighbours": [1, 2],
+      "sourceColour": "#05070f",
+      "edges": [
+        {
+          "kind": "line",
+          "from": [-8, 67.96],
+          "to": [727.72, 68.14],
+          "length": 735.7200220192461,
+          "onFrame": false
+        },
+        {
+          "kind": "line",
+          "from": [727.72, 68.14],
+          "to": [727.89, 371.79],
+          "onFrame": false,
+          "length": 303.65004758767947
+        },
+        {
+          "kind": "line",
+          "from": [727.89, 371.79],
+          "to": [-8, 372.06],
+          "length": 735.8900495318577,
+          "onFrame": false
+        },
+        {
+          "kind": "line",
+          "from": [-8, 372.06],
+          "to": [-8, 644],
+          "length": 271.94,
+          "onFrame": true
+        },
+        {
+          "kind": "line",
+          "from": [-8, 644],
+          "to": [1288, 644],
+          "length": 1296,
+          "onFrame": false
+        },
+        {
+          "kind": "line",
+          "from": [1288, 644],
+          "to": [1288, -8],
+          "length": 652,
+          "onFrame": true
+        },
+        {
+          "kind": "line",
+          "from": [1288, -8],
+          "to": [-8, -8],
+          "length": 1296,
+          "onFrame": true
+        },
+        {
+          "kind": "line",
+          "from": [-8, -8],
+          "to": [-8, 67.96],
+          "length": 75.96,
+          "onFrame": true
+        }
+      ]
+    },
+    {
+      "path": "M-8 372.06L727.89 371.79L727.72 68.14L-8 67.96L-8 372.06Z",
+      "area": 0.24008680555555556,
+      "centre": [0.28431370444356063, 0.3055555555555556],
+      "touches": ["left"],
+      "neighbours": [0],
+      "sourceColour": "#e0e0e1",
+      "edges": [
+        {
+          "kind": "line",
+          "from": [-8, 372.06],
+          "to": [727.89, 371.79],
+          "length": 735.8900495318577,
+          "onFrame": false
+        },
+        {
+          "kind": "line",
+          "from": [727.89, 371.79],
+          "to": [727.72, 68.14],
+          "onFrame": false,
+          "length": 303.65004758767947
+        },
+        {
+          "kind": "line",
+          "from": [727.72, 68.14],
+          "to": [-8, 67.96],
+          "length": 735.7200220192461,
+          "onFrame": false
+        },
+        {
+          "kind": "line",
+          "from": [-8, 67.96],
+          "to": [-8, 372.06],
+          "length": 304.1,
+          "onFrame": true
+        }
+      ]
+    },
+    {
+      "path": "M1288 644L-8 644L-8 728L1288 728L1288 644Z",
+      "area": 0.10555555555555556,
+      "centre": [0.5, 0.9472222222222222],
+      "touches": ["right", "bottom", "left"],
+      "neighbours": [0],
+      "sourceColour": "#000000",
+      "edges": [
+        {
+          "kind": "line",
+          "from": [1288, 644],
+          "to": [-8, 644],
+          "length": 1296,
+          "onFrame": false
+        },
+        {
+          "kind": "line",
+          "from": [-8, 644],
+          "to": [-8, 728],
+          "length": 84,
+          "onFrame": true
+        },
+        {
+          "kind": "line",
+          "from": [-8, 728],
+          "to": [1288, 728],
+          "length": 1296,
+          "onFrame": true
+        },
+        {
+          "kind": "line",
+          "from": [1288, 728],
+          "to": [1288, 644],
+          "length": 84,
+          "onFrame": true
+        }
+      ]
+    }
+  ],
+  "borders": [
+    {
+      "path": "M-8 67.96L727.72 68.14L727.89 371.79L-8 372.06",
+      "shapes": [0, 1]
+    },
+    {
+      "path": "M-8 644L1288 644",
+      "shapes": [0, 2]
+    }
+  ],
+  "painting": {
+    "palette": ["chocolate", "khaki", "black"],
+    "fills": ["black", "khaki", "chocolate"]
+  }
+}

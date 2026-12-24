@@ -2,9 +2,10 @@
  * Runs the found-compositions detector on the local fixtures: timings, whether
  * two runs match, and how many of the prototype's hand-picked frames it finds.
  * Run: `npx tsx scripts/found-compositions-bench.ts`
+ * `--example varun 4` rewrites the drop screen's painting from that fixture's fourth result.
  */
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -150,4 +151,18 @@ async function main() {
   console.log(`prototype frames matched: ${matched}/${known}`);
 }
 
-await main();
+/** Writes the painting on the empty drop screen: `--example <fixture> <nth composition>`. */
+async function writeExample(name: string, nth: number) {
+  const { compositions } = detect(await load(join(FIXTURES, `${name}.jpg`)));
+  const { shapes, borders } = compositions[nth - 1];
+  const [painting] = rankPaintings({ shapes, borders });
+  writeFileSync(
+    join(FIXTURES, '..', 'example.json'),
+    `${JSON.stringify({ shapes, borders, painting }, null, 2)}\n`,
+  );
+  console.log(titleOf({ shapes, borders }, painting));
+}
+
+const [flag, name, nth] = process.argv.slice(2);
+if (flag === '--example') await writeExample(name, Number(nth));
+else await main();

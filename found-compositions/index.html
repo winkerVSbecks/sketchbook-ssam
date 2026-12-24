@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Found compositions</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --label: 128px;
+        --margin: 32px;
+        /* A shade off white, so a white painting still has an edge. */
+        --wall: #e8e8e8;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        display: grid;
+        height: 100vh;
+        margin: 0;
+        overflow: hidden;
+        place-content: center;
+        background: var(--wall);
+        color: #111;
+        font:
+          15px/1.4 system-ui,
+          sans-serif;
+      }
+      #view {
+        position: fixed;
+        inset: 0;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #stage {
+        position: relative;
+        z-index: 2;
+        width: min(100vw - 2 * var(--margin), (100vh - var(--label) - 2 * var(--margin)) * 16 / 9);
+        aspect-ratio: 16 / 9;
+      }
+      #stage svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #label {
+        position: relative;
+        z-index: 3;
+        display: flex;
+        justify-content: space-between;
+        gap: 32px;
+        height: var(--label);
+        padding-top: 20px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1.3;
+      }
+      #provenance,
+      #notice {
+        margin: 4px 0 0;
+        color: #595959;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      #notice {
+        color: #111;
+      }
+      #controls {
+        display: flex;
+        flex: none;
+        gap: 20px;
+        align-items: start;
+      }
+      button {
+        padding: 4px 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+      }
+      button:disabled {
+        color: #767676;
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 2px solid #111;
+        outline-offset: 4px;
+      }
+      #browse {
+        padding: 0;
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1.3;
+      }
+      [data-state='drop'] #stage {
+        cursor: pointer;
+      }
+      [data-state='drop'] :is(#view, h1, #controls),
+      [data-state='message'] :is(#view, #stage svg, .painting),
+      [data-state='searching'] :is(h1, #provenance, #controls),
+      [data-state='painting'] #view,
+      body:not([data-state='drop']) #browse {
+        display: none;
+      }
+    </style>
+  </head>
+  <body data-state="drop">
+    <canvas id="view"></canvas>
+    <div id="stage"></div>
+    <div id="label">
+      <div>
+        <button id="browse">Drop an image</button>
+        <h1 id="title" aria-live="polite"></h1>
+        <p id="provenance"></p>
+        <p id="notice" role="status"></p>
+      </div>
+      <div id="controls">
+        <button id="next" class="painting">Next</button>
+        <button id="repaint" class="painting">Repaint</button>
+        <button id="reveal" class="painting">Reveal</button>
+        <button id="save" class="painting">Save</button>
+        <button id="again">New image</button>
+      </div>
+    </div>
+    <input id="file" type="file" accept="image/*" hidden />
+    <script type="module" src="./stage.js"></script>
+  </body>
+</html>

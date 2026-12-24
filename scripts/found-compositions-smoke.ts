@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 import { detect } from '../found-compositions/detect.js';
 import { flatten, resize, workingCopy } from '../found-compositions/flatten.js';
-import { createLatest } from '../found-compositions/intake.js';
+import { createLatest, fileFrom } from '../found-compositions/intake.js';
 import {
   createNamer,
   fileNameOf,
@@ -741,6 +741,18 @@ test('only the newest request is current', () => {
   const first = latest.next();
   const second = latest.next();
   assert.deepEqual([latest.isCurrent(first), latest.isCurrent(second)], [false, true]);
+});
+
+test('a drop gives its image, an unlabelled file, or nothing', () => {
+  const pdf = { name: 'a.pdf', type: 'application/pdf' };
+  const photo = { name: 'b.jpg', type: 'image/jpeg' };
+  const unlabelled = { name: 'c.heic', type: '' };
+  const from = (files?: object[]) => fileFrom({ dataTransfer: files && { files } } as never);
+  assert.equal(from([pdf, photo]), photo);
+  assert.equal(from([unlabelled]), unlabelled);
+  assert.equal(from([pdf]), null);
+  assert.equal(from([]), null);
+  assert.equal(from(), null);
 });
 
 console.log(`\n${passed} passed`);
