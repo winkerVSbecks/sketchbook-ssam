@@ -13,11 +13,11 @@ const WALL = getComputedStyle(document.documentElement).getPropertyValue('--wall
 const COPY = {
   none: 'No composition here. Try something with harder edges.',
   undecodable: 'This browser can’t open that file. Try a JPEG, PNG or WebP.',
+  failed: 'Something went wrong with that image. Try another.',
   notAnImage: 'That wasn’t an image file.',
 };
 
 const $ = (id) => document.getElementById(id);
-const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const nameFor = createNamer();
 const opening = createLatest();
@@ -277,28 +277,42 @@ function search(file, { pixels, bitmap }) {
   });
 }
 
-/** What to do with the answers to the search now running. */
+/** The search now running, and what to do with its answers. */
+let worker = null;
 let answers = null;
 
 function ask(pixels) {
   const id = searching.next();
   const frames = Promise.withResolvers();
   const result = Promise.withResolvers();
+  // A search nobody is waiting for any more would hold this one up.
+  if (!worker || answers) startWorker();
   answers = { frames, result };
   worker.postMessage({ id, pixels }, [pixels.data.buffer]);
   return { frames: frames.promise, result: result.promise };
 }
 
-worker.onmessage = ({ data }) => {
-  if (!searching.isCurrent(data.id)) return;
-  if (data.type === 'searched') answers.frames.resolve(data.frames);
-  if (data.type === 'result') answers.result.resolve(data.result);
-  if (data.type === 'error') {
-    console.error(data.message);
+function startWorker() {
+  worker?.terminate();
+  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  const fail = (message) => {
+    console.error(message);
+    worker.terminate();
+    worker = answers = null;
     playing.abort();
-    say(COPY.none);
-  }
-};
+    say(COPY.failed);
+  };
+  worker.onerror = (event) => fail(event.message);
+  worker.onmessage = ({ data }) => {
+    const { frames, result } = answers;
+    if (data.type === 'searched') frames.resolve(data.frames);
+    if (data.type === 'error') fail(data.message);
+    if (data.type !== 'result') return;
+    answers = null;
+    // New image may have been pressed since.
+    if (searching.isCurrent(data.id)) result.resolve(data.result);
+  };
+}
 
 // ---------------------------------------------------------------- saving
 

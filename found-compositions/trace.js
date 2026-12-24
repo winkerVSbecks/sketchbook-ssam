@@ -15,6 +15,8 @@ const CORNER_TURN = 0.4;
 const BREAK_SPACING = 16;
 const MAX_BREAKS = 90;
 const CURVE_BREAKS = 40;
+/** An edge shorter than this is the mark of a ragged border. */
+const SHORT_EDGE = 40;
 /** A border with more than about one edge per this length is fussy. */
 const FUSSY_LENGTH = 220;
 /** How far either side a fussy border is averaged, tried in turn until it is calm. */
@@ -373,7 +375,7 @@ function split(points, breaks, withCurves, density, soft) {
       const line = lineOver(moments, i, j);
       const straight = errorOf(line, points, i, j, density, soft);
       if (straight !== null) offer(LINE_COST + straight * ERROR_COST, line);
-      else if (s === e - 1) offer(MISFIT_COST, line);
+      else if (s === e - 1) offer(MISFIT_COST, { ...line, misfit: true });
       if (best[s].cost + ARC_COST >= best[e].cost || j - i < 12) continue;
       const circle = circleOver(moments, i, j);
       const curved = circle && errorOf(circle, points, i, j, density, soft);
@@ -397,7 +399,8 @@ function split(points, breaks, withCurves, density, soft) {
   for (let e = breaks.length - 1; e > 0; e = best[e].from) {
     pieces.unshift({ ...best[e].fit, i: breaks[best[e].from], j: breaks[e] });
   }
-  return { pieces, cost: best.at(-1).cost };
+  const misfits = pieces.filter((p) => p.misfit).length;
+  return { pieces, misfits };
 }
 
 const lengthOf = (points) => {
@@ -440,13 +443,17 @@ function fitChain(chain, density) {
     return { ...split(calmer, breaks, withCurves, density, soft), points: calmer };
   };
   let result = fit(0, false);
+  // Many corners are fine when long, exact edges join them. That is a shape, not a ragged border.
+  const long = result.pieces.every((p) => p.j - p.i >= SHORT_EDGE * density);
+  const crisp = result.misfits === 0 && long;
   const allowed = () => 3 + lengthOf(result.points) / FUSSY_LENGTH;
   // Curves cannot rescue a very ragged edge, and trying them is slow: go straight to smoothing.
-  if (result.pieces.length > 3 && result.pieces.length <= allowed() * 3) result = fit(0, true);
+  if (result.pieces.length > 3 && (crisp || result.pieces.length <= allowed() * 3))
+    result = fit(0, true);
   // A ragged edge is smoothed until it can be drawn with a few calm strokes.
   for (const radius of CALMING) {
     // Length after smoothing: a zigzag is far longer than the edge it follows.
-    if (result.pieces.length <= allowed()) break;
+    if (crisp || result.pieces.length <= allowed()) break;
     result = fit(Math.round(radius * density), true);
   }
   points = result.points;

@@ -312,6 +312,12 @@ class Heap {
 }
 
 /**
+ * A border whose two sides differ by less than this in the source is no edge at
+ * all, only the place where a gradient was cut into bands.
+ */
+const NO_EDGE = 0.012;
+
+/**
  * Joins neighbours, cheapest pair first.
  *
  * @param options.maxRegions keep merging past clear edges until this few remain
@@ -333,16 +339,15 @@ export function mergeRegions(flat, { maxRegions = 0, reach = 2, speck = SPECK, t
     offeredAt: 0,
   }));
 
-  const step = (i, j) =>
-    Math.hypot(
-      lab[i * 3] - lab[j * 3],
-      lab[i * 3 + 1] - lab[j * 3 + 1],
-      lab[i * 3 + 2] - lab[j * 3 + 2],
-    );
-  const meet = (a, b, d) => {
-    const link = nodes[a].touching.get(b) ?? { length: 0, step: 0 };
+  // `drift` is the signed change from the lower-numbered region to the higher:
+  // grain cancels out of it, and a real edge does not.
+  const meet = (a, b, from, to) => {
+    const link = nodes[a].touching.get(b) ?? { length: 0, step: 0, drift: [0, 0, 0] };
+    const sign = a < b ? 1 : -1;
+    const change = [0, 1, 2].map((c) => lab[to * 3 + c] - lab[from * 3 + c]);
     link.length++;
-    link.step += d;
+    link.step += Math.hypot(...change);
+    for (let c = 0; c < 3; c++) link.drift[c] += change[c] * sign;
     nodes[a].touching.set(b, link);
     nodes[b].touching.set(a, link);
     nodes[a].rim++;
@@ -357,12 +362,12 @@ export function mergeRegions(flat, { maxRegions = 0, reach = 2, speck = SPECK, t
       if (x < width - 1 && ids[i] !== ids[i + 1]) {
         const from = i - Math.min(x, reach);
         const to = i + Math.min(width - 1 - x, reach + 1);
-        meet(ids[i], ids[i + 1], step(from, to));
+        meet(ids[i], ids[i + 1], from, to);
       }
       if (y < height - 1 && ids[i] !== ids[i + width]) {
         const from = i - Math.min(y, reach) * width;
         const to = i + Math.min(height - 1 - y, reach + 1) * width;
-        meet(ids[i], ids[i + width], step(from, to));
+        meet(ids[i], ids[i + width], from, to);
       }
     }
   }
@@ -378,7 +383,8 @@ export function mergeRegions(flat, { maxRegions = 0, reach = 2, speck = SPECK, t
       A.colour[2] - B.colour[2],
     );
     const cost = apart * Math.min(size(A), size(B)) * (link.step / link.length);
-    return isScrap(A) || isScrap(B) ? cost * 1e-4 : cost;
+    const isEdge = Math.hypot(...link.drift) >= NO_EDGE * link.length;
+    return !isEdge || isScrap(A) || isScrap(B) ? cost * 1e-4 : cost;
   };
   const offer = (i, j) => {
     const a = Math.min(i, j);
@@ -422,7 +428,12 @@ export function mergeRegions(flat, { maxRegions = 0, reach = 2, speck = SPECK, t
       moved.push(k);
       nodes[k].touching.delete(gone);
       const had = K.touching.get(k);
-      const joined = had ? { length: had.length + link.length, step: had.step + link.step } : link;
+      const turned = gone < k === keep < k ? 1 : -1;
+      const joined = {
+        length: link.length + (had?.length ?? 0),
+        step: link.step + (had?.step ?? 0),
+        drift: link.drift.map((d, c) => d * turned + (had?.drift[c] ?? 0)),
+      };
       K.touching.set(k, joined);
       nodes[k].touching.set(keep, joined);
     });

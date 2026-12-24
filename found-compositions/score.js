@@ -7,6 +7,10 @@ const SMALLEST = 0.08;
 const LARGEST = 0.6;
 const MIN_SOURCE_WIDTH = 160;
 const STEPS_PER_WINDOW = 8;
+/** Windows narrower than this, in working pixels, hold too little to trace. */
+const MIN_WORKING_WIDTH = 40;
+/** Tall images fit many more small windows: they move further each time to stay near this. */
+const MAX_FRAMES = 40000;
 
 const COLS = 64;
 const ROWS = 36;
@@ -36,7 +40,11 @@ export const total = (parts, weights = WEIGHTS) =>
   Object.keys(weights).reduce((sum, k) => sum + weights[k] * parts[k], 0);
 
 export function windowSizes(width, height, sourceWidth) {
-  const smallest = Math.max(SMALLEST, sourceWidth < 320 ? MIN_SOURCE_WIDTH / sourceWidth : 0);
+  const smallest = Math.max(
+    SMALLEST,
+    MIN_WORKING_WIDTH / width,
+    sourceWidth < 320 ? MIN_SOURCE_WIDTH / sourceWidth : 0,
+  );
   if (smallest > 1) return [];
   const ratio = Math.max(1, LARGEST / smallest) ** (1 / (SIZES - 1));
   const sizes = Array.from({ length: SIZES }, (_, i) => smallest * ratio ** i * width);
@@ -256,10 +264,19 @@ export function scoreFrames(map, scale, weights = WEIGHTS) {
   };
 
   // Largest first, so when two frames tie the one with more source pixels wins.
-  for (const w of windowSizes(width, height, width / scale).reverse()) {
+  const sizes = windowSizes(width, height, width / scale).reverse();
+  const fits = sizes.reduce(
+    (sum, w) =>
+      sum +
+      ((width - w) / (w / STEPS_PER_WINDOW) + 1) *
+        ((height - w * ASPECT) / ((w * ASPECT) / STEPS_PER_WINDOW) + 1),
+    0,
+  );
+  const stride = Math.max(1, Math.sqrt(fits / MAX_FRAMES));
+  for (const w of sizes) {
     const h = w * ASPECT;
-    const dx = w / STEPS_PER_WINDOW;
-    const dy = h / STEPS_PER_WINDOW;
+    const dx = (w / STEPS_PER_WINDOW) * stride;
+    const dy = (h / STEPS_PER_WINDOW) * stride;
     for (let y = 0; y <= height - h + 1e-6; y += dy) {
       for (let x = 0; x <= width - w + 1e-6; x += dx) {
         count++;

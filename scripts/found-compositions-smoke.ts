@@ -5,9 +5,11 @@
  */
 import assert from 'node:assert/strict';
 
+import sharp from 'sharp';
+
 import { detect } from '../found-compositions/detect.js';
 import { flatten, resize, workingCopy } from '../found-compositions/flatten.js';
-import { createLatest, fileFrom } from '../found-compositions/intake.js';
+import { createLatest, fileFrom, MAX_PIXELS, readImage } from '../found-compositions/intake.js';
 import {
   createNamer,
   fileNameOf,
@@ -380,6 +382,8 @@ type Edge = ReturnType<typeof traceShapes>['shapes'][number]['edges'][number];
 const drawn = (edges: Edge[]) => edges.filter((e) => !e.onFrame);
 const kinds = (edges: Edge[]) => drawn(edges).map((e) => e.kind);
 
+const smallest = (t: ReturnType<typeof traced>) => t.shapes.at(-1)!;
+
 test('a straight edge is one line', () => {
   const { borders } = traced((x) => (x < 500 ? RED : WHITE));
   assert.equal(borders.length, 1);
@@ -430,6 +434,18 @@ test('a ragged border comes back calm, and quickly', () => {
   assert.ok(performance.now() - start < 4000);
   const main = borders.sort((a, b) => b.path.length - a.path.length)[0];
   assert.ok((main.path.match(/[LAC]/g)?.length ?? 0) <= 14, main.path);
+});
+
+test('crisp shapes keep every corner', () => {
+  const plus: Paint = (x, y) =>
+    (Math.abs(x - 640) < 30 && Math.abs(y - 300) < 90) ||
+    (Math.abs(y - 300) < 30 && Math.abs(x - 640) < 90)
+      ? RED
+      : WHITE;
+  assert.deepEqual(kinds(smallest(traced(plus)).edges), Array(12).fill('line'));
+  const stairs: Paint = (x, y) => (y > 200 + Math.floor(x / 160) * 60 ? BLUE : WHITE);
+  const { borders } = traced(stairs);
+  assert.doesNotMatch(borders[0].path, /[AC]/);
 });
 
 test('a wavy border falls back to curves', () => {
@@ -549,6 +565,30 @@ test('fussy outlines score below calm ones', () => {
 test('flat colour gives no composition and says so', () => {
   const { compositions, reason } = detect(scene(800, 450, () => YELLOW));
   assert.deepEqual([compositions.length, reason], [0, 'none']);
+});
+
+test('a gradient has no edges to find, even a grainy one', () => {
+  const grain = (x: number, y: number) => ((x * 7919 + y * 104729) % 23) - 11;
+  const ramps: Paint[] = [
+    (x) => Array(3).fill(255 - (x / 1280) * 200),
+    (x, y) => [x / 5, y / 3, 128],
+    (x, y) => Array(3).fill(60 + (x + y) / 14 + grain(x, y)),
+  ];
+  for (const ramp of ramps) {
+    const { compositions, reason } = detect(scene(1280, 720, ramp));
+    assert.deepEqual([compositions.length, reason], [0, 'none']);
+  }
+});
+
+test('a frame that scores too low is left out', () => {
+  const weights = { few: 0, clean: 0, crop: 0, imbalance: 0, hard: 0, tension: 0 };
+  assert.equal(detect(flag, { weights }).reason, 'none');
+});
+
+test('a very tall page is searched in about as many frames as any other', () => {
+  const page = regionsOf(scene(200, 1600, (x, y) => (x + y * 0.3 > 200 ? RED : WHITE)));
+  const tall = scoreFrames(page, 0.1);
+  assert.ok(tall.count > 1000 && tall.count <= 42000, String(tall.count));
 });
 
 test('a letter from a giant headline never becomes a shape', () => {
@@ -671,9 +711,21 @@ test('visible: 1 paints only the smallest shape', () => {
   assert.doesNotMatch(svg, /<rect|stroke=/);
 });
 
+const slope = traced((x, y) => (x > 700 ? WHITE : x + y * 0.7 < 480 ? RED : BLACK));
+const drawing = toSVG(slope, { palette: [], fills: ['white', 'red', 'blue'] });
+const pixels = await sharp(Buffer.from(drawing)).resize(1900).removeAlpha().raw().toBuffer();
+
+test('nothing shows through between two shapes', () => {
+  // white lies under the red and blue shapes; red and blue have no green in them
+  let leaks = 0;
+  for (let i = 0; i < pixels.length; i += 3) {
+    if ((i / 3) % 1900 < 1000 && pixels[i + 1] > 12) leaks++;
+  }
+  assert.equal(leaks, 0);
+});
+
 console.log('naming');
 
-const smallest = (t: Traced) => t.shapes.at(-1)!;
 const disc = (cx: number, cy: number, r: number) => (x: number, y: number) =>
   Math.hypot(x - cx, y - cy) < r;
 
@@ -753,6 +805,30 @@ test('a drop gives its image, an unlabelled file, or nothing', () => {
   assert.equal(from([pdf]), null);
   assert.equal(from([]), null);
   assert.equal(from(), null);
+});
+
+const steps: string[] = [];
+const globals = globalThis as Record<string, unknown>;
+globals.createImageBitmap = async () => ({ width: 8000, height: 6000, close() {} });
+globals.OffscreenCanvas = class {
+  constructor(width: number, height: number) {
+    steps.push(`${width * height <= MAX_PIXELS && width * height > MAX_PIXELS * 0.99}`);
+  }
+  getContext() {
+    return {
+      fillStyle: '',
+      fillRect() {
+        steps.push(this.fillStyle);
+      },
+      drawImage: () => steps.push('image'),
+      getImageData: () => ({ data: [] }),
+    };
+  }
+};
+await readImage(new Blob());
+
+test('a huge photo is scaled down, and transparency becomes white', () => {
+  assert.deepEqual(steps, ['true', 'white', 'image']);
 });
 
 console.log(`\n${passed} passed`);
