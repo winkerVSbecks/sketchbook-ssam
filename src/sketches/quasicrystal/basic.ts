@@ -6,13 +6,15 @@ import { cuspPalette } from '../../colors/cusphanger';
 
 // Quasicrystal. Plane waves at evenly spaced angles are added together and cut into
 // flat bands, giving an ordered pattern that never repeats.
-// The learning part is `field`.
+// The technique is in `field`.
 
 const config = {
   /** Waves to add. 5 and 7 never repeat; 2, 3, 4 and 6 give ordinary repeating patterns. */
   waves: 7,
   /** Wave crests across the canvas. */
   frequency: 24,
+  /** Heights where one colour gives way to the next. The sum bunches near 0, so they do too. */
+  cuts: [-0.18, 0.08, 0.36],
   /** Pixels computed along each side. */
   resolution: 1080,
 };
@@ -32,20 +34,27 @@ const bands = [palette.bg, palette.tiers.low[0], palette.tiers.mid[0], palette.t
 /** A random starting point for each wave, so the pattern's centre isn't in the middle. */
 const phases = Array.from({ length: config.waves }, () => Random.range(0, Math.PI * 2));
 
-// TODO(varun): add up all the waves.
-//   Wave i travels at angle Math.PI * i / config.waves. Its height at x, y is
-//   Math.cos((x * cos(angle) + y * sin(angle)) * k + phases[i]).
-//   Return the average of all of them, which stays between -1 and 1.
-// Stand-in: only the first wave, so you get plain stripes.
+/** Wave i travels at angle i / waves of a half turn; the other half would repeat the same waves. */
+const directions = phases.map((_, i) => {
+  const angle = (Math.PI * i) / config.waves;
+  return [Math.cos(angle), Math.sin(angle)];
+});
+
+// The average height of all the waves at a point, between -1 and 1. Each wave alone is plain
+// stripes. No shift lines up 5 or 7 of them again exactly, so the sum never repeats, but it
+// comes close often enough that the same rosettes keep turning up.
 function field(x: number, y: number): number {
   const k = config.frequency * Math.PI * 2;
-  return Math.cos((x * Math.cos(0) + y * Math.sin(0)) * k + phases[0]);
+  let sum = 0;
+  for (let i = 0; i < config.waves; i++) {
+    sum += Math.cos((x * directions[i][0] + y * directions[i][1]) * k + phases[i]);
+  }
+  return sum / config.waves;
 }
 
-/** Which band a height falls in. The sum bunches near 0, so uneven cuts are worth trying. */
+/** Which band a height falls in: how many of the cuts it is above. */
 function bandOf(value: number): number {
-  const i = Math.floor(((value + 1) / 2) * bands.length);
-  return Math.min(bands.length - 1, Math.max(0, i));
+  return config.cuts.filter((cut) => value > cut).length;
 }
 
 function renderField(): HTMLCanvasElement {
