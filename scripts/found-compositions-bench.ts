@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 import { detect } from '../found-compositions/detect.js';
+import { rankPaintings, titleOf, toSVG } from '../found-compositions/paint.js';
 import { overlap } from '../found-compositions/score.js';
+import { CSS_COLOURS } from '../found-compositions/taste.js';
 
 const FIXTURES = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -48,6 +50,44 @@ async function load(file: string) {
   return { data: new Uint8ClampedArray(data), width: info.width, height: info.height };
 }
 
+type Composition = ReturnType<typeof detect>['compositions'][number];
+type Painting = ReturnType<typeof rankPaintings>[number];
+
+/**
+ * Renders at full size and counts pixels that are neither a palette colour nor
+ * a blend of two of them. Three colours can only blend where borders meet, so
+ * those few points are left out.
+ */
+async function strayPixels(composition: Composition, painting: Painting) {
+  const [width, height] = [3840, 2160];
+  const svg = toSVG(composition, painting, { width, height });
+  const { data, info } = await sharp(Buffer.from(svg)).raw().toBuffer({ resolveWithObject: true });
+  const colours = painting.palette.map((name) =>
+    [1, 3, 5].map((i) =>
+      parseInt(CSS_COLOURS[name as keyof typeof CSS_COLOURS].hex.slice(i, i + 2), 16),
+    ),
+  );
+  const pairs = colours.flatMap((a, i) => colours.slice(i + 1).map((b) => [a, b]));
+  const meetings = composition.shapes.flatMap((s) =>
+    s.edges.flatMap((e) => [e.from, e.to]).map(([x, y]) => [x * 3, y * 3]),
+  );
+  let stray = 0;
+  for (let i = 0; i < width * height; i++) {
+    const p = [0, 1, 2].map((c) => data[i * info.channels + c]);
+    if (colours.some((c) => c[0] === p[0] && c[1] === p[1] && c[2] === p[2])) continue;
+    const blended = pairs.some(([a, b]) => {
+      const along = a.map((v, c) => b[c] - v);
+      const size = along.reduce((sum, v) => sum + v * v, 0);
+      const t = along.reduce((sum, v, c) => sum + v * (p[c] - a[c]), 0) / size;
+      return p.every((v, c) => Math.abs(a[c] + along[c] * t - v) <= 3);
+    });
+    if (blended) continue;
+    const [x, y] = [i % width, Math.floor(i / width)];
+    if (!meetings.some(([u, v]) => Math.hypot(u - x, v - y) < 12)) stray++;
+  }
+  return stray;
+}
+
 /** A 12-megapixel stand-in for a photo: three planes, a disc, a soft shadow and grain. */
 function photo() {
   const [width, height] = [4000, 3000];
@@ -69,6 +109,7 @@ async function main() {
   if (!existsSync(FIXTURES)) throw new Error(`no fixtures in ${FIXTURES}`);
   let matched = 0;
   let known = 0;
+  let strays = 0;
   for (const file of readdirSync(FIXTURES).sort()) {
     if (!/\.(jpe?g|png|webp)$/i.test(file)) continue;
     const pixels = await load(join(FIXTURES, file));
@@ -85,6 +126,12 @@ async function main() {
         .map((c) => `${c.score.toFixed(2)} (${c.firstScore.toFixed(2)})`)
         .join('  ')}`,
     );
+    for (const c of first.compositions) {
+      const [painting] = rankPaintings(c);
+      const stray = await strayPixels(c, painting);
+      strays += stray;
+      console.log(`  ${titleOf(c, painting)}${stray ? `: ${stray} stray pixels` : ''}`);
+    }
     for (const [x, y, w] of PROTOTYPE[parse(file).name] ?? []) {
       const right = Math.min(pixels.width, x + w);
       const picked = { x, y, w: right - x, h: Math.min(pixels.height - y, (w * 9) / 16) };
@@ -99,6 +146,7 @@ async function main() {
   const { compositions } = detect(large);
   const ms = Math.round(performance.now() - started);
   console.log(`12-megapixel stand-in: ${ms} ms, ${compositions.length} compositions`);
+  console.log(`stray pixels at 3840 x 2160: ${strays}`);
   console.log(`prototype frames matched: ${matched}/${known}`);
 }
 

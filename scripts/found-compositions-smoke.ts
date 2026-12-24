@@ -8,6 +8,15 @@ import assert from 'node:assert/strict';
 import { detect } from '../found-compositions/detect.js';
 import { flatten, resize, workingCopy } from '../found-compositions/flatten.js';
 import { createLatest } from '../found-compositions/intake.js';
+import {
+  createNamer,
+  fileNameOf,
+  formOf,
+  paletteDistance,
+  rankPaintings,
+  titleOf,
+  toSVG,
+} from '../found-compositions/paint.js';
 import { buildRegions } from '../found-compositions/regions.js';
 import {
   overlap,
@@ -16,6 +25,7 @@ import {
   shortlist,
   windowSizes,
 } from '../found-compositions/score.js';
+import { CSS_COLOURS, PALETTES } from '../found-compositions/taste.js';
 import { isColourable, traceShapes } from '../found-compositions/trace.js';
 
 let passed = 0;
@@ -581,6 +591,147 @@ test('an image no frame fits is a plain no', () => {
   ]) {
     assert.equal(detect(scene(w, h, (x) => (x % 200 < 100 ? RED : BLUE))).reason, 'none');
   }
+});
+
+console.log('colour');
+
+type Traced = ReturnType<typeof traced>;
+const paint3 = (t: Traced, palette: string[]) => {
+  const found = rankPaintings(t).find((p) => p.palette.join() === palette.join());
+  assert.ok(found, palette.join());
+  return found;
+};
+const five = traced((x, y) =>
+  Math.hypot(x - 300, y - 200) < 110
+    ? YELLOW
+    : Math.hypot(x - 900, y - 520) < 90
+      ? BLACK
+      : y > 420
+        ? BLUE
+        : x > 760
+          ? RED
+          : WHITE,
+);
+
+test('there are 24 palettes of two or three known names', () => {
+  assert.equal(PALETTES.length, 24);
+  for (const palette of PALETTES) {
+    assert.ok(palette.length === 2 || palette.length === 3);
+    assert.equal(new Set(palette).size, palette.length);
+    for (const name of palette) assert.match(CSS_COLOURS[name].hex, /^#[0-9a-f]{6}$/, name);
+  }
+});
+
+test('neighbours never match and every palette colour is used', () => {
+  assert.equal(five.shapes.length, 5);
+  const paintings = rankPaintings(five);
+  assert.ok(paintings.length > 0);
+  for (const { palette, fills } of paintings) {
+    assert.deepEqual([...new Set(fills)].sort(), [...palette].sort());
+    five.shapes.forEach((s, i) => s.neighbours.forEach((n) => assert.notEqual(fills[i], fills[n])));
+  }
+});
+
+test('fills follow the light and dark order of the source', () => {
+  const t = traced((x) => (x < 300 ? [20, 20, 20] : x < 700 ? [128, 128, 128] : WHITE));
+  const { fills } = paint3(t, ['tomato', 'gold', 'black']);
+  const byLight = t.shapes.map((s, i) => [s.sourceColour, fills[i]]).sort();
+  assert.deepEqual(
+    byLight.map(([, fill]) => fill),
+    ['black', 'tomato', 'gold'],
+  );
+});
+
+test('two shapes only get two-colour palettes', () => {
+  const t = traced((x) => (x < 500 ? RED : WHITE));
+  const paintings = rankPaintings(t);
+  assert.ok(paintings.length > 0 && paintings.every((p) => p.palette.length === 2));
+});
+
+test('a greyscale source ranks by lightness alone', () => {
+  const near = [{ area: 1, lab: [0.6, 0, 0.01] }];
+  const hued = [[0.7, 0.1, 0]];
+  const turned = [[0.7, 0, -0.1]];
+  assert.equal(paletteDistance(near, hued), paletteDistance(near, turned));
+  const coloured = [{ area: 1, lab: [0.6, 0.1, 0] }];
+  assert.ok(paletteDistance(coloured, hued) < paletteDistance(coloured, turned));
+});
+
+test('the SVG is solid fills and nothing else', () => {
+  const svg = toSVG(five, rankPaintings(five)[0]);
+  assert.doesNotMatch(svg, /opacity|filter|gradient|<image|rgba|<text/i);
+  assert.match(svg, /viewBox="0 0 1280 720"/);
+});
+
+test('visible: 1 paints only the smallest shape', () => {
+  const painting = rankPaintings(five)[0];
+  const svg = toSVG(five, painting, { visible: 1 });
+  assert.equal(svg.match(/ fill="(?!none)/g)?.length, 1);
+  assert.ok(svg.includes(five.shapes.at(-1)!.path));
+  assert.doesNotMatch(svg, /<rect|stroke=/);
+});
+
+console.log('naming');
+
+const smallest = (t: Traced) => t.shapes.at(-1)!;
+const disc = (cx: number, cy: number, r: number) => (x: number, y: number) =>
+  Math.hypot(x - cx, y - cy) < r;
+
+test('each form in the table is recognised', () => {
+  const forms: [string, Paint][] = [
+    ['Disc', (x, y) => (disc(600, 300, 150)(x, y) ? RED : WHITE)],
+    ['Curve', (x, y) => (disc(0, 0, 400)(x, y) ? RED : WHITE)],
+    ['Diagonal', (x, y) => (x + y < 500 ? RED : WHITE)],
+    ['Band', (_, y) => (y > 300 && y < 420 ? RED : WHITE)],
+    ['Corner', (x, y) => (x < 400 && y < 300 ? RED : WHITE)],
+    ['Panel', (x, y) => (inside(x, y, [400, 200, 800, 500]) ? RED : WHITE)],
+  ];
+  for (const [form, paint] of forms) assert.equal(formOf(smallest(traced(paint))), form);
+  const panel = smallest(traced(forms[5][1]));
+  const loose = { ...panel, edges: panel.edges.map((e) => ({ ...e, kind: 'curve' })) };
+  assert.equal(formOf(loose), 'Form');
+});
+
+test('three discs are Discs', () => {
+  const discs = [disc(300, 200, 90), disc(700, 400, 110), disc(1050, 250, 100)];
+  const t = traced((x, y) => (discs.some((d) => d(x, y)) ? BLACK : WHITE));
+  assert.equal(titleOf(t, paint3(t, ['black', 'white'])), 'Black Discs with White');
+});
+
+test('the title reads as the spec does', () => {
+  const t = traced((x, y) => (disc(0, 0, 420)(x, y) ? RED : y > 520 ? BLACK : YELLOW));
+  const title = titleOf(t, paint3(t, ['tomato', 'gold', 'black']));
+  assert.equal(title, 'Tomato Curve with Gold and Black');
+});
+
+test('two colours drop the and', () => {
+  const t = traced((x, y) => (inside(x, y, [400, 200, 800, 500]) ? YELLOW : BLACK));
+  assert.equal(titleOf(t, paint3(t, ['yellow', 'black'])), 'Yellow Panel with Black');
+});
+
+test('the background never names the piece', () => {
+  // the largest shape has the curved outline, the square sits inside the frame
+  const t = traced((x, y) =>
+    inside(x, y, [900, 100, 1100, 300]) ? RED : disc(1280, 0, 1150)(x, y) ? WHITE : BLACK,
+  );
+  const only = { ...t, shapes: t.shapes.filter((s) => s.sourceColour !== '#000000') };
+  const painting = { palette: ['red', 'white'], fills: ['white', 'tomato'] };
+  assert.match(titleOf(only, painting), /^Tomato Panel/);
+});
+
+test('rebeccapurple reads as Rebecca Purple', () => {
+  const t = traced((x, y) => (inside(x, y, [400, 200, 800, 500]) ? BLACK : WHITE));
+  const painting = { palette: ['white', 'rebeccapurple'], fills: ['white', 'rebeccapurple'] };
+  assert.equal(titleOf(t, painting), 'Rebecca Purple Panel with White');
+  assert.equal(fileNameOf('Rebecca Purple Panel with White'), 'rebecca-purple-panel-with-white');
+});
+
+test('a repeated title gets a numeral and a revisit keeps its own', () => {
+  const name = createNamer();
+  assert.equal(name('a', 'Gold Panel with Black'), 'Gold Panel with Black');
+  assert.equal(name('b', 'Gold Panel with Black'), 'Gold Panel with Black II');
+  assert.equal(name('a', 'Gold Panel with Black'), 'Gold Panel with Black');
+  assert.equal(name('c', 'Gold Panel with Black'), 'Gold Panel with Black III');
 });
 
 console.log('intake');
