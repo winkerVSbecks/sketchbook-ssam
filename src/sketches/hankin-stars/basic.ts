@@ -5,7 +5,7 @@ import { cuspPalette } from '../../colors/cusphanger';
 
 // Hankin's method ("polygons in contact"). Two rays leave the midpoint of every tile
 // edge and stop where they meet the neighbouring edge's rays, which draws a star.
-// The learning part is `starIn`.
+// The technique is in `starIn`.
 
 const config = {
   /** Octagons across the canvas. */
@@ -53,17 +53,36 @@ function tiling(width: number, height: number): Tile[] {
   return tiles;
 }
 
-// TODO(varun): find where the rays meet.
-//   Tile points run clockwise on screen. From each edge's midpoint, send one ray toward each
-//   end of the edge, turned `angle` radians into the tile. The ray leaving edge i toward its
-//   end meets the ray leaving edge i + 1 toward its start; that crossing is an inner corner.
-//   Return midpoint, corner, midpoint, corner… round the tile, which is the star's outline.
-// Stand-in: joins the midpoints directly, so every star is a plain polygon.
-function starIn(tile: Vec2[], _angle: number): Vec2[] {
-  return tile.map((a, i) => {
+// Every tile edge sends out two rays from its midpoint, each at `angle` to the edge. The tile
+// next door does the same at the same midpoint, so lines cross the edge without a kink and
+// the stars join into one pattern, though each tile is worked out alone.
+// The ray heading for a corner stops where it meets the ray heading for that corner from the
+// next edge. Outline: midpoint, meeting point, midpoint, meeting point…
+function starIn(tile: Vec2[], angle: number): Vec2[] {
+  const edges = tile.map((a, i) => {
     const b = tile[(i + 1) % tile.length];
-    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const along = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const midpoint: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    return { midpoint, along };
   });
+  return edges.flatMap(({ midpoint, along }, i) => {
+    const next = edges[(i + 1) % edges.length];
+    // Points run clockwise on screen, so turning clockwise (+) from the edge goes into the tile.
+    const toEnd = along + angle;
+    const toStart = next.along + Math.PI - angle;
+    return [midpoint, meet(midpoint, toEnd, next.midpoint, toStart)];
+  });
+}
+
+/** Where the line through p at angle a crosses the line through q at angle b. */
+function meet(p: Vec2, a: number, q: Vec2, b: number): Vec2 {
+  const [ax, ay] = [Math.cos(a), Math.sin(a)];
+  const [bx, by] = [Math.cos(b), Math.sin(b)];
+  const det = ax * by - ay * bx;
+  // The rays run straight at each other, as in the squares at 45°: they meet halfway.
+  if (Math.abs(det) < 1e-9) return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  const t = ((q[0] - p[0]) * by - (q[1] - p[1]) * bx) / det;
+  return [p[0] + ax * t, p[1] + ay * t];
 }
 
 export const sketch = ({ wrap, context, ...props }: SketchProps) => {
