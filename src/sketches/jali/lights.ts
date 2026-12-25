@@ -28,6 +28,8 @@ export interface Light {
   sky: Sky;
   /** What each opening throws on the floor; the sky's own colour when omitted. */
   beam?: Sky;
+  /** Width of the sun, which softens the light the further it falls. */
+  blur: number;
   /** The sides of the openings, where the sun rakes across the stone. Omit for a flat screen. */
   reveal?: RGB;
   /** Where the glare over the bars is centred. */
@@ -113,6 +115,7 @@ const dusk: Light = {
   ],
   ground: tint(0.15, 0.05, 270),
   sun: MIDDLE,
+  blur: 0.011,
   sky: rings([
     [0, linear(0.93, 0.13, 97)],
     [0.2, linear(0.88, 0.17, 88)],
@@ -153,6 +156,7 @@ const noon: Light = {
   ],
   ground: tint(0.95, 0.025, 85),
   sun: MIDDLE,
+  blur: 0.011,
   sky: rings([
     [0, linear(0.97, 0.07, 97)],
     [0.25, linear(0.92, 0.12, 92)],
@@ -193,6 +197,7 @@ const moon: Light = {
   ],
   ground: tint(0.16, 0.055, 20),
   sun: MIDDLE,
+  blur: 0.011,
   sky: rings([
     [0, linear(0.95, 0.04, 200)],
     [0.25, linear(0.87, 0.1, 205)],
@@ -233,6 +238,7 @@ const monsoon: Light = {
   ],
   ground: tint(0.16, 0.05, 325),
   sun: MIDDLE,
+  blur: 0.011,
   sky: rings([
     [0, linear(0.95, 0.12, 108)],
     [0.25, linear(0.89, 0.2, 120)],
@@ -251,63 +257,73 @@ const monsoon: Light = {
   halo: linear(0.6, 0.2, 350),
 };
 
-const SETTING: Vec2 = [0.055, 0.2];
+/** Behind one of the stars of the sixfold screen. */
+const SETTING: Vec2 = [0.0783, 0.182];
 
 /** Dust turns the low sky orange and the high sky pink, before it cools to a grey mauve. */
 const haze: [number, RGB][] = [
-  [0.03, linear(0.53, 0.07, 15)],
-  [0.085, linear(0.6, 0.085, 22)],
-  [0.11, linear(0.68, 0.115, 38)],
-  [0.17, linear(0.73, 0.125, 50)],
-  [0.25, linear(0.75, 0.115, 42)],
-  [0.34, linear(0.73, 0.11, 20)],
-  [0.46, linear(0.69, 0.095, 3)],
-  [0.6, linear(0.62, 0.065, 325)],
+  [0.03, linear(0.5, 0.08, 15)],
+  [0.08, linear(0.6, 0.1, 24)],
+  [0.1, linear(0.7, 0.15, 36)],
+  [0.16, linear(0.78, 0.15, 52)],
+  [0.25, linear(0.79, 0.135, 40)],
+  [0.35, linear(0.77, 0.125, 18)],
+  [0.47, linear(0.72, 0.115, 2)],
+  [0.6, linear(0.64, 0.075, 325)],
 ];
+
+const disc = linear(0.97, 0.05, 88);
+const aureole = linear(0.91, 0.125, 70);
+const lowBeam = linear(0.84, 0.14, 60);
+const highBeam = linear(0.75, 0.145, 34);
 
 /**
  * Sunset through dust, seen from inside a sandstone room. The pigments are earths rather than
- * primaries, and those for the stone sit close in lightness, so the shade stays quiet.
+ * primaries. Contrast comes from lightness: the stone is nearly black against the sky, and its
+ * pigments sit close together, so the shade stays quiet while the light shimmers.
  */
 const sunset: Light = {
   pigments: [
-    tint(0.95, 0.05, 88), // cream
-    tint(0.88, 0.09, 78), // apricot
-    tint(0.81, 0.13, 66), // marigold
-    tint(0.74, 0.155, 52), // orange
-    tint(0.68, 0.16, 38), // burnt orange
-    tint(0.77, 0.11, 22), // salmon
-    tint(0.7, 0.13, 8), // rose
-    tint(0.82, 0.07, 5), // pale pink
-    tint(0.66, 0.08, 325), // mauve
-    tint(0.7, 0.05, 275), // blue grey
-    // Sandstone in shade.
-    tint(0.52, 0.1, 35),
-    tint(0.48, 0.06, 335),
-    tint(0.42, 0.085, 28),
-    tint(0.4, 0.06, 55),
-    tint(0.38, 0.06, 350),
-    tint(0.37, 0.05, 290),
-    tint(0.3, 0.05, 20),
+    tint(0.98, 0.03, 92), // cream
+    tint(0.94, 0.07, 82), // apricot
+    tint(0.87, 0.12, 70), // marigold
+    tint(0.78, 0.15, 54), // orange
+    tint(0.69, 0.16, 38), // burnt orange
+    tint(0.82, 0.11, 24), // salmon
+    tint(0.73, 0.13, 8), // rose
+    tint(0.88, 0.065, 8), // pale pink
+    tint(0.68, 0.09, 325), // mauve
+    tint(0.72, 0.05, 275), // blue grey
+    // Sandstone, from where the sun grazes it down to deep shade.
+    tint(0.56, 0.12, 38),
+    tint(0.45, 0.095, 32),
+    tint(0.42, 0.06, 335),
+    tint(0.33, 0.07, 28),
+    tint(0.3, 0.045, 50),
+    tint(0.28, 0.05, 345),
+    tint(0.24, 0.045, 290),
+    tint(0.21, 0.04, 20),
+    tint(0.17, 0.03, 330),
   ],
-  ground: tint(0.24, 0.035, 25),
+  ground: tint(0.13, 0.025, 20),
   sun: SETTING,
+  blur: 0.0055,
   sky: (x, y) => {
     const away = Math.hypot(x - SETTING[0], y - SETTING[1]);
-    if (away < 0.036) return linear(0.86, 0.1, 75);
-    const glow = Math.exp(-((away / 0.11) ** 2)) * 0.6;
-    return mix(along(haze, y), linear(0.8, 0.13, 60), y > 0.1 ? glow : glow * 0.35);
+    if (away < 0.034) return disc;
+    const glow = Math.exp(-((away / 0.1) ** 2)) * 0.6;
+    return mix(along(haze, y), aureole, y > 0.09 ? glow : glow * 0.35);
   },
-  beam: (_, y) => mix(linear(0.76, 0.12, 58), linear(0.7, 0.11, 35), clamp(y / 0.6, 0, 1)),
-  reveal: linear(0.58, 0.12, 46),
-  stone: linear(0.33, 0.05, 25),
-  crown: linear(0.33, 0.05, 20),
-  rim: linear(0.52, 0.085, 36),
-  wall: linear(0.39, 0.055, 25),
-  floor: linear(0.37, 0.045, 30),
-  strength: 0.85,
-  glow: linear(0.7, 0.13, 45),
-  halo: linear(0.76, 0.12, 40),
+  beam: (_, y) => mix(lowBeam, highBeam, clamp(y / 0.6, 0, 1)),
+  reveal: linear(0.56, 0.13, 42),
+  stone: linear(0.2, 0.035, 20),
+  crown: linear(0.2, 0.035, 10),
+  rim: linear(0.36, 0.07, 34),
+  wall: linear(0.24, 0.04, 20),
+  floor: linear(0.23, 0.035, 25),
+  strength: 0.95,
+  glow: linear(0.66, 0.14, 42),
+  halo: linear(0.68, 0.13, 40),
 };
 
 export const lights = { sunset, dusk, noon, moon, monsoon };
