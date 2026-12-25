@@ -9,6 +9,7 @@ import { aureole, disc, haze, highBeam, lights, lowBeam } from './lights';
 import type { RGB } from './lights';
 import { patterns } from './patterns';
 import type { Vec2 } from './screen';
+import { addWindowControls, defaultWindow, outlinePath, windowOutline } from './windows';
 
 // ./pointillist over a day: the sun rises on one side of the screen and sets on the other, and
 // the light it throws on the floor swings the opposite way, long, short, then long again.
@@ -21,6 +22,7 @@ import type { Vec2 } from './screen';
 const config = {
   /** Places the dots. Empty draws a new arrangement. */
   seed: '4',
+  window: { ...defaultWindow },
   /** Distance between dots at the wall, as a fraction of the width. */
   spacing: 0.0015,
   /** Dot radius, in spacings. Above 0.5 the closest dots touch. */
@@ -32,11 +34,12 @@ const config = {
   twilight: 0.1,
 };
 
-const pane = new Pane({ title: 'sun', expanded: false }) as any;
+const pane = new Pane() as any;
 pane.containerElem_.style.zIndex = 1;
-pane.addBinding(config, 'sweep', { min: 0, max: 0.4, step: 0.01 });
-pane.addBinding(config, 'climb', { min: 0.1, max: 0.5, step: 0.01 });
-pane.addBinding(config, 'twilight', { min: 0, max: 0.5, step: 0.01 });
+const sunFolder = pane.addFolder({ title: 'sun', expanded: false });
+sunFolder.addBinding(config, 'sweep', { min: 0, max: 0.4, step: 0.01 });
+sunFolder.addBinding(config, 'climb', { min: 0.1, max: 0.5, step: 0.01 });
+sunFolder.addBinding(config, 'twilight', { min: 0, max: 0.5, step: 0.01 });
 
 // World units are canvas widths at the wall: x from the centre, y up from the floor, z towards us.
 const room = {
@@ -72,22 +75,21 @@ const brightness = ([r, g, b]: RGB) => Math.sqrt(0.23 * r + 0.69 * g + 0.08 * b)
 /** Dark to light, so a dot's threshold always means the same thing. */
 const pigments = [...light.pigments].sort((a, b) => brightness(a.rgb) - brightness(b.rgb));
 
-/** The arch, grown outwards by `grow`, as a path in world units. */
-function arch(grow = 0): Path2D {
+/** The opening, in world units. */
+const windowPath = () => {
   const { half, sill, shoulder, apex } = opening;
-  const path = new Path2D();
-  const x = half + grow;
-  const bend = lerp(shoulder, apex, 0.5);
-  path.moveTo(-x, sill - grow);
-  path.lineTo(x, sill - grow);
-  path.lineTo(x, shoulder);
-  path.bezierCurveTo(x, bend, x, bend, 0, apex + grow * 1.2);
-  path.bezierCurveTo(-x, bend, -x, bend, -x, shoulder);
-  path.closePath();
-  return path;
-}
+  const height = apex - sill;
+  // The room's window is squatter than the others', and so is its pointed arch.
+  const pointed = {
+    spring: (shoulder - sill) / height,
+    bend: (lerp(shoulder, apex, 0.5) - sill) / height,
+  };
+  return outlinePath(
+    windowOutline(config.window, half * 2, height, pointed).map(([x, y]): Vec2 => [x, y + sill]),
+  );
+};
 
-/** Rasterise the screen once: red is open, green is anywhere inside the rim, blue is stone within it. */
+/** Rasterise the screen: red is open, green is anywhere inside the rim, blue is stone within it. */
 function pierce(): HTMLCanvasElement {
   const { size, span, drop } = raster;
   const canvas = document.createElement('canvas');
@@ -96,11 +98,15 @@ function pierce(): HTMLCanvasElement {
   context.scale(size / span, size / span);
   context.translate(span / 2, drop);
 
-  context.fillStyle = '#0f0';
-  context.fill(arch(opening.rim));
+  const path = windowPath();
+  // Half of the stroke falls outside the opening: that is the rim.
+  context.strokeStyle = '#0f0';
+  context.lineWidth = opening.rim * 2;
+  context.lineJoin = 'miter';
+  context.stroke(path);
   context.fillStyle = '#ff0';
-  context.fill(arch());
-  context.clip(arch());
+  context.fill(path);
+  context.clip(path);
   const height = opening.apex - opening.sill;
   context.translate(0, opening.sill + height / 2);
   const { bars, solids, thickness } = patterns.sixfold(opening.half * 2, height);
@@ -124,8 +130,8 @@ function pierce(): HTMLCanvasElement {
   return canvas;
 }
 
-const screen = pierce();
-const isOpen = (() => {
+let screen = pierce();
+const readOpenings = () => {
   const { size, span, drop } = raster;
   const { data } = screen.getContext('2d')!.getImageData(0, 0, size, size);
   return (x: number, y: number): boolean => {
@@ -134,7 +140,8 @@ const isOpen = (() => {
     if (px < 0 || py < 0 || px >= size || py >= size) return false;
     return data[(py * size + px) * 4] > 127;
   };
-})();
+};
+let isOpen = readOpenings();
 
 /** How much nearer than the wall the floor is at canvas height v, as a magnification. */
 const nearness = (v: number) => {
@@ -156,7 +163,7 @@ function placeDots(width: number, height: number): Dot[] {
     rng,
   )
     .fill()
-    .map(([x, y]) => standClear({ x: x - margin, y: y - margin, gap, onFloor: false }, width));
+    .map(([x, y]): Dot => ({ x: x - margin, y: y - margin, gap, onFloor: false }));
 
   // Sample a floor stretched upright, then lay it down, so gaps flatten along with the dabs.
   const depth = height - foot + margin;
@@ -185,6 +192,7 @@ function placeDots(width: number, height: number): Dot[] {
 
 /** Nudge a wall dot off the outline it straddles, so the stars keep their points. */
 function standClear(dot: Dot, width: number): Dot {
+  if (dot.onFloor) return dot;
   const openAt = (x: number, y: number) =>
     isOpen(x / width - 0.5, room.foot - y / width);
   const here = openAt(dot.x, dot.y);
@@ -472,7 +480,9 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRat
     props.exportFrame();
   });
 
-  const dots = placeDots(width, height);
+  const placed = placeDots(width, height);
+  const arrange = () => placed.map((dot) => standClear(dot, width));
+  const dots = arrange();
   const thresholds = chooseThresholds(dots);
   console.log('dots:', dots.length);
 
@@ -484,6 +494,12 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRat
   const [r, g, b] = light.ground.rgb.map(encode);
   gl.clearColor(r, g, b, 1);
 
+  const screenTexture = new Texture(gl, {
+    image: screen as unknown as HTMLImageElement,
+    flipY: false,
+    generateMipmaps: false,
+    minFilter: gl.LINEAR,
+  });
   const program = new Program(gl, {
     vertex: vert,
     fragment: frag,
@@ -491,14 +507,7 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRat
     depthTest: false,
     depthWrite: false,
     uniforms: {
-      uScreen: {
-        value: new Texture(gl, {
-          image: screen as unknown as HTMLImageElement,
-          flipY: false,
-          generateMipmaps: false,
-          minFilter: gl.LINEAR,
-        }),
-      },
+      uScreen: { value: screenTexture },
       uSize: { value: [width, height] },
       uPixelRatio: { value: pixelRatio },
       uPigments: { value: pigments.map(({ rgb }) => rgb) },
@@ -516,17 +525,26 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRat
   });
   program.setBlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
+  const positions = (from: Dot[]) =>
+    new Float32Array(from.flatMap(({ x, y, gap, onFloor }) => [x, y, gap, onFloor ? 1 : 0]));
   const geometry = new Geometry(gl, {
-    position: {
-      size: 4,
-      data: new Float32Array(dots.flatMap(({ x, y, gap, onFloor }) => [x, y, gap, onFloor ? 1 : 0])),
-    },
+    position: { size: 4, data: positions(dots) },
     chance: {
       size: 2,
       data: new Float32Array(dots.flatMap((_, i) => [thresholds[i], Random.value()])),
     },
   });
   const mesh = new Mesh(gl, { geometry, program, mode: gl.POINTS, frustumCulled: false });
+
+  addWindowControls(pane, config.window, () => {
+    screen = pierce();
+    isOpen = readOpenings();
+    screenTexture.image = screen as unknown as HTMLImageElement;
+    screenTexture.needsUpdate = true;
+    // The same dots, nudged clear of the new outline.
+    geometry.attributes.position.data = positions(arrange());
+    geometry.attributes.position.needsUpdate = true;
+  });
 
   wrap.render = ({ playhead }) => {
     const sun = sunAt(playhead);

@@ -2,10 +2,11 @@ import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { mapRange } from 'canvas-sketch-util/math';
+import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
-import { windowFrame } from '../differential-growth/window-frame';
 import { drawScreen, stoneColors } from './screen';
 import type { Opening, Vec2 } from './screen';
+import { addWindowControls, defaultWindow, jaliFrame } from './windows';
 
 // The jali window with a star screen, made with Hankin's method: two rays leave the midpoint
 // of every tile edge and stop where they meet the next edge's rays. The tiles are dodecagons,
@@ -21,6 +22,7 @@ const saved = {
 const config = {
   /** Set to a seed, such as `saved.light`, to redraw that version. Empty draws a new one. */
   seed: '',
+  window: { ...defaultWindow },
   /** Dodecagons across the opening. */
   columns: 3,
   /** Angle between ray and edge, in degrees, at the two ends of the window. Keep within 20–80. */
@@ -106,20 +108,28 @@ function meet(p: Vec2, a: number, q: Vec2, b: number): Vec2 {
   return [p[0] + ax * t, p[1] + ay * t];
 }
 
+const pane = new Pane() as any;
+pane.containerElem_.style.zIndex = 1;
+
 export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   if (import.meta.hot) {
-    import.meta.hot.dispose(() => wrap.dispose());
+    import.meta.hot.dispose(() => {
+      pane.dispose();
+      wrap.dispose();
+    });
     import.meta.hot.accept(() => wrap.hotReload());
   }
   import.meta.hot?.on('mcp:export', () => {
     props.exportFrame();
   });
 
+  addWindowControls(pane, config.window, () => props.render());
+
   wrap.render = ({ width, height }: SketchProps) => {
     context.fillStyle = palette.bg.css;
     context.fillRect(0, 0, width, height);
 
-    const frame = windowFrame('arch', width, height);
+    const frame = jaliFrame(config.window, width, height);
     const { x, y, w, h } = frame.bounds;
     const edge = w / config.columns / PITCH;
     const angleAt = ([, py]: Vec2) =>

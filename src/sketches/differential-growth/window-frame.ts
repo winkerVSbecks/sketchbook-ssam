@@ -118,9 +118,8 @@ function rectFrame(width: number, height: number): Omit<WindowFrame, 'contains'>
 }
 
 /** The arched jali shell of ../jali/truchet, with a thick front edge. */
-function archFrame(width: number, height: number): Omit<WindowFrame, 'contains'> {
-  const off = width * 0.046;
-  const t = width * 0.024;
+function archFrame(width: number, height: number): WindowFrame {
+  const off = width * EXTRUSION;
   // Shifted left by half the extrusion, as truchet does, to sit centred.
   const sx = -off / 2;
   const x1 = width * 0.25 + sx;
@@ -138,6 +137,21 @@ function archFrame(width: number, height: number): Omit<WindowFrame, 'contains'>
   aperture.bezierCurveTo(x1, y1 * 0.8, x1, y1 * 0.8, x1, y1);
   aperture.closePath();
 
+  return extrudedFrame(aperture, { x: x1, y: y3, w: x2 - x1, h: y2 - y3 }, width);
+}
+
+/** How far a frame goes back, as a fraction of the canvas width. */
+const EXTRUSION = 0.046;
+
+/** Any opening with a thick front edge, its whole silhouette extruded to the right behind it. */
+export function extrudedFrame(
+  aperture: Path2D,
+  bounds: WindowFrame['bounds'],
+  width: number,
+): WindowFrame {
+  const off = width * EXTRUSION;
+  const t = width * 0.024;
+
   // The front edge is the band within `t` outside the aperture: a stroke of
   // width 2t along the aperture, clipped to its outside. Miter joins keep the
   // apex sharp and the foot square.
@@ -148,9 +162,9 @@ function archFrame(width: number, height: number): Omit<WindowFrame, 'contains'>
     context.stroke(aperture);
   };
 
-  return {
+  return hitTested({
     aperture,
-    bounds: { x: x1, y: y3, w: x2 - x1, h: y2 - y3 },
+    bounds,
     back(context, c) {
       // The depth is the frame's whole silhouette slid right a pixel at a
       // time (truchet's extrusion direction), so it meets the front edge
@@ -170,7 +184,7 @@ function archFrame(width: number, height: number): Omit<WindowFrame, 'contains'>
     draw(context, c) {
       context.save();
       const outside = new Path2D();
-      outside.rect(0, 0, width, height);
+      outside.rect(0, 0, context.canvas.width, context.canvas.height);
       outside.addPath(aperture);
       context.clip(outside, 'evenodd');
       context.strokeStyle = c.front;
@@ -179,14 +193,13 @@ function archFrame(width: number, height: number): Omit<WindowFrame, 'contains'>
       context.stroke(aperture);
       context.restore();
     },
-  };
+  });
 }
 
 /** An untransformed context to hit-test apertures against. */
 let scratch: CanvasRenderingContext2D | null = null;
 
-export function windowFrame(style: WindowStyle, width: number, height: number): WindowFrame {
-  const frame = style === 'arch' ? archFrame(width, height) : rectFrame(width, height);
+function hitTested(frame: Omit<WindowFrame, 'contains'>): WindowFrame {
   return {
     ...frame,
     contains(x, y) {
@@ -194,4 +207,8 @@ export function windowFrame(style: WindowStyle, width: number, height: number): 
       return scratch?.isPointInPath(frame.aperture, x, y) ?? true;
     },
   };
+}
+
+export function windowFrame(style: WindowStyle, width: number, height: number): WindowFrame {
+  return style === 'arch' ? archFrame(width, height) : hitTested(rectFrame(width, height));
 }

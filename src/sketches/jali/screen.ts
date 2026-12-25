@@ -1,5 +1,5 @@
 /**
- * A pierced screen in the arched window of ./truchet, for the jali variants.
+ * A pierced screen in one of the windows of ./windows, for the jali variants.
  *
  * A technique only has to hand over the polygons its pattern is made of. Here they turn
  * into one slab of stone: every outline becomes a bar, every polygon an opening between bars.
