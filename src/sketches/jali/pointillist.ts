@@ -3,10 +3,9 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { clamp, lerp } from 'canvas-sketch-util/math';
 import PoissonDiskSampling from 'poisson-disk-sampling';
-import { converter, formatCss } from 'culori';
-import { cusp } from 'cusphanger';
-import { oklchP3 } from 'nutelch';
-import { PITCH, stars } from './stars';
+import { lights, mix } from './lights';
+import type { Light, RGB } from './lights';
+import { patterns } from './patterns';
 import type { Vec2 } from './screen';
 
 // Light through a jali, pointillist. There is no picture under the dots: the scene is only a
@@ -14,7 +13,16 @@ import type { Vec2 } from './screen';
 // pure pigments, none of them mixed, and each takes the pigment that best repays what its
 // neighbours got wrong. The colours of the scene exist only as averages, in the eye.
 
+/** A screen and the light behind it. Any pattern works with any light. */
+const versions = {
+  dusk: { pattern: 'twelvefold', light: 'dusk' },
+  noon: { pattern: 'starAndCross', light: 'noon' },
+  moon: { pattern: 'penrose', light: 'moon' },
+  monsoon: { pattern: 'ogee', light: 'monsoon' },
+} satisfies Record<string, { pattern: keyof typeof patterns; light: keyof typeof lights }>;
+
 const config = {
+  version: 'dusk' as keyof typeof versions,
   /** Places the dots. Empty draws a new arrangement of the same scene. */
   seed: '4',
   /** Distance between dots at the wall, as a fraction of the width. */
@@ -23,10 +31,6 @@ const config = {
   radius: 0.56,
   /** 0 always takes the closest pigment; higher lets in more strays and complements. */
   shimmer: 0.2,
-  /** Dodecagons across the opening, bar thickness in tile edges, ray angle in degrees. */
-  columns: 2,
-  bar: 0.21,
-  angle: 64,
 };
 
 // World units are canvas widths at the wall: x from the centre, y up from the floor, z towards us.
@@ -39,12 +43,11 @@ const room = {
 };
 /** The screen, and the thin rim of stone that holds it. */
 const opening = { half: 0.235, sill: 0.035, shoulder: 0.4, apex: 0.6, rim: 0.02 };
-/** The sun sits behind the star in the middle of the screen. */
+/** The sun sits behind the middle of the screen. */
 const SUN_HEIGHT = (opening.sill + opening.apex) / 2;
 /** Slope of the sunlight: how far down and across it travels per unit into the room. */
 const sun = { fall: 1.3, drift: 0.2, blur: 0.011 };
 
-type RGB = [number, number, number];
 interface Dot {
   x: number;
   y: number;
@@ -56,77 +59,19 @@ interface Dot {
 Random.setSeed(config.seed || Random.getRandomSeed());
 console.log('seed:', Random.getSeed());
 
-const toP3 = converter('p3');
-const decode = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-/** Linear P3, where averaging colours is the same as averaging light. */
-function linear(l: number, c: number, h: number): RGB {
-  const { r, g, b } = toP3({ mode: 'oklch', l, c, h });
-  return [decode(clamp(r, 0, 1)), decode(clamp(g, 0, 1)), decode(clamp(b, 0, 1))];
-}
+const version = versions[config.version];
+const light: Light = lights[version.light];
+const { pigments, ground, sky: behind, stone, crown, rim, wall, floor, strength, glow, halo } = light;
 
-/** A hue at the most colourful point P3 has for it, or at a share of that lightness. */
-function pigment(hue: number, shade = 1) {
-  const { l, c } = cusp(hue, oklchP3);
-  return tint(l * shade, c * shade, hue);
-}
-
-const tint = (l: number, c: number, h: number) => ({
-  css: formatCss({ mode: 'oklch', l, c, h }) as string,
-  rgb: linear(l, c, h),
-});
-
-const pigments = [
-  tint(0.96, 0.07, 98), // pale lemon and pale blue, for where the light is strongest
-  tint(0.84, 0.1, 235),
-  pigment(100), // lemon
-  pigment(76), // amber
-  pigment(52), // orange
-  pigment(32), // vermilion
-  pigment(8, 0.95), // rose
-  pigment(305, 0.9), // violet
-  pigment(264), // ultramarine
-  pigment(245), // azure
-  pigment(215), // turquoise
-  // The same hues in shadow. The warm ones keep the dark from being a flat blue.
-  pigment(262, 0.72),
-  pigment(290, 0.58),
-  pigment(264, 0.5),
-  pigment(215, 0.45),
-  pigment(20, 0.5),
-  pigment(45, 0.62),
-];
-const ground = tint(0.15, 0.05, 270);
-
-const mix = (a: RGB, b: RGB, t: number): RGB => [
-  lerp(a[0], b[0], t),
-  lerp(a[1], b[1], t),
-  lerp(a[2], b[2], t),
-];
 const add = (a: RGB, b: RGB, k = 1): RGB => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 
-/** The evening behind the screen, from the sun outwards. */
-const evening: [number, RGB][] = [
-  [0, linear(0.93, 0.13, 97)],
-  [0.2, linear(0.88, 0.17, 88)],
-  [0.38, linear(0.78, 0.17, 62)],
-  [0.56, linear(0.66, 0.19, 35)],
-  [0.72, linear(0.58, 0.16, 0)],
-  [0.86, linear(0.55, 0.17, 285)],
-  [1, linear(0.6, 0.16, 250)],
-];
 function sky(x: number, y: number): RGB {
   const t = clamp(Math.hypot(x * 1.15, y - SUN_HEIGHT) / 0.35, 0, 1);
-  const i = Math.max(1, evening.findIndex(([stop]) => t <= stop));
-  const [from, a] = evening[i - 1];
-  const [to, b] = evening[i];
+  const i = Math.max(1, behind.findIndex(([stop]) => t <= stop));
+  const [from, a] = behind[i - 1];
+  const [to, b] = behind[i];
   return mix(a, b, (t - from) / (to - from));
 }
-
-const stone = linear(0.26, 0.12, 268);
-const rimStone = linear(0.42, 0.19, 263);
-const wall = linear(0.28, 0.1, 272);
-const floor = linear(0.3, 0.09, 262);
-const glow = linear(0.7, 0.19, 40);
 
 /** The arch, grown outwards by `grow`, as a path in world units. */
 function arch(grow = 0): Path2D {
@@ -143,8 +88,8 @@ function arch(grow = 0): Path2D {
   return path;
 }
 
-/** Rasterise the screen once: red is open, green is anywhere inside the rim. */
-function pierce(): (x: number, y: number) => [open: number, slab: number] {
+/** Rasterise the screen once: red is open, green is anywhere inside the rim, blue is stone within it. */
+function pierce(): (x: number, y: number) => [open: number, slab: number, inside: number] {
   const size = 1600;
   const span = 0.8;
   const canvas = document.createElement('canvas');
@@ -158,17 +103,23 @@ function pierce(): (x: number, y: number) => [open: number, slab: number] {
   context.fillStyle = '#ff0';
   context.fill(arch());
   context.clip(arch());
-  const edge = (opening.half * 2) / config.columns / PITCH;
-  context.strokeStyle = '#0f0';
-  context.lineWidth = config.bar * edge;
-  context.lineJoin = 'round';
   const height = opening.apex - opening.sill;
-  const centre: Vec2 = [0, opening.sill + height / 2];
-  const angle = (config.angle * Math.PI) / 180;
-  for (const star of stars(centre, edge, opening.half * 2, height, angle)) {
+  context.translate(0, opening.sill + height / 2);
+  const { bars, solids, thickness } = patterns[version.pattern](opening.half * 2, height);
+  const trace = (points: Vec2[]) => {
     context.beginPath();
-    star.forEach(([x, y]) => context.lineTo(x, y));
+    points.forEach(([x, y]) => context.lineTo(x, y));
     context.closePath();
+  };
+  context.fillStyle = context.strokeStyle = '#0ff';
+  context.lineWidth = thickness;
+  context.lineJoin = 'round';
+  for (const points of solids) {
+    trace(points);
+    context.fill();
+  }
+  for (const points of bars) {
+    trace(points);
     context.stroke();
   }
 
@@ -176,9 +127,9 @@ function pierce(): (x: number, y: number) => [open: number, slab: number] {
   return (x, y) => {
     const px = Math.round((x / span + 0.5) * size);
     const py = Math.round(((y + 0.08) / span) * size);
-    if (px < 0 || py < 0 || px >= size || py >= size) return [0, 0];
+    if (px < 0 || py < 0 || px >= size || py >= size) return [0, 0, 0];
     const i = (py * size + px) * 4;
-    return [data[i] / 255, data[i + 1] / 255];
+    return [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
   };
 }
 const screenAt = pierce();
@@ -192,20 +143,21 @@ const disc = Array.from({ length: 24 }, (_, i): Vec2 => {
 
 /** Light on the wall, or in the openings, at world (x, y). */
 function wallLight(x: number, y: number): RGB {
-  const [open, slab] = screenAt(x, y);
+  const [open, slab, inside] = screenAt(x, y);
   if (open > 0.5) return sky(x, y);
   // Glare: light leaks over the edges of whatever stands in front of it.
   const near = Math.exp(-(Math.hypot(x * 1.1, y - SUN_HEIGHT) ** 2) / 0.022);
   if (slab > 0.5) {
     const { half, shoulder } = opening;
-    const inside = Math.abs(x) < half && y > opening.sill && y < shoulder;
-    return add(inside ? stone : mix(stone, rimStone, 0.7), glow, near * 0.07);
+    const body = Math.abs(x) < half && y > opening.sill && y < shoulder;
+    const face = body ? stone : inside > 0.5 ? crown : mix(stone, rim, 0.7);
+    return add(face, glow, near * 0.07);
   }
   const outside = Math.hypot(Math.max(0, Math.abs(x) - 0.2), Math.max(0, y - 0.42));
-  const halo = Math.exp(-outside / 0.09) * 0.1;
+  const around = Math.exp(-outside / 0.09) * 0.1;
   // The lit floor sends some of its colour back up the wall.
   const bounce = Math.exp(-y / 0.1) * Math.exp(-((x - 0.05) ** 2) / 0.09) * 0.1;
-  return add(add(wall, evening[5][1], halo), glow, bounce);
+  return add(add(wall, halo, around), glow, bounce);
 }
 
 /** Light on the floor at world (x, z): follow it back up to the screen it came through. */
@@ -218,7 +170,7 @@ function floorLight(x: number, z: number): RGB {
     if (screenAt(u, v)[0] > 0.5) light = add(light, sky(u, v), 1 / disc.length);
   }
   const pool = Math.exp(-((x - 0.1) ** 2) / 0.12 - (z - 0.2) ** 2 / 0.08);
-  return add(add(floor, light, 0.92), glow, pool * 0.035);
+  return add(add(floor, light, strength), glow, pool * 0.035);
 }
 
 /** How much nearer than the wall the floor is at canvas height v, as a magnification. */
