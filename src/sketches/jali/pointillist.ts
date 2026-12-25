@@ -34,8 +34,6 @@ const config = {
   seed: '4',
   /** Dot radius, in spacings. Above 0.5 the closest dots touch. */
   radius: 0.56,
-  /** 0 always takes the closest pigment; higher lets in more strays and complements. */
-  shimmer: 0.2,
 };
 
 // World units are canvas widths at the wall: x from the centre, y up from the floor, z towards us.
@@ -67,6 +65,8 @@ const light: Light = lights[version.light];
 const beam = light.beam ?? light.sky;
 const { pigments, ground, sky, stone, crown, rim, wall, floor, strength, glow, halo } = light;
 
+/** Rough perceived lightness, 0–1. */
+const brightness = ([r, g, b]: RGB) => Math.sqrt(0.23 * r + 0.69 * g + 0.08 * b);
 const add = (a: RGB, b: RGB, k = 1): RGB => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 
 /** The arch, grown outwards by `grow`, as a path in world units. */
@@ -280,19 +280,21 @@ function neighbours(dots: Dot[], reach: number): number[][] {
 function choosePigments(dots: Dot[], width: number): number[] {
   const near = neighbours(dots, 2.4);
   const owed = dots.map((): RGB => [0, 0, 0]);
-  const cover = 0.7;
   return dots.map((dot, i) => {
-    const light = lightAt(dot, width);
+    const seen = lightAt(dot, width);
+    const cover = 0.7 + (light.swell && 0.25 * brightness(seen));
     // The ground between dots takes part in the average, so the dots make up for it.
-    const want = light.map(
+    const want = seen.map(
       (v, k) => (v - ground.rgb[k] * (1 - cover)) / cover + owed[i][k],
     ) as RGB;
 
+    // Extra strays belong to the light; in the shade they would read as sparks.
+    const shimmer = lerp(Math.min(0.2, light.shimmer), light.shimmer, brightness(seen));
     let best = 0;
     let closest = Infinity;
     pigments.forEach(({ rgb }, p) => {
       const miss = Math.hypot(want[0] - rgb[0], want[1] - rgb[1], want[2] - rgb[2]);
-      const distance = miss + Random.value() * config.shimmer;
+      const distance = miss + Random.value() * shimmer;
       if (distance < closest) [best, closest] = [p, distance];
     });
 
@@ -324,7 +326,7 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
     context.fillStyle = ground.css;
     context.fillRect(0, 0, width, height);
     dots.forEach(({ x, y, gap, onFloor }, i) => {
-      const r = gap * config.radius;
+      const r = gap * config.radius * (1 + light.swell * brightness(pigments[chosen[i]].rgb));
       context.fillStyle = pigments[chosen[i]].css;
       context.beginPath();
       context.ellipse(x, y, r, onFloor ? r / FLAT : r, 0, 0, Math.PI * 2);

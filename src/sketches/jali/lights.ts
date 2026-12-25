@@ -22,6 +22,13 @@ type Sky = (x: number, y: number) => RGB;
 export interface Light {
   /** What the dots are made of. No other colour reaches the canvas, except the ground. */
   pigments: Pigment[];
+  /** 0 always takes the closest pigment; higher lets in more strays and complements. */
+  shimmer: number;
+  /**
+   * How much larger the brightest dots are than the darkest. Swollen dots close over the ground,
+   * so the light is not dimmed by the dark between them.
+   */
+  swell: number;
   /** Shows between the dots. */
   ground: Pigment;
   /** Behind the screen. */
@@ -114,6 +121,8 @@ const dusk: Light = {
     pigment(45, 0.62),
   ],
   ground: tint(0.15, 0.05, 270),
+  shimmer: 0.2,
+  swell: 0,
   sun: MIDDLE,
   blur: 0.011,
   sky: rings([
@@ -155,6 +164,8 @@ const noon: Light = {
     pigment(195, 0.7),
   ],
   ground: tint(0.95, 0.025, 85),
+  shimmer: 0.2,
+  swell: 0,
   sun: MIDDLE,
   blur: 0.011,
   sky: rings([
@@ -196,6 +207,8 @@ const moon: Light = {
     pigment(25, 0.38),
   ],
   ground: tint(0.16, 0.055, 20),
+  shimmer: 0.2,
+  swell: 0,
   sun: MIDDLE,
   blur: 0.011,
   sky: rings([
@@ -237,6 +250,8 @@ const monsoon: Light = {
     pigment(290, 0.42),
   ],
   ground: tint(0.16, 0.05, 325),
+  shimmer: 0.2,
+  swell: 0,
   sun: MIDDLE,
   blur: 0.011,
   sky: rings([
@@ -262,20 +277,20 @@ const SETTING: Vec2 = [0.0783, 0.182];
 
 /** Dust turns the low sky orange and the high sky pink, before it cools to a grey mauve. */
 const haze: [number, RGB][] = [
-  [0.03, linear(0.5, 0.08, 15)],
-  [0.08, linear(0.6, 0.1, 24)],
-  [0.1, linear(0.7, 0.15, 36)],
-  [0.16, linear(0.78, 0.15, 52)],
-  [0.25, linear(0.79, 0.135, 40)],
-  [0.35, linear(0.77, 0.125, 18)],
-  [0.47, linear(0.72, 0.115, 2)],
-  [0.6, linear(0.64, 0.075, 325)],
+  [0.03, linear(0.5, 0.1, 18)],
+  [0.08, linear(0.62, 0.14, 26)],
+  [0.1, linear(0.75, 0.165, 42)],
+  [0.16, linear(0.83, 0.155, 60)],
+  [0.25, linear(0.84, 0.135, 48)],
+  [0.35, linear(0.83, 0.12, 20)],
+  [0.47, linear(0.78, 0.12, 2)],
+  [0.6, linear(0.69, 0.095, 330)],
 ];
 
 const disc = linear(0.97, 0.05, 88);
-const aureole = linear(0.91, 0.125, 70);
-const lowBeam = linear(0.84, 0.14, 60);
-const highBeam = linear(0.75, 0.145, 34);
+const aureole = linear(0.93, 0.12, 78);
+const lowBeam = linear(0.9, 0.135, 74);
+const highBeam = linear(0.82, 0.15, 48);
 
 /**
  * Sunset through dust, seen from inside a sandstone room. The pigments are earths rather than
@@ -286,7 +301,9 @@ const sunset: Light = {
   pigments: [
     tint(0.98, 0.03, 92), // cream
     tint(0.94, 0.07, 82), // apricot
+    tint(0.9, 0.14, 92), // turmeric
     tint(0.87, 0.12, 70), // marigold
+    tint(0.85, 0.1, 42), // peach
     tint(0.78, 0.15, 54), // orange
     tint(0.69, 0.16, 38), // burnt orange
     tint(0.82, 0.11, 24), // salmon
@@ -300,12 +317,15 @@ const sunset: Light = {
     tint(0.42, 0.06, 335),
     tint(0.33, 0.07, 28),
     tint(0.3, 0.045, 50),
-    tint(0.28, 0.05, 345),
-    tint(0.24, 0.045, 290),
-    tint(0.21, 0.04, 20),
-    tint(0.17, 0.03, 330),
+    tint(0.25, 0.05, 345),
+    tint(0.21, 0.045, 290),
+    tint(0.18, 0.04, 20),
+    tint(0.15, 0.035, 40),
+    tint(0.13, 0.03, 330),
   ],
-  ground: tint(0.13, 0.025, 20),
+  ground: tint(0.09, 0.02, 20),
+  shimmer: 0.6,
+  swell: 0.32,
   sun: SETTING,
   blur: 0.0055,
   sky: (x, y) => {
@@ -315,15 +335,15 @@ const sunset: Light = {
     return mix(along(haze, y), aureole, y > 0.09 ? glow : glow * 0.35);
   },
   beam: (_, y) => mix(lowBeam, highBeam, clamp(y / 0.6, 0, 1)),
-  reveal: linear(0.56, 0.13, 42),
-  stone: linear(0.2, 0.035, 20),
-  crown: linear(0.2, 0.035, 10),
-  rim: linear(0.36, 0.07, 34),
-  wall: linear(0.24, 0.04, 20),
-  floor: linear(0.23, 0.035, 25),
-  strength: 0.95,
-  glow: linear(0.66, 0.14, 42),
-  halo: linear(0.68, 0.13, 40),
+  reveal: linear(0.52, 0.14, 40),
+  stone: linear(0.13, 0.025, 20),
+  crown: linear(0.13, 0.025, 10),
+  rim: linear(0.24, 0.05, 32),
+  wall: linear(0.16, 0.03, 20),
+  floor: linear(0.15, 0.028, 25),
+  strength: 1,
+  glow: linear(0.52, 0.12, 40),
+  halo: linear(0.56, 0.12, 38),
 };
 
 export const lights = { sunset, dusk, noon, moon, monsoon };
