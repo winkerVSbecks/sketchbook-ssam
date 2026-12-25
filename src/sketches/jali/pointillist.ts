@@ -18,7 +18,7 @@ import type { Vec2 } from './screen';
  * width. Any pattern works with any light; the finer the pattern, the smaller the dots it needs.
  */
 const versions = {
-  sunset: { pattern: 'sixfold', light: 'sunset', spacing: 0.0024 },
+  sunset: { pattern: 'sixfold', light: 'sunset', spacing: 0.0015 },
   dusk: { pattern: 'twelvefold', light: 'dusk', spacing: 0.0043 },
   noon: { pattern: 'starAndCross', light: 'noon', spacing: 0.0043 },
   moon: { pattern: 'penrose', light: 'moon', spacing: 0.0043 },
