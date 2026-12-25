@@ -181,4 +181,22 @@ function ogee(w: number, h: number): Pattern {
   return { bars, solids: [], thickness: pitch * 0.11 };
 }
 
-export const patterns = { twelvefold, starAndCross, penrose, ogee };
+/**
+ * Hexagons and six-pointed stars, the screen of many Mughal tombs and palaces. Hankin's rays on a
+ * honeycomb: at 60° they run on into the next cell, so the screen is all straight lines.
+ */
+function sixfold(w: number, h: number): Pattern {
+  const pitch = w / 4;
+  const edge = pitch / Math.sqrt(3);
+  const rows = Math.ceil(h / 2 / (edge * 1.5)) + 1;
+  const bars: Vec2[][] = [];
+  for (let row = -rows; row <= rows; row++) {
+    for (let col = -3; col <= 3; col++) {
+      const at: Vec2 = [(col + (row % 2 ? 0.5 : 0)) * pitch, row * edge * 1.5];
+      bars.push(starIn(polygon(at, 6, edge, Math.PI / 6), Math.PI / 3));
+    }
+  }
+  return { bars, solids: [], thickness: pitch * 0.12 };
+}
+
+export const patterns = { sixfold, twelvefold, starAndCross, penrose, ogee };

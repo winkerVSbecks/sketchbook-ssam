@@ -10,11 +10,12 @@ import type { Vec2 } from './screen';
 
 // Light through a jali, pointillist. There is no picture under the dots: the scene is only a
 // function that says how much light of what colour reaches a point. Every dot is one of a few
-// pure pigments, none of them mixed, and each takes the pigment that best repays what its
+// flat pigments, none of them mixed, and each takes the pigment that best repays what its
 // neighbours got wrong. The colours of the scene exist only as averages, in the eye.
 
 /** A screen and the light behind it. Any pattern works with any light. */
 const versions = {
+  sunset: { pattern: 'sixfold', light: 'sunset' },
   dusk: { pattern: 'twelvefold', light: 'dusk' },
   noon: { pattern: 'starAndCross', light: 'noon' },
   moon: { pattern: 'penrose', light: 'moon' },
@@ -22,7 +23,7 @@ const versions = {
 } satisfies Record<string, { pattern: keyof typeof patterns; light: keyof typeof lights }>;
 
 const config = {
-  version: 'dusk' as keyof typeof versions,
+  version: 'sunset' as keyof typeof versions,
   /** Places the dots. Empty draws a new arrangement of the same scene. */
   seed: '4',
   /** Distance between dots at the wall, as a fraction of the width. */
@@ -43,8 +44,6 @@ const room = {
 };
 /** The screen, and the thin rim of stone that holds it. */
 const opening = { half: 0.235, sill: 0.035, shoulder: 0.4, apex: 0.6, rim: 0.02 };
-/** The sun sits behind the middle of the screen. */
-const SUN_HEIGHT = (opening.sill + opening.apex) / 2;
 /** Slope of the sunlight: how far down and across it travels per unit into the room. */
 const sun = { fall: 1.3, drift: 0.2, blur: 0.011 };
 
@@ -61,17 +60,10 @@ console.log('seed:', Random.getSeed());
 
 const version = versions[config.version];
 const light: Light = lights[version.light];
-const { pigments, ground, sky: behind, stone, crown, rim, wall, floor, strength, glow, halo } = light;
+const beam = light.beam ?? light.sky;
+const { pigments, ground, sky, stone, crown, rim, wall, floor, strength, glow, halo } = light;
 
 const add = (a: RGB, b: RGB, k = 1): RGB => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-
-function sky(x: number, y: number): RGB {
-  const t = clamp(Math.hypot(x * 1.15, y - SUN_HEIGHT) / 0.35, 0, 1);
-  const i = Math.max(1, behind.findIndex(([stop]) => t <= stop));
-  const [from, a] = behind[i - 1];
-  const [to, b] = behind[i];
-  return mix(a, b, (t - from) / (to - from));
-}
 
 /** The arch, grown outwards by `grow`, as a path in world units. */
 function arch(grow = 0): Path2D {
@@ -133,6 +125,8 @@ function pierce(): (x: number, y: number) => [open: number, slab: number, inside
   };
 }
 const screenAt = pierce();
+/** Thickness of the stone, in world units. */
+const SLAB = 0.035;
 
 /** Points spread over the sun's disc, to soften the light the further it falls. */
 const disc = Array.from({ length: 24 }, (_, i): Vec2 => {
@@ -144,9 +138,14 @@ const disc = Array.from({ length: 24 }, (_, i): Vec2 => {
 /** Light on the wall, or in the openings, at world (x, y). */
 function wallLight(x: number, y: number): RGB {
   const [open, slab, inside] = screenAt(x, y);
-  if (open > 0.5) return sky(x, y);
+  if (open > 0.5) {
+    // Looking through at an angle, the back of the slab hides some sky and shows its side.
+    const slip = SLAB / room.distance;
+    const [through] = screenAt(x + x * slip, y + (y - room.eye) * slip);
+    return light.reveal && through < 0.5 ? light.reveal : sky(x, y);
+  }
   // Glare: light leaks over the edges of whatever stands in front of it.
-  const near = Math.exp(-(Math.hypot(x * 1.1, y - SUN_HEIGHT) ** 2) / 0.022);
+  const near = Math.exp(-(Math.hypot((x - light.sun[0]) * 1.1, y - light.sun[1]) ** 2) / 0.022);
   if (slab > 0.5) {
     const { half, shoulder } = opening;
     const body = Math.abs(x) < half && y > opening.sill && y < shoulder;
@@ -162,15 +161,15 @@ function wallLight(x: number, y: number): RGB {
 
 /** Light on the floor at world (x, z): follow it back up to the screen it came through. */
 function floorLight(x: number, z: number): RGB {
-  let light: RGB = [0, 0, 0];
+  let lit: RGB = [0, 0, 0];
   const from: Vec2 = [x - z * sun.drift, z * sun.fall];
   const blur = sun.blur * Math.hypot(z, from[1]) * 2;
   for (const [dx, dy] of disc) {
     const [u, v] = [from[0] + dx * blur, from[1] + dy * blur];
-    if (screenAt(u, v)[0] > 0.5) light = add(light, sky(u, v), 1 / disc.length);
+    if (screenAt(u, v)[0] > 0.5) lit = add(lit, beam(u, v), 1 / disc.length);
   }
   const pool = Math.exp(-((x - 0.1) ** 2) / 0.12 - (z - 0.2) ** 2 / 0.08);
-  return add(add(floor, light, strength), glow, pool * 0.035);
+  return add(add(floor, lit, strength), glow, pool * 0.035);
 }
 
 /** How much nearer than the wall the floor is at canvas height v, as a magnification. */

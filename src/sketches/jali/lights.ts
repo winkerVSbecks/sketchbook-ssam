@@ -1,5 +1,5 @@
 /**
- * The light in ./pointillist: what comes through the screen, the room it lands in, and the pure
+ * The light in ./pointillist: what comes through the screen, the room it lands in, and the flat
  * pigments that have to add up to both.
  *
  * Not a sketch: it exports no `sketch`, so the gallery and archive skip it.
@@ -8,6 +8,7 @@ import { clamp, lerp } from 'canvas-sketch-util/math';
 import { converter, formatCss } from 'culori';
 import { cusp } from 'cusphanger';
 import { oklchP3 } from 'nutelch';
+import type { Vec2 } from './screen';
 
 export type RGB = [number, number, number];
 export interface Pigment {
@@ -15,13 +16,22 @@ export interface Pigment {
   rgb: RGB;
 }
 
+/** Colour at a point of the wall: x from the centre, y up from the floor, in canvas widths. */
+type Sky = (x: number, y: number) => RGB;
+
 export interface Light {
   /** What the dots are made of. No other colour reaches the canvas, except the ground. */
   pigments: Pigment[];
   /** Shows between the dots. */
   ground: Pigment;
-  /** Behind the screen, from the sun (0) outwards (1). */
-  sky: [number, RGB][];
+  /** Behind the screen. */
+  sky: Sky;
+  /** What each opening throws on the floor; the sky's own colour when omitted. */
+  beam?: Sky;
+  /** The sides of the openings, where the sun rakes across the stone. Omit for a flat screen. */
+  reveal?: RGB;
+  /** Where the glare over the bars is centred. */
+  sun: Vec2;
   stone: RGB;
   /** The stone in the head of the arch. */
   crown: RGB;
@@ -61,6 +71,24 @@ function pigment(hue: number, shade = 1): Pigment {
   return tint(l * shade, c * shade, hue);
 }
 
+/** Where `t` falls among colours placed along a line. */
+function along(stops: [number, RGB][], t: number): RGB {
+  const at = clamp(t, stops[0][0], stops[stops.length - 1][0]);
+  const i = Math.max(1, stops.findIndex(([stop]) => at <= stop));
+  const [from, a] = stops[i - 1];
+  const [to, b] = stops[i];
+  return mix(a, b, (at - from) / (to - from));
+}
+
+/** The middle of the screen. */
+const MIDDLE: Vec2 = [0, 0.3175];
+
+/** Colours in rings, from the middle of the screen (0) outwards (1). */
+const rings =
+  (stops: [number, RGB][]): Sky =>
+  (x, y) =>
+    along(stops, Math.hypot(x * 1.15, y - MIDDLE[1]) / 0.35);
+
 /** A low sun in a blue room. */
 const dusk: Light = {
   pigments: [
@@ -84,7 +112,8 @@ const dusk: Light = {
     pigment(45, 0.62),
   ],
   ground: tint(0.15, 0.05, 270),
-  sky: [
+  sun: MIDDLE,
+  sky: rings([
     [0, linear(0.93, 0.13, 97)],
     [0.2, linear(0.88, 0.17, 88)],
     [0.38, linear(0.78, 0.17, 62)],
@@ -92,7 +121,7 @@ const dusk: Light = {
     [0.72, linear(0.58, 0.16, 0)],
     [0.86, linear(0.55, 0.17, 285)],
     [1, linear(0.6, 0.16, 250)],
-  ],
+  ]),
   stone: linear(0.26, 0.12, 268),
   crown: mix(linear(0.26, 0.12, 268), linear(0.42, 0.19, 263), 0.7),
   rim: linear(0.42, 0.19, 263),
@@ -123,13 +152,14 @@ const noon: Light = {
     pigment(195, 0.7),
   ],
   ground: tint(0.95, 0.025, 85),
-  sky: [
+  sun: MIDDLE,
+  sky: rings([
     [0, linear(0.97, 0.07, 97)],
     [0.25, linear(0.92, 0.12, 92)],
     [0.5, linear(0.85, 0.12, 65)],
     [0.72, linear(0.82, 0.09, 15)],
     [1, linear(0.8, 0.09, 230)],
-  ],
+  ]),
   stone: linear(0.44, 0.17, 266),
   crown: linear(0.44, 0.17, 266),
   rim: linear(0.55, 0.16, 262),
@@ -162,13 +192,14 @@ const moon: Light = {
     pigment(25, 0.38),
   ],
   ground: tint(0.16, 0.055, 20),
-  sky: [
+  sun: MIDDLE,
+  sky: rings([
     [0, linear(0.95, 0.04, 200)],
     [0.25, linear(0.87, 0.1, 205)],
     [0.5, linear(0.74, 0.13, 230)],
     [0.75, linear(0.58, 0.18, 258)],
     [1, linear(0.5, 0.2, 290)],
-  ],
+  ]),
   stone: linear(0.27, 0.1, 20),
   crown: linear(0.27, 0.1, 20),
   rim: linear(0.5, 0.19, 30),
@@ -201,14 +232,15 @@ const monsoon: Light = {
     pigment(290, 0.42),
   ],
   ground: tint(0.16, 0.05, 325),
-  sky: [
+  sun: MIDDLE,
+  sky: rings([
     [0, linear(0.95, 0.12, 108)],
     [0.25, linear(0.89, 0.2, 120)],
     [0.5, linear(0.78, 0.2, 145)],
     [0.72, linear(0.68, 0.13, 175)],
     [0.88, linear(0.6, 0.11, 215)],
     [1, linear(0.62, 0.2, 350)],
-  ],
+  ]),
   stone: linear(0.25, 0.09, 320),
   crown: linear(0.25, 0.09, 320),
   rim: linear(0.47, 0.19, 345),
@@ -219,4 +251,63 @@ const monsoon: Light = {
   halo: linear(0.6, 0.2, 350),
 };
 
-export const lights = { dusk, noon, moon, monsoon };
+const SETTING: Vec2 = [0.055, 0.2];
+
+/** Dust turns the low sky orange and the high sky pink, before it cools to a grey mauve. */
+const haze: [number, RGB][] = [
+  [0.03, linear(0.53, 0.07, 15)],
+  [0.085, linear(0.6, 0.085, 22)],
+  [0.11, linear(0.68, 0.115, 38)],
+  [0.17, linear(0.73, 0.125, 50)],
+  [0.25, linear(0.75, 0.115, 42)],
+  [0.34, linear(0.73, 0.11, 20)],
+  [0.46, linear(0.69, 0.095, 3)],
+  [0.6, linear(0.62, 0.065, 325)],
+];
+
+/**
+ * Sunset through dust, seen from inside a sandstone room. The pigments are earths rather than
+ * primaries, and those for the stone sit close in lightness, so the shade stays quiet.
+ */
+const sunset: Light = {
+  pigments: [
+    tint(0.95, 0.05, 88), // cream
+    tint(0.88, 0.09, 78), // apricot
+    tint(0.81, 0.13, 66), // marigold
+    tint(0.74, 0.155, 52), // orange
+    tint(0.68, 0.16, 38), // burnt orange
+    tint(0.77, 0.11, 22), // salmon
+    tint(0.7, 0.13, 8), // rose
+    tint(0.82, 0.07, 5), // pale pink
+    tint(0.66, 0.08, 325), // mauve
+    tint(0.7, 0.05, 275), // blue grey
+    // Sandstone in shade.
+    tint(0.52, 0.1, 35),
+    tint(0.48, 0.06, 335),
+    tint(0.42, 0.085, 28),
+    tint(0.4, 0.06, 55),
+    tint(0.38, 0.06, 350),
+    tint(0.37, 0.05, 290),
+    tint(0.3, 0.05, 20),
+  ],
+  ground: tint(0.24, 0.035, 25),
+  sun: SETTING,
+  sky: (x, y) => {
+    const away = Math.hypot(x - SETTING[0], y - SETTING[1]);
+    if (away < 0.036) return linear(0.86, 0.1, 75);
+    const glow = Math.exp(-((away / 0.11) ** 2)) * 0.6;
+    return mix(along(haze, y), linear(0.8, 0.13, 60), y > 0.1 ? glow : glow * 0.35);
+  },
+  beam: (_, y) => mix(linear(0.76, 0.12, 58), linear(0.7, 0.11, 35), clamp(y / 0.6, 0, 1)),
+  reveal: linear(0.58, 0.12, 46),
+  stone: linear(0.33, 0.05, 25),
+  crown: linear(0.33, 0.05, 20),
+  rim: linear(0.52, 0.085, 36),
+  wall: linear(0.39, 0.055, 25),
+  floor: linear(0.37, 0.045, 30),
+  strength: 0.85,
+  glow: linear(0.7, 0.13, 45),
+  halo: linear(0.76, 0.12, 40),
+};
+
+export const lights = { sunset, dusk, noon, moon, monsoon };
