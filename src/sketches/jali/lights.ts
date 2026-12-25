@@ -276,7 +276,7 @@ const monsoon: Light = {
 const SETTING: Vec2 = [0.0783, 0.182];
 
 /** Dust turns the low sky orange and the high sky pink, before it cools to a grey mauve. */
-const haze: [number, RGB][] = [
+export const haze: [number, RGB][] = [
   [0.03, linear(0.5, 0.1, 18)],
   [0.08, linear(0.62, 0.14, 26)],
   [0.1, linear(0.75, 0.165, 42)],
@@ -287,10 +287,10 @@ const haze: [number, RGB][] = [
   [0.6, linear(0.69, 0.095, 330)],
 ];
 
-const disc = linear(0.97, 0.05, 88);
-const aureole = linear(0.93, 0.12, 78);
-const lowBeam = linear(0.9, 0.135, 74);
-const highBeam = linear(0.82, 0.15, 48);
+export const disc = linear(0.97, 0.05, 88);
+export const aureole = linear(0.93, 0.12, 78);
+export const lowBeam = linear(0.9, 0.135, 74);
+export const highBeam = linear(0.82, 0.15, 48);
 
 /**
  * Sunset through dust, seen from inside a sandstone room. The pigments are earths rather than
