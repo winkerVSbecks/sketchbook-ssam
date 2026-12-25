@@ -186,12 +186,12 @@ function ogee(w: number, h: number): Pattern {
  * honeycomb: at 60° they run on into the next cell, so the screen is all straight lines.
  */
 function sixfold(w: number, h: number): Pattern {
-  const pitch = w / 4;
+  const pitch = w / 6;
   const edge = pitch / Math.sqrt(3);
   const rows = Math.ceil(h / 2 / (edge * 1.5)) + 1;
   const bars: Vec2[][] = [];
   for (let row = -rows; row <= rows; row++) {
-    for (let col = -3; col <= 3; col++) {
+    for (let col = -4; col <= 4; col++) {
       const at: Vec2 = [(col + (row % 2 ? 0.5 : 0)) * pitch, row * edge * 1.5];
       bars.push(starIn(polygon(at, 6, edge, Math.PI / 6), Math.PI / 3));
     }

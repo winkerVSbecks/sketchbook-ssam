@@ -13,21 +13,25 @@ import type { Vec2 } from './screen';
 // flat pigments, none of them mixed, and each takes the pigment that best repays what its
 // neighbours got wrong. The colours of the scene exist only as averages, in the eye.
 
-/** A screen and the light behind it. Any pattern works with any light. */
+/**
+ * A screen, the light behind it, and the distance between dots at the wall as a fraction of the
+ * width. Any pattern works with any light; the finer the pattern, the smaller the dots it needs.
+ */
 const versions = {
-  sunset: { pattern: 'sixfold', light: 'sunset' },
-  dusk: { pattern: 'twelvefold', light: 'dusk' },
-  noon: { pattern: 'starAndCross', light: 'noon' },
-  moon: { pattern: 'penrose', light: 'moon' },
-  monsoon: { pattern: 'ogee', light: 'monsoon' },
-} satisfies Record<string, { pattern: keyof typeof patterns; light: keyof typeof lights }>;
+  sunset: { pattern: 'sixfold', light: 'sunset', spacing: 0.0024 },
+  dusk: { pattern: 'twelvefold', light: 'dusk', spacing: 0.0043 },
+  noon: { pattern: 'starAndCross', light: 'noon', spacing: 0.0043 },
+  moon: { pattern: 'penrose', light: 'moon', spacing: 0.0043 },
+  monsoon: { pattern: 'ogee', light: 'monsoon', spacing: 0.0043 },
+} satisfies Record<
+  string,
+  { pattern: keyof typeof patterns; light: keyof typeof lights; spacing: number }
+>;
 
 const config = {
   version: 'sunset' as keyof typeof versions,
   /** Places the dots. Empty draws a new arrangement of the same scene. */
   seed: '4',
-  /** Distance between dots at the wall, as a fraction of the width. */
-  spacing: 0.0043,
   /** Dot radius, in spacings. Above 0.5 the closest dots touch. */
   radius: 0.56,
   /** 0 always takes the closest pigment; higher lets in more strays and complements. */
@@ -45,7 +49,7 @@ const room = {
 /** The screen, and the thin rim of stone that holds it. */
 const opening = { half: 0.235, sill: 0.035, shoulder: 0.4, apex: 0.6, rim: 0.02 };
 /** Slope of the sunlight: how far down and across it travels per unit into the room. */
-const sun = { fall: 1.3, drift: 0.2, blur: 0.011 };
+const sun = { fall: 1.3, drift: 0.2 };
 
 interface Dot {
   x: number;
@@ -126,7 +130,7 @@ function pierce(): (x: number, y: number) => [open: number, slab: number, inside
 }
 const screenAt = pierce();
 /** Thickness of the stone, in world units. */
-const SLAB = 0.035;
+const SLAB = 0.022;
 
 /** Points spread over the sun's disc, to soften the light the further it falls. */
 const disc = Array.from({ length: 24 }, (_, i): Vec2 => {
@@ -163,7 +167,7 @@ function wallLight(x: number, y: number): RGB {
 function floorLight(x: number, z: number): RGB {
   let lit: RGB = [0, 0, 0];
   const from: Vec2 = [x - z * sun.drift, z * sun.fall];
-  const blur = sun.blur * Math.hypot(z, from[1]) * 2;
+  const blur = light.blur * Math.hypot(z, from[1]) * 2;
   for (const [dx, dy] of disc) {
     const [u, v] = [from[0] + dx * blur, from[1] + dy * blur];
     if (screenAt(u, v)[0] > 0.5) lit = add(lit, beam(u, v), 1 / disc.length);
@@ -189,7 +193,7 @@ function lightAt({ x, y, onFloor }: Dot, width: number): RGB {
 const FLAT = 1.45;
 
 function placeDots(width: number, height: number): Dot[] {
-  const gap = config.spacing * width;
+  const gap = version.spacing * width;
   const foot = room.foot * width;
   const margin = gap * 2;
   const rng = () => Random.value();
@@ -244,20 +248,23 @@ function standClear(dot: Dot, width: number): Dot {
 
 /** For each dot, the dots close enough to share its error with. */
 function neighbours(dots: Dot[], reach: number): number[][] {
-  const cell = Math.max(...dots.map((d) => d.gap)) * reach;
-  const key = (x: number, y: number) => Math.floor(x / cell) + 1000 * Math.floor(y / cell);
+  // Cells fit the closest dots; wider-spaced ones look through more of them.
+  const cell = dots.reduce((least, { gap }) => Math.min(least, gap), Infinity) * reach;
+  const at = (v: number) => Math.floor(v / cell);
+  const key = (column: number, row: number) => column + 10000 * row;
   const grid = new Map<number, number[]>();
   dots.forEach(({ x, y }, i) => {
-    const k = key(x, y);
+    const k = key(at(x), at(y));
     if (!grid.has(k)) grid.set(k, []);
     grid.get(k)!.push(i);
   });
   return dots.map(({ x, y, gap }, i) => {
     const near: number[] = [];
-    for (const dy of [-cell, 0, cell]) {
-      for (const dx of [-cell, 0, cell]) {
-        for (const j of grid.get(key(x + dx, y + dy)) ?? []) {
-          if (j !== i && Math.hypot(dots[j].x - x, dots[j].y - y) < gap * reach) near.push(j);
+    const range = gap * reach;
+    for (let row = at(y - range); row <= at(y + range); row++) {
+      for (let column = at(x - range); column <= at(x + range); column++) {
+        for (const j of grid.get(key(column, row)) ?? []) {
+          if (j !== i && Math.hypot(dots[j].x - x, dots[j].y - y) < range) near.push(j);
         }
       }
     }
