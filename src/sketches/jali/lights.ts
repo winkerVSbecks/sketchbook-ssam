@@ -325,7 +325,7 @@ const sunset: Light = {
   ],
   ground: tint(0.09, 0.02, 20),
   shimmer: 0.6,
-  swell: 0.32,
+  swell: 0.38,
   sun: SETTING,
   blur: 0.0055,
   sky: (x, y) => {
