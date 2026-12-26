@@ -1,4 +1,5 @@
-"""Extract Toronto's streets for src/sketches/city-map (writes blocks.json and streets.json).
+"""Extract Toronto's streets for src/sketches/city-map (writes blocks.json,
+streets.json and postal.json).
 
 A block is a region enclosed by streets. Each is reduced to what the sketch uses:
 [x, y, area, aspect, turn]
@@ -14,7 +15,14 @@ close to it, joined end to end:
   bulge   how the street curves between two points: the tangent of a quarter of the angle it
           sweeps, 0 for straight, positive for clockwise on screen
 
-Source: Overture Maps, transportation and divisions themes, read from its public bucket.
+A postal area is the part of the city that shares the first three characters of its postal
+code. Official boundaries are not used: each block goes to the area that most of its addresses
+belong to, and a block without addresses to the nearest one that has some.
+{code: {outline: [[x, y, ...], ...], streets: [[rank, x, y, ...], ...]}}
+  x, y    metres from the area's north-west corner, turned so that the city's grid is upright
+  rank    0 for highways and main roads, 1 for local streets, 2 for lanes
+
+Source: Overture Maps, transportation, divisions and addresses themes, read from its public bucket.
 The streets are (c) OpenStreetMap contributors, available under the ODbL.
 
   pip install pyarrow fsspec aiohttp requests shapely numpy pyproj
@@ -24,7 +32,7 @@ The streets are (c) OpenStreetMap contributors, available under the ODbL.
 import json
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 import fsspec
@@ -42,6 +50,7 @@ WEST, SOUTH, EAST, NORTH = -79.66, 43.57, -79.10, 43.87
 STREETS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street']
 MIN_AREA = 3000  # drops traffic islands
 SHORTEST = 150  # metres of street
+SLIVER = 60  # metres; parts of a postal area narrower than this are dropped
 MIN_ROUNDNESS = 0.2  # 4 pi area / perimeter^2; drops the strips between two carriageways
 
 
@@ -72,6 +81,43 @@ def read(theme, kind, columns, where):
 
     with ThreadPoolExecutor(12) as pool:
         return [r for rows in pool.map(one, re.findall(r'<Key>([^<]+)</Key>', listing)) for r in rows]
+
+
+def postal_areas(faces, segments, shapes, upright):
+    addresses = read('addresses', 'address', ['postcode'], lambda r: (r['postcode'] or '').startswith('M'))
+    points = metres([r['geometry'] for r in addresses])
+    codes = np.array([r['postcode'][:3] for r in addresses])
+    faces = np.array(faces)
+    votes = defaultdict(Counter)
+    for point, face in zip(*shapely.STRtree(faces).query(points, predicate='within')):
+        votes[face][codes[point]] += 1
+    known = np.array(sorted(votes))
+    nearest = known[shapely.STRtree(faces[known]).nearest(faces)]
+    owner = np.array([votes[face].most_common(1)[0][0] for face in nearest])
+
+    lanes = np.array([s['class'] == 'service' for s in segments])
+    main = np.array([s['class'] in ('motorway', 'trunk', 'primary', 'secondary', 'tertiary') for s in segments])
+    rank = np.where(lanes, 2, np.where(main, 0, 1))
+    areas = {}
+    for code in sorted(set(owner)):
+        # The small buffer closes hairline gaps between neighbouring blocks.
+        area = shapely.union_all(faces[owner == code].tolist()).buffer(2).buffer(-1)
+        # Shrinking and regrowing drops the long slivers between highway carriageways.
+        area = area.buffer(-SLIVER / 2, join_style='mitre').buffer(SLIVER / 2, join_style='mitre')
+        parts = [p for p in shapely.get_parts(area) if p.area > 0.1 * area.area]
+        area = shapely.MultiPolygon([shapely.Polygon(p.exterior) for p in parts])
+        turn = lambda g: shapely.transform(g, lambda p: p @ upright.T)
+        west, north, _, _ = turn(area).bounds
+        flat = lambda g: np.round(np.asarray(turn(g).coords) - [west, north]).astype(int).ravel().tolist()
+        lines = []
+        for level in (0, 1, 2):
+            inside = shapely.intersection(shapes[(rank == level) & shapely.intersects(shapes, area)], area)
+            merged = shapely.union_all(inside)
+            merged = linemerge(merged) if merged.geom_type == 'MultiLineString' else merged
+            lines += [[level, *flat(line.simplify(4))] for line in shapely.get_parts(merged)
+                      if line.geom_type == 'LineString' and line.length > 15]
+        areas[code] = {'outline': [flat(p.exterior.simplify(5)) for p in area.geoms], 'streets': lines}
+    return areas
 
 
 def metres(wkbs):
@@ -150,15 +196,17 @@ def main(folder):
     print(f'city: {city.area / 1e6:.0f} km2 (Toronto is about 631)')
     segments = read(
         'transportation', 'segment', ['class', 'subclass', 'names'],
-        lambda r: r['class'] in STREETS)
+        lambda r: r['class'] in STREETS or r['subclass'] == 'alley')
 
     shapes = metres([r['geometry'] for r in segments])
     links = np.array([r['subclass'] == 'link' for r in segments])
-    streets = shapes[~links]
+    lanes = np.array([r['subclass'] == 'alley' for r in segments])
+    streets = shapes[~links & ~lanes]
 
     shapely.prepare(city)
-    blocks = [b for b in polygonize(shapely.get_parts(shapely.union_all(streets)))
-              if b.area > MIN_AREA and 4 * np.pi * b.area / b.length ** 2 > MIN_ROUNDNESS and city.contains(b.centroid)]
+    faces = [f for f in polygonize(shapely.get_parts(shapely.union_all(streets))) if city.contains(f.centroid)]
+    blocks = [b for b in faces
+              if b.area > MIN_AREA and 4 * np.pi * b.area / b.length ** 2 > MIN_ROUNDNESS]
     bearings = np.array([bearing(b) for b in blocks])
     counts, edges = np.histogram(bearings, bins=180, range=(-45, 45))
     peak = edges[counts.argmax()] + 0.25
@@ -173,9 +221,9 @@ def main(folder):
     save(f'{folder}/blocks.json', ['x', 'y', 'area', 'aspect', 'turn'], 'blocks', rows)
 
     named = defaultdict(list)
-    for segment, shape in zip(segments, shapes):
+    for segment, shape, lane in zip(segments, shapes, lanes):
         name = 'Ramp' if segment['subclass'] == 'link' else (segment['names'] or {}).get('primary')
-        if name and city.contains(shape):
+        if name and not lane and city.contains(shape):
             named[name].append(shape)
     a = np.radians(grid)
     upright = np.array([[np.cos(a), np.sin(a)], [np.sin(a), -np.cos(a)]])
@@ -186,6 +234,10 @@ def main(folder):
         curved = [s for s in pool.map(simplify, jobs, chunksize=64) if s]
     print(f'{len(curved)} curving streets')
     save(f'{folder}/streets.json', ['name', 'x', 'y', 'bulge, x, y, ...'], 'streets', curved)
+
+    areas = postal_areas(faces, segments, shapes, upright)
+    print(f'{len(areas)} postal areas')
+    save(f'{folder}/postal.json', ['rank', 'x, y, ...'], 'areas', areas)
 
 
 def save(path, columns, key, rows):
