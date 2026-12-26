@@ -260,7 +260,7 @@ const chromeFrag = /* glsl */ `#version 300 es
 
 let seed = new URLSearchParams(window.location.search).get('seed') ?? Random.getRandomSeed();
 
-const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRatio, ...props }) => {
+export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRatio, ...props }) => {
   const pane = new Pane() as any;
   pane.containerElem_.style.zIndex = 1;
 

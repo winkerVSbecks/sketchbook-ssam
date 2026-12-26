@@ -1,10 +1,11 @@
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
+import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
-import { windowFrame } from '../differential-growth/window-frame';
 import { drawScreen, stoneColors } from './screen';
 import type { Opening, Vec2 } from './screen';
+import { addWindowControls, defaultWindow, jaliFrame } from './windows';
 
 // The jali window with a Penrose screen, made with De Bruijn's multigrid: five families of
 // parallel lines are laid over each other and every crossing of two lines becomes a rhombus.
@@ -20,6 +21,7 @@ const saved = {
 const config = {
   /** Set to a seed, such as `saved.light`, to redraw that version. Empty draws a new one. */
   seed: '',
+  window: { ...defaultWindow },
   /** Rhombus edge, as a fraction of the canvas width. */
   edge: 0.05,
   /** Bar thickness and slab depth, in rhombus edges. */
@@ -102,20 +104,28 @@ function rhombi(radius: number): Rhombus[] {
   return found.filter(({ points: [[x, y]] }) => Math.hypot(x, y) < radius + 2);
 }
 
+const pane = new Pane() as any;
+pane.containerElem_.style.zIndex = 1;
+
 export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   if (import.meta.hot) {
-    import.meta.hot.dispose(() => wrap.dispose());
+    import.meta.hot.dispose(() => {
+      pane.dispose();
+      wrap.dispose();
+    });
     import.meta.hot.accept(() => wrap.hotReload());
   }
   import.meta.hot?.on('mcp:export', () => {
     props.exportFrame();
   });
 
+  addWindowControls(pane, config.window, () => props.render());
+
   wrap.render = ({ width, height }: SketchProps) => {
     context.fillStyle = palette.bg.css;
     context.fillRect(0, 0, width, height);
 
-    const frame = windowFrame('arch', width, height);
+    const frame = jaliFrame(config.window, width, height);
     const { x, y, w, h } = frame.bounds;
     const edge = config.edge * width;
     const openings = rhombi(Math.hypot(w, h) / 2 / edge).map(

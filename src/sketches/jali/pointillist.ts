@@ -3,10 +3,12 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { clamp, lerp } from 'canvas-sketch-util/math';
 import PoissonDiskSampling from 'poisson-disk-sampling';
+import { Pane } from 'tweakpane';
 import { lights, mix } from './lights';
 import type { Light, RGB } from './lights';
 import { patterns } from './patterns';
 import type { Vec2 } from './screen';
+import { addWindowControls, defaultWindow, outlinePath, windowOutline } from './windows';
 
 // Light through a jali, pointillist. There is no picture under the dots: the scene is only a
 // function that says how much light of what colour reaches a point. Every dot is one of a few
@@ -32,6 +34,7 @@ const config = {
   version: 'sunset' as keyof typeof versions,
   /** Places the dots. Empty draws a new arrangement of the same scene. */
   seed: '4',
+  window: { ...defaultWindow },
   /** Dot radius, in spacings. Above 0.5 the closest dots touch. */
   radius: 0.56,
 };
@@ -58,7 +61,11 @@ interface Dot {
 }
 
 Random.setSeed(config.seed || Random.getRandomSeed());
-console.log('seed:', Random.getSeed());
+const seed = Random.getSeed();
+console.log('seed:', seed);
+
+const pane = new Pane() as any;
+pane.containerElem_.style.zIndex = 1;
 
 const version = versions[config.version];
 const light: Light = lights[version.light];
@@ -69,22 +76,21 @@ const { pigments, ground, sky, stone, crown, rim, wall, floor, strength, glow, h
 const brightness = ([r, g, b]: RGB) => Math.sqrt(0.23 * r + 0.69 * g + 0.08 * b);
 const add = (a: RGB, b: RGB, k = 1): RGB => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 
-/** The arch, grown outwards by `grow`, as a path in world units. */
-function arch(grow = 0): Path2D {
+/** The opening, in world units. */
+const windowPath = () => {
   const { half, sill, shoulder, apex } = opening;
-  const path = new Path2D();
-  const x = half + grow;
-  const bend = lerp(shoulder, apex, 0.5);
-  path.moveTo(-x, sill - grow);
-  path.lineTo(x, sill - grow);
-  path.lineTo(x, shoulder);
-  path.bezierCurveTo(x, bend, x, bend, 0, apex + grow * 1.2);
-  path.bezierCurveTo(-x, bend, -x, bend, -x, shoulder);
-  path.closePath();
-  return path;
-}
+  const height = apex - sill;
+  // The room's window is squatter than the others', and so is its pointed arch.
+  const pointed = {
+    spring: (shoulder - sill) / height,
+    bend: (lerp(shoulder, apex, 0.5) - sill) / height,
+  };
+  return outlinePath(
+    windowOutline(config.window, half * 2, height, pointed).map(([x, y]): Vec2 => [x, y + sill]),
+  );
+};
 
-/** Rasterise the screen once: red is open, green is anywhere inside the rim, blue is stone within it. */
+/** Rasterise the screen: red is open, green is anywhere inside the rim, blue is stone within it. */
 function pierce(): (x: number, y: number) => [open: number, slab: number, inside: number] {
   const size = 1600;
   const span = 0.8;
@@ -94,11 +100,15 @@ function pierce(): (x: number, y: number) => [open: number, slab: number, inside
   context.scale(size / span, size / span);
   context.translate(span / 2, 0.08);
 
-  context.fillStyle = '#0f0';
-  context.fill(arch(opening.rim));
+  const path = windowPath();
+  // Half of the stroke falls outside the opening: that is the rim.
+  context.strokeStyle = '#0f0';
+  context.lineWidth = opening.rim * 2;
+  context.lineJoin = 'miter';
+  context.stroke(path);
   context.fillStyle = '#ff0';
-  context.fill(arch());
-  context.clip(arch());
+  context.fill(path);
+  context.clip(path);
   const height = opening.apex - opening.sill;
   context.translate(0, opening.sill + height / 2);
   const { bars, solids, thickness } = patterns[version.pattern](opening.half * 2, height);
@@ -128,7 +138,7 @@ function pierce(): (x: number, y: number) => [open: number, slab: number, inside
     return [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
   };
 }
-const screenAt = pierce();
+let screenAt = pierce();
 /** Thickness of the stone, in world units. */
 const SLAB = 0.022;
 
@@ -311,16 +321,28 @@ function choosePigments(dots: Dot[], width: number): number[] {
 
 export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) => {
   if (import.meta.hot) {
-    import.meta.hot.dispose(() => wrap.dispose());
+    import.meta.hot.dispose(() => {
+      pane.dispose();
+      wrap.dispose();
+    });
     import.meta.hot.accept(() => wrap.hotReload());
   }
   import.meta.hot?.on('mcp:export', () => {
     props.exportFrame();
   });
 
-  const dots = placeDots(width, height);
-  const chosen = choosePigments(dots, width);
+  let dots = placeDots(width, height);
+  let chosen = choosePigments(dots, width);
   console.log('dots:', dots.length);
+
+  addWindowControls(pane, config.window, () => {
+    // From the seed again, so a window looks the same however you got to it.
+    Random.setSeed(seed);
+    screenAt = pierce();
+    dots = placeDots(width, height);
+    chosen = choosePigments(dots, width);
+    props.render();
+  });
 
   wrap.render = ({ width, height }: SketchProps) => {
     context.fillStyle = ground.css;

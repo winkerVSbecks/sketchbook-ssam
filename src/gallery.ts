@@ -12,7 +12,11 @@ const allSketches = Object.entries(sources)
 
 const allSketchSet = new Set(allSketches);
 
+/** A standalone page rather than a sketch, listed by its path from the root: `/found-compositions/`. */
+const isPage = (entry: string) => entry.startsWith('/') && !entry.startsWith('/sketches/');
+
 function expandEntry(entry: string): string[] {
+  if (isPage(entry)) return [entry];
   if (allSketchSet.has(entry)) return [entry];
   const prefix = entry.endsWith('/') ? entry : `${entry}/`;
   return allSketches.filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes('/'));
@@ -24,7 +28,8 @@ const sketches = explicitList
       new Set(
         explicitList
           .split(',')
-          .map((s) => s.trim().replace(/^\/+|\.ts$/g, ''))
+          .map((s) => s.trim())
+          .map((s) => (isPage(s) ? s : s.replace(/^\/+|\.ts$/g, '')))
           .filter(Boolean)
           .flatMap(expandEntry),
       ),
@@ -40,14 +45,15 @@ for (const path of sketches) {
 
   const iframe = document.createElement('iframe');
   iframe.loading = 'lazy';
-  iframe.src = `/?sketch=${encodeURIComponent(path)}&gallery=1`;
+  const url = isPage(path) ? path : `/?sketch=${encodeURIComponent(path)}`;
+  iframe.src = isPage(path) ? url : `${url}&gallery=1`;
 
   const label = document.createElement('div');
   label.className = 'label';
   const link = document.createElement('a');
-  link.href = `/?sketch=${encodeURIComponent(path)}`;
+  link.href = url;
   link.target = '_blank';
-  link.textContent = path.replace(/^sketches\//, '');
+  link.textContent = path.replace(/^sketches\/|^\/|\/$/g, '');
   label.appendChild(link);
 
   cell.append(iframe, label);

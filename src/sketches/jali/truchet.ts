@@ -3,15 +3,18 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import { generateColorRamp, colorToCSS } from 'rampensau';
 import Random from 'canvas-sketch-util/random';
 import { formatHex } from 'culori';
+import { Pane } from 'tweakpane';
 import { drawPath } from '@daeinc/draw';
 import { clrs } from '../../colors/clrs';
 import { palettes as autoAlbers } from '../../colors/auto-albers';
 import { palettes as mindfulPalettes } from '../../colors/mindful-palettes';
+import { addWindowControls, defaultWindow, outlinePath, windowOutline } from './windows';
 
 const config = {
   resolution: 32,
   scale: 1,
   offset: 50,
+  window: { ...defaultWindow },
 };
 
 const colors = Random.shuffle(
@@ -76,11 +79,25 @@ const tiles = [
   },
 ];
 
-export const sketch = async ({ wrap, context, canvas }: SketchProps) => {
+/** Picked once, so changing the window keeps the pattern. */
+const picks = Array.from({ length: config.resolution ** 2 }, () => Random.pick(tiles));
+
+const pane = new Pane() as any;
+pane.containerElem_.style.zIndex = 1;
+
+export const sketch = async ({ wrap, context, ...props }: SketchProps) => {
   if (import.meta.hot) {
-    import.meta.hot.dispose(() => wrap.dispose());
+    import.meta.hot.dispose(() => {
+      pane.dispose();
+      wrap.dispose();
+    });
     import.meta.hot.accept(() => wrap.hotReload());
   }
+
+  import.meta.hot?.on('mcp:export', () => {
+    props.exportFrame();
+  });
+  addWindowControls(pane, config.window, () => props.render());
 
   wrap.render = ({ width, height }: SketchProps) => {
     context.fillStyle = bg;
@@ -91,72 +108,55 @@ export const sketch = async ({ wrap, context, canvas }: SketchProps) => {
     const w = width / config.resolution;
     const h = height / config.resolution;
 
-    const y1 = height * 0.35;
-    const y2 = height * 0.9;
-    const y3 = height * 0.1;
+    const [windowWidth, windowHeight] = [width * 0.5, height * 0.8];
+    const outline = windowOutline(config.window, windowWidth, windowHeight).map(
+      ([x, y]): [number, number] => [width / 2 + x, height * 0.9 - y],
+    );
+    const opening = outlinePath(outline);
 
-    const x1 = width * 0.25;
-    const x2 = width * 0.75;
-    const x3 = width * 0.5;
-
+    context.save();
     context.translate(width / 2, height / 2);
     context.scale(config.scale, config.scale);
     context.translate(-width / 2, -height / 2);
     context.translate(-config.offset / 2, 0);
 
-    // Jali shell (arch style window)
-    context.fillStyle = outside; //colors[3]!;
+    // The depth: the opening's silhouette slid right a pixel at a time
+    context.fillStyle = frameSide;
+    context.strokeStyle = frameSide;
+    for (let d = config.offset; d >= 0; d--) {
+      context.save();
+      context.translate(d, 0);
+      context.fill(opening);
+      context.stroke(opening);
+      context.restore();
+    }
+
+    // Jali shell (the window)
+    context.fillStyle = outside;
     context.save();
-    context.beginPath();
-    context.moveTo(x1, y2);
-    context.lineTo(x2, y2);
-    context.lineTo(x2, y1);
-    context.bezierCurveTo(x2, y1 * 0.8, x2, y1 * 0.8, x3, y3);
-    context.bezierCurveTo(x1, y1 * 0.8, x1, y1 * 0.8, x1, y1);
-    context.closePath();
-    context.fill();
-    context.clip();
+    context.fill(opening);
+    context.clip(opening);
 
     // Jali itself
-    context.strokeStyle = jali; //colors[1]!;
-    for (let x = 0; x < width; x += w) {
-      for (let y = 0; y < height; y += h) {
-        const tile = Random.pick(tiles);
+    context.strokeStyle = jali;
+    for (let col = 0; col < config.resolution; col++) {
+      for (let row = 0; row < config.resolution; row++) {
+        const tile = picks[col * config.resolution + row];
         context.beginPath();
-        drawPath(context, tile(x, y, w, h));
+        drawPath(context, tile(col * w, row * h, w, h));
         context.stroke();
       }
     }
 
     context.restore();
 
-    context.strokeStyle = frame; //colors[0]!;
+    // The front edge: from the point down the left side and along the foot
+    context.strokeStyle = frame;
     context.beginPath();
-    context.moveTo(x3, y3);
-    context.bezierCurveTo(x1, y1 * 0.8, x1, y1 * 0.8, x1, y1);
-    context.lineTo(x1, y2);
-    context.lineTo(x2, y2);
+    outline.slice((outline.length - 1) / 2).forEach(([x, y]) => context.lineTo(x, y));
+    context.lineTo(...outline[0]);
     context.stroke();
-
-    context.fillStyle = frameSide; //colors[2]!;
-    context.strokeStyle = frameSide; //colors[2]!;
-    context.beginPath();
-    context.moveTo(x2, y2);
-    context.lineTo(x2, y1);
-    context.bezierCurveTo(x2, y1 * 0.8, x2, y1 * 0.8, x3, y3);
-    context.lineTo(x3 + config.offset * 1.25, y3);
-    context.bezierCurveTo(
-      x2 + config.offset,
-      y1 * 0.8,
-      x2 + config.offset,
-      y1 * 0.8,
-      x2 + config.offset,
-      y1
-    );
-    context.lineTo(x2 + config.offset, y2);
-    context.lineTo(x2, y2);
-    context.fill();
-    context.stroke();
+    context.restore();
   };
 };
 
