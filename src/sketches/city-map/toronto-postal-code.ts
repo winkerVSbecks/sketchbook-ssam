@@ -27,6 +27,8 @@ const config = {
   seed: '',
   /** A postal area such as 'M5V'. Empty picks one at random. */
   code: '',
+  /** Fill the blocks with generated strokes. Off, only the real streets are drawn. */
+  fill: true,
   /** Cells across the grid, and cells of ground outside it. */
   cells: 24,
   margin: 1,
@@ -119,7 +121,10 @@ packing.fill();
 
 const inkOf = ({ kind }: Stroke) =>
   kind === 'street' ? Random.pick([inks[0], inks[0], inks[1]]) : Random.pick(inks);
-const strokes = packing.strokes.map((stroke) => ({ ...stroke, ink: inkOf(stroke) }));
+// The filling is always worked out, so that a seed's streets keep their colours without it.
+const strokes = packing.strokes
+  .map((stroke) => ({ ...stroke, ink: inkOf(stroke) }))
+  .filter(({ kind }) => config.fill || kind === 'street');
 
 export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   if (import.meta.hot) {
