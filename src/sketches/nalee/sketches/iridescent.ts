@@ -29,20 +29,20 @@ const config = {
   /** Horizontal lean per vertical step. */
   shear: 0.2,
   /** Pipe thickness as a fraction of the grid pitch. Much past 0.7 the inside
-   * of a leaning bend closes to a point, and the fill streaks out from it. */
-  thickness: 0.7,
+   * of a leaning bend closes to a point; a high `wander` then streaks from it. */
+  thickness: 0.9,
   /** Difference in value between the two sides of a pipe. */
-  across: 1.1,
+  across: 1.04,
   /** How much the value wanders along the outline. */
-  wander: 2,
+  wander: 0.2,
   /** Length of that wander; higher = more, shorter bands. */
   frequency: 0.26,
   /** Phase step between red, green and blue. 0 = greyscale. */
-  split: 0.08,
-  contrast: 0.85,
-  grain: 0.04,
+  split: 0.14,
+  contrast: 1,
+  grain: 0.08,
   /** Whole palette cycles per loop. */
-  drift: 0,
+  drift: -2,
 };
 
 /** Solve steps per frame. The first guess is close, so few are needed. */
