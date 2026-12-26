@@ -13,6 +13,8 @@ export type Band = { width: number; steps: Step[] };
 const DETAIL = 2;
 /** Units between the steps of a band. */
 export const STRIDE = 0.5;
+/** Shortest piece of street worth laying, in units. */
+const SHORTEST_STREET = 6;
 
 export type BandOptions = {
   size: number;
@@ -20,13 +22,36 @@ export type BandOptions = {
   gap: number;
   /** Ground outside the frame. */
   margin: number;
+  /** Areas to stay inside. Without any, the whole frame is free. */
+  outline?: Vec2[][];
   /** The wind at a place and an hour, in units an hour. */
   wind: (at: Vec2, hour: number) => Vec2;
 };
 
-export function createBands({ size, gap, margin, wind }: BandOptions) {
+/** Marks every raster cell outside the areas as taken. */
+function maskOutside(taken: Uint8Array, side: number, outline: Vec2[][]) {
+  for (let row = 0; row < side; row++) {
+    const y = (row + 0.5) / DETAIL;
+    const crossings = outline
+      .flatMap((ring) =>
+        ring.flatMap(([ax, ay], i) => {
+          const [bx, by] = ring[(i + 1) % ring.length];
+          return ay > y === by > y ? [] : [ax + ((y - ay) / (by - ay)) * (bx - ax)];
+        }),
+      )
+      .sort((a, b) => a - b)
+      .map((x) => Math.min(side, Math.max(0, Math.round(x * DETAIL))));
+    const edges = [0, ...crossings, side];
+    for (let i = 0; i < edges.length; i += 2) {
+      taken.fill(1, row * side + edges[i], row * side + edges[i + 1]);
+    }
+  }
+}
+
+export function createBands({ size, gap, margin, wind, outline }: BandOptions) {
   const side = Math.ceil(size * DETAIL);
   const taken = new Uint8Array(side * side);
+  if (outline) maskOutside(taken, side, outline);
 
   const isFree = (x: number, y: number) => {
     if (x < margin || y < margin || x > size - margin || y > size - margin) return false;
@@ -92,13 +117,54 @@ export function createBands({ size, gap, margin, wind }: BandOptions) {
     }
   }
 
-  return { grow, lay };
+  /** Lays bands along a street, broken wherever something, or the street itself, is in the way. */
+  function layStreet(points: Vec2[], width: number, shortest: number): Band[] {
+    const bands: Band[] = [];
+    // The latest steps are too close to the end of the street for it to steer clear of them.
+    const recent = Math.ceil(((width + gap) * 1.6) / STRIDE);
+    const enough = Math.max(shortest, (width + gap) / 2) / STRIDE;
+    let steps: Step[] = [];
+    let done = 0;
+    const layUpTo = (end: number) => {
+      if (steps.length < enough || end <= done) return;
+      lay({ width, steps: steps.slice(done, end) });
+      done = end;
+    };
+    const finish = () => {
+      layUpTo(steps.length);
+      if (steps.length >= enough) bands.push({ width, steps });
+      steps = [];
+      done = 0;
+    };
+    points.slice(1).forEach(([bx, by], i) => {
+      const [ax, ay] = points[i];
+      const count = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / STRIDE));
+      const angle = Math.atan2(by - ay, bx - ax);
+      for (let j = 0; j < count; j++) {
+        const at: Vec2 = [ax + ((bx - ax) * j) / count, ay + ((by - ay) * j) / count];
+        const step: Step = { at, angle, hour: 0 };
+        const starts = steps.length > 0 || hasRoom(step, width / 2, -gap);
+        if (starts && hasRoom(step, width / 2, gap)) {
+          steps.push(step);
+          layUpTo(steps.length - recent);
+        } else if (steps.length) finish();
+      }
+    });
+    finish();
+    return bands;
+  }
+
+  return { grow, lay, layStreet };
 }
 
 /** The bands that start on one grid: its spacing in units, and the widths to pick from. */
 export type Pass = { spacing: number; widths: number[] };
 
+export type Street = { points: Vec2[]; width: number };
+
 export type FillOptions = BandOptions & {
+  /** Laid before any band sets off, in this order. */
+  streets?: Street[];
   /** Coarse grids first. A finer one fills the ground that is left. */
   passes: Pass[];
   /** Shortest band to lay, in units. Each grid is gone over once for every length. */
@@ -109,17 +175,19 @@ export type FillOptions = BandOptions & {
 };
 
 /** Starts a band at every point of each grid that has room for one. The rest is up to the wind. */
-export function fillWithBands({ passes, lengths, startHour, hours, ...options }: FillOptions) {
+export function fillWithBands(fill: FillOptions) {
+  const { passes, lengths, startHour, hours, streets = [], ...options } = fill;
   const { size, margin } = options;
-  const { grow, lay } = createBands(options);
+  const { grow, lay, layStreet } = createBands(options);
+  const paved = streets.flatMap(({ points, width }) => layStreet(points, width, SHORTEST_STREET));
   const laid: Band[] = [];
   for (const { spacing, widths } of passes) {
     const count = Math.round((size - margin * 2) / spacing);
     const place = (i: number) => margin + (i + 0.5) * spacing;
-    const points = Array.from(
-      { length: count * count },
-      (_, i): Vec2 => [place(i % count), place(Math.floor(i / count))],
-    );
+    const points = Array.from({ length: count * count }, (_, i): Vec2 => [
+      place(i % count),
+      place(Math.floor(i / count)),
+    ]);
     let waiting = (Random.shuffle(points) as Vec2[]).map((from) => ({
       from,
       width: Random.pick(widths) as number,
@@ -136,5 +204,5 @@ export function fillWithBands({ passes, lengths, startHour, hours, ...options }:
       });
     }
   }
-  return laid;
+  return { streets: paved, bands: laid };
 }

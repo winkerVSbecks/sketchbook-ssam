@@ -9,14 +9,22 @@ const HOUR = 3600;
 
 export const dates = Object.keys(days).sort().reverse();
 
-/**
- * The wind on one day as canvas units an hour, at true scale: `metres` is how much of the city one
- * unit covers, and the middle of the canvas is the middle of the city.
- */
-export function createWind(date: string, size: number, metres: number) {
+export type View = {
+  size: number;
+  /** Metres of the city that one unit covers. */
+  metres: number;
+  /** What the middle of the canvas shows, in metres across and down from the middle of the city. */
+  middle?: Vec2;
+  /** Degrees anticlockwise from north of the direction that is up. */
+  turn?: number;
+};
+
+/** The wind on one day as canvas units an hour, at the scale of the view. */
+export function createWind(date: string, { size, metres, middle: [mx, my] = [0, 0], turn = 0 }: View) {
   const hours = days[date];
   const { step, count } = wind;
-  const middle = (count - 1) / 2;
+  const centre = (count - 1) / 2;
+  const [cos, sin] = [Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180)];
   const scale = HOUR / 10 / metres;
   const clamp = (value: number, max: number) => Math.min(max, Math.max(0, value));
 
@@ -33,11 +41,13 @@ export function createWind(date: string, size: number, metres: number) {
   }
 
   return ([x, y]: Vec2, hour: number): Vec2 => {
-    const column = clamp(((x - size / 2) * metres) / step + middle, count - 1);
-    const row = clamp(((y - size / 2) * metres) / step + middle, count - 1);
+    const [across, down] = [(x - size / 2) * metres + mx, (y - size / 2) * metres + my];
+    const column = clamp((across * cos + down * sin) / step + centre, count - 1);
+    const row = clamp((down * cos - across * sin) / step + centre, count - 1);
     const h = Math.min(hours.length - 2, Math.floor(hour));
     const t = Math.min(1, hour - h);
     const [now, next] = [sample(hours[h], column, row), sample(hours[h + 1], column, row)];
-    return [0, 1].map((i) => (now[i] * (1 - t) + next[i] * t) * scale) as Vec2;
+    const [east, south] = [0, 1].map((i) => (now[i] * (1 - t) + next[i] * t) * scale);
+    return [east * cos - south * sin, south * cos + east * sin];
   };
 }

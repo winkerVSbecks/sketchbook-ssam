@@ -72,12 +72,12 @@ function compose() {
     size: SIZE,
     gap: config.gap,
     margin: config.margin,
-    wind: createWind(config.date, SIZE, (config.span * 1000) / SIZE),
+    wind: createWind(config.date, { size: SIZE, metres: (config.span * 1000) / SIZE }),
     passes: weights[config.weight].map((widths, i): Pass => ({ spacing: coarsest / 2 ** i, widths })),
     lengths: LENGTHS,
     startHour: config.startHour,
     hours: config.hours,
-  }).map((band) => ({ ...band, ink: pickInk() }));
+  }).bands.map((band) => ({ ...band, ink: pickInk() }));
 
   console.log('seed:', config.seed, `${bands.length} bands`);
   return { ground: palette.bg.css, bands };

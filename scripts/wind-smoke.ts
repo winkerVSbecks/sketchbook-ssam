@@ -1,30 +1,46 @@
 #!/usr/bin/env tsx
-// Checks that no band in src/sketches/wind covers any of another's ground.
+// Checks that no band or street in src/sketches/wind covers any of another's ground.
 import assert from 'node:assert/strict';
 import Random from 'canvas-sketch-util/random';
 import { STRIDE, fillWithBands } from '../src/sketches/wind/bands';
+import city from '../src/sketches/wind/streets.json';
 import { createWind, dates } from '../src/sketches/wind/field';
 
 const SIZE = 1080;
 const CELL = 12;
 
-for (const [i, date] of dates.entries()) {
+// Every day without the city, then one with its streets, close up.
+const METRES = [...dates.map(() => 46_000 / SIZE), 12];
+const cases = [...dates, dates[0]].map((date, i) => ({ date, streets: i === dates.length }));
+
+for (const [i, { date, streets }] of cases.entries()) {
   Random.setSeed(String(i));
-  const bands = fillWithBands({
+  const laid = fillWithBands({
     size: SIZE,
     gap: 2,
     margin: 45,
-    wind: createWind(date, SIZE, 46_000 / SIZE),
+    wind: createWind(date, { size: SIZE, metres: METRES[i], turn: streets ? city.turn : 0 }),
+    streets: streets
+      ? city.streets.map(([rank, ...flat]) => ({
+          width: rank === 0 ? 6 : 4.5,
+          points: Array.from({ length: flat.length / 2 }, (_, p) => [
+            SIZE / 2 + flat[p * 2] / METRES[i],
+            SIZE / 2 + flat[p * 2 + 1] / METRES[i],
+          ]),
+        }))
+      : [],
     passes: [
       { spacing: 90, widths: [22, 9] },
       { spacing: 22.5, widths: [7, 3] },
       { spacing: 11.25, widths: [2, 1.4] },
     ],
     lengths: [200, 40, 14],
-    startHour: i * 3,
+    startHour: streets ? 0 : i * 3,
     hours: 8,
   });
-  assert(bands.length > 300, `${date}: only ${bands.length} bands`);
+  const bands = [...laid.streets, ...laid.bands];
+  assert.equal(laid.streets.length > 100, streets, `${date}: ${laid.streets.length} streets`);
+  assert(laid.bands.length > 300, `${date}: only ${laid.bands.length} bands`);
 
   const near = new Map<number, { band: number; step: (typeof bands)[0]['steps'][0] }[]>();
   const key = (x: number, y: number) => Math.floor(x / CELL) * 1000 + Math.floor(y / CELL);
@@ -57,5 +73,7 @@ for (const [i, date] of dates.entries()) {
     }),
   );
   assert.equal(overlaps, 0, `${date}: bands overlap`);
-  console.log(`ok ${date}: ${bands.length} bands, none touching`);
+  console.log(
+    `ok ${date}: ${laid.bands.length} bands, ${laid.streets.length} pieces of street, none touching`,
+  );
 }
