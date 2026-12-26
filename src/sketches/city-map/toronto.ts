@@ -33,6 +33,8 @@ const config = {
   largest: 0.2,
   /** Street width, as a fraction of the canvas width. */
   street: 0.008,
+  /** Blocks that would come out narrower than this many streets are left out. */
+  narrowest: 2.5,
   hues: 3,
   /** How an off-grid block shows its direction: 'flat' colour, or 'cut' in two along it. */
   style: 'cut' as 'flat' | 'cut',
@@ -84,6 +86,12 @@ function isMixed(candidate: Block[]): boolean {
 let neighbours = neighbourhood();
 while (!isMixed(neighbours)) neighbours = neighbourhood();
 
+const total = neighbours.reduce((sum, { area }) => sum + area, 0);
+neighbours = neighbours.filter(({ area, aspect }) => {
+  const width = Math.sqrt((area / total) * aspect);
+  return Math.min(width, width / aspect) > config.narrowest * config.street;
+});
+
 console.log('seed:', seed);
 
 export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) => {
@@ -98,7 +106,12 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
   // Half a street larger all round, so the outermost streets fall off the canvas.
   const street = config.street * width;
   const bounds = { x: -street / 2, y: -street / 2, w: width + street, h: height + street };
-  const tiles = slice(neighbours, bounds, config.steps);
+  const tiles = slice(neighbours, bounds, config.steps).map(({ x, y, w, h }) => ({
+    x: x + street / 2,
+    y: y + street / 2,
+    w: w - street,
+    h: h - street,
+  }));
 
   /** Repaints the part of a tile below a line through its centre, turned as the block is. */
   function cut({ x, y, w, h }: Rect, turn: number, color: string) {
@@ -116,20 +129,17 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
   }
 
   wrap.render = ({ width, height }: SketchProps) => {
-    context.fillStyle = palette.bg.css;
+    // The streets are what shows between the blocks.
+    context.fillStyle = palette.tiers.high[0].css;
     context.fillRect(0, 0, width, height);
 
-    context.strokeStyle = palette.tiers.high[0].css;
-    context.lineWidth = street;
     tiles.forEach((tile, i) => {
-      if (!offGrid(neighbours[i])) return;
-      const tones = tonesOf(neighbours[i]);
-      const { x, y, w, h } = tile;
-      context.fillStyle = tones[0];
-      context.fillRect(x, y, w, h);
-      if (config.style === 'cut') cut(tile, neighbours[i].turn, tones[1]);
+      const block = neighbours[i];
+      const [tone, cutTone] = offGrid(block) ? tonesOf(block) : [palette.bg.css];
+      context.fillStyle = tone;
+      context.fillRect(tile.x, tile.y, tile.w, tile.h);
+      if (cutTone && config.style === 'cut') cut(tile, block.turn, cutTone);
     });
-    tiles.forEach(({ x, y, w, h }) => context.strokeRect(x, y, w, h));
   };
 };
 
