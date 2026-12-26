@@ -12,6 +12,10 @@ import city from './postal.json';
 // Shorter strokes then fill the blocks, taking their direction from the street beside them.
 // A ring marks a street that ends without meeting another.
 //
+// References:
+//   - Lu Xinjian, City DNA: https://mymodernmet.com/abstract-paintings-city-dna-lu-xinjian
+//   - Kazuo Nakamura
+//
 // Streets © OpenStreetMap contributors (ODbL), via Overture Maps. See scripts/toronto-streets.py,
 // which also explains how the areas were worked out; their edges are approximate.
 
