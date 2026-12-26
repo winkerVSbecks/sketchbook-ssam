@@ -11,7 +11,7 @@ import type { Rect } from './slicing';
 // city follows one grid, so blocks on the grid stay bare ground and only those that turn away
 // from it are coloured, by the direction they turn, and cut in two along that direction.
 //
-// Streets © OpenStreetMap contributors (ODbL), via Overture Maps. See scripts/toronto-blocks.py.
+// Streets © OpenStreetMap contributors (ODbL), via Overture Maps. See scripts/toronto-streets.py.
 
 /** Seeds of the versions worth keeping. */
 const saved = {
