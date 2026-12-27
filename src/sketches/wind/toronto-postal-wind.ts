@@ -34,7 +34,7 @@ type Inks = 'black and white' | 'colour';
 const full = {
   apart: 8,
   windGap: 4,
-  blockGap: 1.8,
+  blockGap: 3.7,
   shortest: 60,
   dash: 18,
   dashGap: 5,
@@ -44,18 +44,26 @@ const sparser = {
   ...full,
   apart: 14,
   windGap: 9,
-  blockGap: 7,
+  blockGap: 8.9,
   shortest: 120,
   dash: 20,
   dashGap: 6,
   width: 1.8,
 };
-const sparse = { ...sparser, apart: 26, windGap: 17, blockGap: 14, dash: 24, dashGap: 7, width: 2 };
+const sparse = {
+  ...sparser,
+  apart: 26,
+  windGap: 17,
+  blockGap: 15.9,
+  dash: 24,
+  dashGap: 7,
+  width: 2,
+};
 const sparsest = {
   ...sparser,
   apart: 44,
   windGap: 28,
-  blockGap: 28,
+  blockGap: 29.9,
   dash: 28,
   dashGap: 8,
   width: 2.4,
@@ -66,7 +74,8 @@ const plain = {
   ...sparser,
   inks: 'black and white',
   fill: 'wind',
-  thin: 0.5,
+  stroke: 7.6,
+  blockStroke: 1.9,
   chop: false,
   gridLine: 0.5,
 } as const;
@@ -76,7 +85,9 @@ const coloured = {
   ground: '',
   fill: 'wind',
   dashGap: 0,
-  thin: 1,
+  stroke: 3.8,
+  blockStroke: 3.8,
+  blockGap: 1.8,
   chop: true,
   gridLine: 1.2,
 } as const;
@@ -116,7 +127,7 @@ const config = {
   clear: 2.5,
   gridLine: 0.5,
   /** Width of the city's strokes, and the gap between them. */
-  stroke: 3.8,
+  stroke: 7.6,
   gap: 1.8,
   /** Widest line of wind, and in colour its contrast against the ground as a WCAG ratio. */
   width: 1.8,
@@ -125,7 +136,7 @@ const config = {
   apart: 14,
   windGap: 9,
   /** The same gap for the lines between the streets. */
-  blockGap: 7,
+  blockGap: 8.9,
   /** Shortest line of wind outside the area. */
   shortest: 120,
   /** Clear ground between the city and the wind. */
@@ -137,8 +148,8 @@ const config = {
   /** Length of a dash of wind and of the gap after it. A gap of 0 leaves the lines whole. */
   dash: 20,
   dashGap: 6,
-  /** Width of the strokes between the streets, as a share of the streets' own. */
-  thin: 0.5,
+  /** Width of the strokes that follow the wind between the streets. */
+  blockStroke: 1.9,
   /** Cut the strokes that follow the wind into shorter ones. */
   chop: false,
 };
@@ -256,7 +267,7 @@ function compose() {
 
   const strokes = packing.strokes.map(({ points, kind }) => ({
     points,
-    width: kind === 'street' ? config.stroke : config.stroke * config.thin,
+    width: config.stroke,
     ink: Random.pick(kind === 'street' ? [inks[0], inks[0], inks[1]] : inks) as string,
   }));
   if (config.fill === 'wind') {
@@ -286,14 +297,16 @@ function compose() {
       passes: [2, 4, 8, 16]
         .map((parts) => cell / parts)
         .filter((spacing) => spacing > config.blockGap / 3)
-        .map((spacing) => ({ spacing, widths: [config.stroke] })),
+        .map((spacing) => ({ spacing, widths: [config.blockStroke] })),
     });
     bands
-      .flatMap((band) => (config.chop ? chop(band, pitch) : [pointsOf(band)]))
+      .flatMap((band) =>
+        config.chop ? chop(band, config.blockStroke + config.gap) : [pointsOf(band)],
+      )
       .forEach((points) =>
         strokes.push({
           points,
-          width: config.stroke * config.thin,
+          width: config.blockStroke,
           ink: Random.pick(inks) as string,
         }),
       );
@@ -384,7 +397,9 @@ function createPanel(compose: () => string, onDraw: () => void) {
   strokes
     .addBinding(config, 'stroke', { min: 2, max: 16, step: 0.1, label: 'width' })
     .on('change', onCompose);
-  strokes.addBinding(config, 'thin', { min: 0.2, max: 1, step: 0.05 }).on('change', onCompose);
+  strokes
+    .addBinding(config, 'blockStroke', { min: 0.5, max: 16, step: 0.1, label: 'fill width' })
+    .on('change', onCompose);
   strokes
     .addBinding(config, 'blockGap', { min: 0.5, max: 40, step: 0.1, label: 'fill gap' })
     .on('change', onCompose);
