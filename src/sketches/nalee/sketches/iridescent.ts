@@ -21,13 +21,31 @@ import type { DomainToWorld, Walker } from '..';
 // circle, so each step replaces a pixel with the average round the largest
 // circle that fits in the pipe. The colour pass maps the result to the canvas.
 
-const config = {
+type Format = 'square' | 'reel';
+
+interface FormatSettings {
+  dimensions: [number, number];
   /** Grid steps; one more node than this each way. Low = chunky. */
-  resolution: [4, 5],
+  resolution: [number, number];
+  /** Horizontal lean per vertical step. Taller grids lean further overall. */
+  shear: number;
+}
+
+const FORMATS: Record<Format, FormatSettings> = {
+  square: { dimensions: [1080, 1080], resolution: [4, 5], shear: 0.2 },
+  reel: { dimensions: [1080, 1920], resolution: [5, 10], shear: 0.1 },
+};
+
+const query = new URLSearchParams(window.location.search);
+/** The panel switches it live; `?format=reel` opens in it. */
+const initialFormat: Format = query.get('format') === 'reel' ? 'reel' : 'square';
+
+const config = {
+  format: initialFormat,
+  resolution: FORMATS[initialFormat].resolution,
   walkerCount: 3,
   padding: 0.09,
-  /** Horizontal lean per vertical step. */
-  shear: 0.2,
+  shear: FORMATS[initialFormat].shear,
   /** Pipe thickness as a fraction of the grid pitch. Much past 0.7 the inside
    * of a leaning bend closes to a point; a high `wander` then streaks from it. */
   thickness: 0.9,
@@ -243,9 +261,10 @@ const colorFrag = /* glsl */ `#version 300 es
   }
 `;
 
-let seed = new URLSearchParams(window.location.search).get('seed') ?? Random.getRandomSeed();
+let seed = query.get('seed') ?? Random.getRandomSeed();
 
-export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRatio, ...props }) => {
+export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, pixelRatio, ...props }) => {
+  let { width, height } = props;
   const pane = new Pane() as any;
   pane.containerElem_.style.zIndex = 1;
 
@@ -289,7 +308,11 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRat
   });
   const fieldMesh = new Mesh(gl, { geometry, program: fieldProgram });
 
-  const solveSize = [Math.round(width * SOLVE_SCALE), Math.round(height * SOLVE_SCALE)];
+  const getSolveSize = (): [number, number] => [
+    Math.round(width * SOLVE_SCALE),
+    Math.round(height * SOLVE_SCALE),
+  ];
+  const solveSize = getSolveSize();
   let [previous, next] = Array.from(
     { length: 2 },
     () =>
@@ -362,6 +385,27 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRat
     renderer.render({ scene: fieldMesh, target: fieldTarget });
   }
 
+  function updateFormat(): void {
+    const { dimensions, resolution, shear } = FORMATS[config.format];
+    [width, height] = dimensions;
+    config.resolution = resolution;
+    config.shear = shear;
+
+    const solveSize = getSolveSize();
+    renderer.setSize(width, height);
+    fieldTarget.setSize(width * pixelRatio, height * pixelRatio);
+    previous.setSize(...solveSize);
+    next.setSize(...solveSize);
+    solveProgram.uniforms.uSize.value = solveSize;
+    colorProgram.uniforms.uSize.value = [width * pixelRatio, height * pixelRatio];
+    updateLayout();
+    pane.refresh();
+
+    // Exports take their size from ssam; the event has it fit the new shape to the page.
+    props.update({ dimensions });
+    window.dispatchEvent(new Event('resize'));
+  }
+
   // Starts from scratch every frame, so an export matches what plays.
   function solve(phase: number): void {
     solveProgram.uniforms.uPhase.value = phase;
@@ -376,6 +420,9 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRat
     }
   }
 
+  pane
+    .addBinding(config, 'format', { options: { square: 'square', reel: 'reel' } })
+    .on('change', updateFormat);
   pane
     .addBinding(config, 'thickness', { min: 0.5, max: 0.96, step: 0.01 })
     .on('change', updateLayout);
@@ -409,7 +456,7 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, canvas, width, height, pixelRat
 
 export const settings: SketchSettings = {
   mode: 'webgl2',
-  dimensions: [1080, 1080],
+  dimensions: FORMATS[initialFormat].dimensions,
   pixelRatio: window.devicePixelRatio,
   animate: true,
   duration: 12000,
