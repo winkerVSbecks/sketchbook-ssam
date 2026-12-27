@@ -68,10 +68,10 @@ const saved = {
 } as const;
 
 const config = {
-  /** Empty opens on a new one. */
-  seed: '',
+  /** Opens on the saved 'M9A, on white'. Empty opens on a new one. */
+  seed: '47',
   /** A postal area such as 'M5V'. Empty lets the seed decide. */
-  code: '',
+  code: 'M9A',
   date: '2026-01-06',
   /** What fills the blocks: strokes 'packed' beside the streets, or strokes along the 'wind'. */
   fill: 'wind' as Fill,
@@ -91,7 +91,8 @@ const config = {
   windGap: 4,
   /** Clear ground between the city and the wind. */
   moat: 6,
-  ground: '' as Ground | '',
+  /** Empty lets the seed decide. */
+  ground: 'light' as Ground | '',
   /** Colours from the seed, or only black and white. */
   inks: 'black and white' as Inks,
   /** Length of a dash of wind and of the gap after it. A gap of 0 leaves the lines whole. */
