@@ -63,9 +63,8 @@ const sparsest = {
 
 /** In two flat colours, weight and dashes tell the streets, the blocks and the wind apart. */
 const plain = {
-  ...full,
+  ...sparser,
   inks: 'black and white',
-  ground: 'light',
   fill: 'wind',
   thin: 0.5,
   chop: false,
@@ -82,23 +81,25 @@ const coloured = {
   gridLine: 1.2,
 } as const;
 
-const M9A = { seed: '47', code: 'M9A', date: '2026-01-06' };
-const M4K = { seed: '42', code: 'M4K', date: '2024-08-18' };
-const M2H = { seed: '43', code: 'M2H', date: '2024-08-18' };
+const jan6 = { seed: '47', date: '2026-01-06' };
+const M9A = { ...jan6, code: 'M9A' };
 
-/** Versions worth keeping. */
+/** Versions worth keeping. Those in black and white stay on the ground that is showing. */
 const saved = {
   M9A: { ...M9A, ...plain },
-  'M9A, on black': { ...M9A, ...plain, ground: 'dark' },
-  'M9A, sparser': { ...M9A, ...plain, ...sparser },
+  M9R: { ...jan6, code: 'M9R', ...plain },
+  M4W: { ...jan6, code: 'M4W', ...plain },
+  M5T: { ...jan6, code: 'M5T', ...plain },
+  M4X: { ...jan6, code: 'M4X', ...plain },
+  M2P: { ...jan6, code: 'M2P', ...plain },
+  M1M: { ...jan6, code: 'M1M', ...plain },
+  'M9A, dense': { ...M9A, ...plain, ...full },
   'M9A, sparse': { ...M9A, ...plain, ...sparse },
   'M9A, sparsest': { ...M9A, ...plain, ...sparsest },
   'M9A, sparse around': { ...M9A, ...plain, ...sparse, blockGap: full.blockGap },
-  'M9A, sparse on black': { ...M9A, ...plain, ...sparse, ground: 'dark' },
-  'M2H, sparse': { ...M2H, ...plain, ...sparse },
   'M9A, colour': { ...M9A, ...coloured },
-  'M4K, colour': { ...M4K, ...coloured },
-  'M2H, colour': { ...M2H, ...coloured },
+  'M4K, colour': { seed: '42', code: 'M4K', date: '2024-08-18', ...coloured },
+  'M2H, colour': { seed: '43', code: 'M2H', date: '2024-08-18', ...coloured },
 } as const;
 
 const config = {
@@ -118,15 +119,15 @@ const config = {
   stroke: 3.8,
   gap: 1.8,
   /** Widest line of wind, and in colour its contrast against the ground as a WCAG ratio. */
-  width: 1.6,
+  width: 1.8,
   contrast: 3,
   /** Space a new line needs around its start, and how close it may then come to another. */
-  apart: 8,
-  windGap: 4,
+  apart: 14,
+  windGap: 9,
   /** The same gap for the lines between the streets. */
-  blockGap: 1.8,
+  blockGap: 7,
   /** Shortest line of wind outside the area. */
-  shortest: 60,
+  shortest: 120,
   /** Clear ground between the city and the wind. */
   moat: 6,
   /** Empty lets the seed decide. */
@@ -134,8 +135,8 @@ const config = {
   /** Colours from the seed, or only black and white. */
   inks: 'black and white' as Inks,
   /** Length of a dash of wind and of the gap after it. A gap of 0 leaves the lines whole. */
-  dash: 18,
-  dashGap: 5,
+  dash: 20,
+  dashGap: 6,
   /** Width of the strokes between the streets, as a share of the streets' own. */
   thin: 0.5,
   /** Cut the strokes that follow the wind into shorter ones. */
@@ -352,6 +353,9 @@ function createPanel(compose: () => string, onDraw: () => void) {
   pane
     .addButton({ title: 'new version' })
     .on('click', () => jump({ seed: Random.getRandomSeed(), code: '' }));
+  pane
+    .addButton({ title: 'black or white' })
+    .on('click', () => jump({ ground: config.ground === 'dark' ? 'light' : 'dark' }));
   Object.entries(saved).forEach(([title, version]) =>
     pane.addButton({ title }).on('click', () => jump(version)),
   );
