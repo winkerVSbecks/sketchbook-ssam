@@ -75,7 +75,7 @@ const plain = {
   inks: 'black and white',
   fill: 'through',
   stroke: 7.6,
-  blockStroke: 1.9,
+  blockStroke: 3.8,
   chop: false,
   gridLine: 0.5,
 } as const;
@@ -113,6 +113,7 @@ const saved = {
     ...sparse,
     fill: 'wind',
     windGap: 17,
+    blockStroke: 1.9,
     blockGap: full.blockGap,
   },
   'M9A, colour': { ...M9A, ...coloured },
@@ -158,8 +159,8 @@ const config = {
   /** Length of a dash of wind and of the gap after it. A gap of 0 leaves the lines whole. */
   dash: 20,
   dashGap: 6,
-  /** Width of the strokes that follow the wind between the streets. */
-  blockStroke: 1.9,
+  /** Width of the wind between the streets. */
+  blockStroke: 3.8,
   /** Cut the strokes that follow the wind into shorter ones. */
   chop: false,
 };
@@ -319,10 +320,10 @@ function compose() {
   const addToBlocks = (points: Vec2[], width: number) =>
     strokes.push({ points, width, ink: Random.pick(inks) as string });
   if (isThrough) {
-    const isBlock = createBlocks(config.gap + 1);
+    const isBlock = createBlocks(config.gap + config.blockStroke / 2);
     lines
       .flatMap((line) => piecesOf(line, isBlock))
-      .forEach((piece) => addToBlocks(pointsOf(piece), config.blockStroke || piece.width));
+      .forEach((piece) => addToBlocks(pointsOf(piece), config.blockStroke));
   } else if (config.fill === 'wind') {
     const { bands } = fillWithBands({
       ...weather,
