@@ -17,7 +17,7 @@ const config = {
   /** Behind the window and high. */
   lamp: [-0.5, 7.5, -7],
   /** How much of the light on the floor comes back into the room. */
-  bounce: 1.8,
+  bounce: 7.5,
   /** How uneven the air, the blocks, the walls and the film are, from 0 to 1. */
   rough: 0.5,
   /** How far the lamp drifts to either side in a loop. */
@@ -32,13 +32,14 @@ const config = {
   exposure: 1.25,
 };
 
-/** The colours of 2020; the room is the outline's, darkened. */
+/** No colour. The two faces of a block are told apart by tone, and the room is black: it only
+ * shows where the light lands. */
 const inks = {
-  front: '#9c94cc',
-  back: '#f1c3d0',
-  edge: '#ffffff',
-  light: '#ffe6c4',
-  room: '#8d82b8',
+  front: '#5c5c5c',
+  back: '#a8a8a8',
+  edge: '#d0d0d0',
+  light: '#ffffff',
+  room: '#484848',
 };
 const linear = converter('lrgb');
 const rgb = (css: string) => {
@@ -66,7 +67,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const look = device.createBuffer({
-    size: VIEW[0] * VIEW[1] * 16,
+    size: VIEW[0] * VIEW[1] * 8,
     usage: GPUBufferUsage.STORAGE,
   });
   const spots = device.createBuffer({

@@ -86,40 +86,35 @@ fn normal(p: vec3f) -> vec3f {
 `;
 
 const light = /* wgsl */ `
-@group(0) @binding(1) var<storage, read> look: array<vec4f>;
+@group(0) @binding(1) var<storage, read> look: array<vec2f>;
 
-/** How much of the lamp a point sees, and what its light has grazed on the way there. */
-fn lit(p: vec3f) -> vec3f {
+/** How much of the lamp a point sees. */
+fn lit(p: vec3f) -> f32 {
   let away = p - u.lamp.xyz;
-  if (away.z <= 0.0) { return vec3f(1.0, 0.0, 0.0); }
+  if (away.z <= 0.0) { return 1.0; }
   let on = u.lamp.xyz + away * (-u.lamp.z / away.z);
   let at = (on.xy - VIEW_MIN) / (VIEW_MAX - VIEW_MIN);
-  if (any(at <= vec2f(0.002)) || any(at >= vec2f(0.998))) { return vec3f(0.0); }
+  if (any(at <= vec2f(0.002)) || any(at >= vec2f(0.998))) { return 0.0; }
   let g = at * VIEW_SIZE - 0.5;
   let c = vec2i(floor(g));
   let f = fract(g);
   let far = length(away) - 0.03;
-  var sum = vec3f(0.0);
+  var sum = 0.0;
   for (var k = 0; k < 4; k++) {
     let o = vec2i(k & 1, k >> 1);
     let w = mix(1.0 - f, f, vec2f(o));
     let q = clamp(c + o, vec2i(0), vec2i(VIEW_SIZE) - 1);
     let s = look[u32(q.y) * u32(VIEW_SIZE.x) + u32(q.x)];
     let seen = select(0.0, 1.0, far < s.x) * select(s.y, 1.0, p.z < -0.6);
-    sum += w.x * w.y * vec3f(seen, s.zw * seen);
+    sum += w.x * w.y * seen;
   }
   return sum;
 }
 
-/** The lamp's colour where it arrives, carrying some of what it grazed. */
+/** The lamp's light where it arrives. */
 fn arriving(p: vec3f) -> vec3f {
-  let s = lit(p);
-  let d = distance(p, u.lamp.xyz);
-  let graze = s.yz / max(s.x, 1e-4);
-  let much = clamp(graze.x + graze.y, 0.0, 1.0);
-  let tint = (u.front.rgb * u.front.rgb * graze.x + u.back.rgb * u.back.rgb * graze.y) / max(graze.x + graze.y, 1e-4);
-  let colour = mix(u.light.rgb, tint * 1.6, much * 0.85);
-  return colour * s.x * 150.0 / (d * d);
+  let to = p - u.lamp.xyz;
+  return u.light.rgb * lit(p) * 150.0 / dot(to, to);
 }
 
 fn hash(p: vec2f) -> f32 {
@@ -156,10 +151,10 @@ fn air(p: vec3f) -> f32 {
 `;
 
 // The lamp looks first. One ray for every place it can look, through the window: how far it gets,
-// how narrowly it passes a block, and which side of the block it grazes on the way.
+// and how narrowly it passes a block on the way.
 export const lookWgsl = /* wgsl */ `
 ${scene}
-@group(0) @binding(1) var<storage, read_write> look: array<vec4f>;
+@group(0) @binding(1) var<storage, read_write> look: array<vec2f>;
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -173,22 +168,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let end = (0.62 - u.lamp.z) / rd.z;
   var open = 1.0;
   var reach = 1e5;
-  var graze = vec2f(0.0);
   for (var i = 0; i < 80; i++) {
     let p = u.lamp.xyz + rd * t;
     let b = blocks(p);
     let d = max(b, 0.0);
     if (d < 0.002) { reach = t; open = 0.0; break; }
     open = min(open, d * 24.0);
-    let through = untwist(p, nearest(p.x)).y;
-    let near = exp(-b * 9.0) * 0.12;
-    graze += select(vec2f(near, 0.0), vec2f(0.0, near), through < 0.0);
     t += clamp(d, 0.008, 0.2);
     if (t > end) { break; }
   }
   // Floor, ceiling and side walls close the room: no light comes round the blinds.
   if (abs(at.x) > HALF || at.y < 0.0 || at.y > TALL) { reach = 0.0; open = 0.0; }
-  look[id.y * u32(VIEW_SIZE.x) + id.x] = vec4f(reach, smoothstep(0.0, 1.0, open), min(graze, vec2f(1.0)));
+  look[id.y * u32(VIEW_SIZE.x) + id.x] = vec2f(reach, smoothstep(0.0, 1.0, open));
 }
 `;
 
@@ -244,7 +235,7 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 fn outside(rd: vec3f) -> vec3f {
   let to = normalize(u.lamp.xyz - u.eye.xyz);
   let c = max(dot(rd, to), 0.0);
-  return u.light.rgb * (0.012 + 0.5 * pow(c, 30.0) + 14.0 * pow(c, 1400.0)) + u.front.rgb * 0.10 * pow(c, 4.0);
+  return u.light.rgb * (0.012 + 0.5 * pow(c, 30.0) + 14.0 * pow(c, 1400.0)) + u.light.rgb * 0.05 * pow(c, 4.0);
 }
 
 @fragment
@@ -288,8 +279,8 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
     paint *= mix(1.0, 0.45 + 1.1 * worn(grain + 31.0), rough);
     let got = arriving(p + n * 0.02);
     let sun = got * max(dot(n, to), 0.0);
-    let shine = pow(max(dot(reflect(rd, n), to), 0.0), 40.0) * 0.25 * shiny;
-    colour = paint * (sun * 0.75 + bounced(p, n) * u.lamp.w) + got * shine;
+    let shine = pow(max(dot(reflect(rd, n), to), 0.0), 40.0) * 0.06 * shiny;
+    colour = paint * (sun * 2.2 + bounced(p, n) * u.lamp.w) + got * shine;
   } else {
     t = min(t, 40.0);
   }
