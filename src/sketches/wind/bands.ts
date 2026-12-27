@@ -26,14 +26,21 @@ export type BandOptions = {
   upwind?: boolean;
   /** Ground outside the frame. */
   margin: number;
+  /** Whether a band may cover a place. Everywhere inside the frame, by default. */
+  isOpen?: (at: Vec2) => boolean;
   /** The wind at a place and an hour, in units an hour. */
   wind: (at: Vec2, hour: number) => Vec2;
 };
 
 export function createBands(options: BandOptions) {
-  const { size, gap, margin, wind, apart = gap, upwind = false } = options;
+  const { size, gap, margin, wind, apart = gap, upwind = false, isOpen } = options;
   const side = Math.ceil(size * DETAIL);
   const taken = new Uint8Array(side * side);
+  if (isOpen) {
+    for (let i = 0; i < taken.length; i++) {
+      if (!isOpen([(i % side) / DETAIL, Math.floor(i / side) / DETAIL])) taken[i] = 1;
+    }
+  }
 
   const isFree = (x: number, y: number) => {
     if (x < margin || y < margin || x > size - margin || y > size - margin) return false;

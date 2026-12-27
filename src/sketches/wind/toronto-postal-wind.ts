@@ -1,0 +1,387 @@
+import { ssam } from 'ssam';
+import type { Sketch, SketchProps, SketchSettings } from 'ssam';
+import Random from 'canvas-sketch-util/random';
+import type { OklchColor } from 'cusphanger';
+import { toCss } from 'nutelch';
+import { Pane } from 'tweakpane';
+import { contrastOf, cuspPalette } from '../../colors/cusphanger';
+import type { Ground } from '../../colors/cusphanger';
+import { createPacking } from '../city-map/packing';
+import { busyCodes, codes, deadEnds, layArea } from '../city-map/postal';
+import { STRIDE, fillWithBands } from './bands';
+import type { Band } from './bands';
+import { createWind, dates } from './field';
+import type { Vec2 } from './field';
+import places from './places.json';
+
+// Let nature finish it. One Toronto postal area on a grid, as thick packed strokes, and the wind of
+// one real day around it, as thin lines that never touch. At this size the wind is nearly the same
+// everywhere at any one moment, so the grid is a day instead: its left edge is midnight, its right
+// edge the next midnight. Each line points, all along its way, where the wind over the area blew at
+// that hour.
+//
+// The strokes between the real streets are either packed as in city-map/toronto-postal-code.ts, or
+// take their direction from the same wind.
+//
+// Streets © OpenStreetMap contributors (ODbL), via Overture Maps. See scripts/toronto-streets.py.
+// Wind from NOAA's HRRR weather model. See scripts/toronto-wind.py.
+
+type Version = { seed: string; code: string; date: string; fill: 'packed' | 'wind' };
+
+/** Versions worth keeping. */
+const saved: Record<string, Version> = {
+  'M9A, wind': { seed: '47', code: 'M9A', date: '2026-01-06', fill: 'wind' },
+  'M4K, wind': { seed: '42', code: 'M4K', date: '2024-08-18', fill: 'wind' },
+  'M2H, wind': { seed: '43', code: 'M2H', date: '2024-08-18', fill: 'wind' },
+  'M9A, packed': { seed: '47', code: 'M9A', date: '2026-01-06', fill: 'packed' },
+  'M4K, packed': { seed: '42', code: 'M4K', date: '2023-07-09', fill: 'packed' },
+  'M6H, packed': { seed: '49', code: 'M6H', date: '2026-01-06', fill: 'packed' },
+};
+
+const config = {
+  /** Empty opens on a new one. */
+  seed: '',
+  /** A postal area such as 'M5V'. Empty lets the seed decide. */
+  code: '',
+  date: '2026-01-06',
+  /** What fills the blocks: strokes 'packed' beside the streets, or strokes along the 'wind'. */
+  fill: 'wind' as Version['fill'],
+  /** Cells across the grid, cells of ground outside it, and cells between the area and its edge. */
+  cells: 24,
+  margin: 1,
+  clear: 2.5,
+  gridLine: 1.2,
+  /** Width of the city's strokes, and the gap between them. */
+  stroke: 3.8,
+  gap: 1.8,
+  /** Widest line of wind, and its contrast against the ground as a WCAG ratio. */
+  width: 1.6,
+  contrast: 3,
+  /** Space a new line needs around its start, and how close it may then come to another. */
+  apart: 8,
+  windGap: 4,
+  /** Clear ground between the city and the wind. */
+  moat: 6,
+  ground: '' as Ground | '',
+};
+
+const SIZE = 1080;
+/** Shortest and longest stroke that fills a block, in stroke spacings. */
+const LENGTH: [number, number] = [2, 11];
+/** Cells between the first lines of wind, and how many times that is halved to fill the gaps. */
+const FIRST = 6;
+const ROUNDS = 6;
+/** Degrees that streets.json and postal.json are turned, so that the city's grid is upright. */
+const TURN = 18.1;
+
+const pointsOf = ({ steps }: Band) => steps.map(({ at }) => at);
+
+/** Tests whether a place is covered by what `paint` draws. */
+function createMask(paint: (context: OffscreenCanvasRenderingContext2D) => void) {
+  const context = new OffscreenCanvas(SIZE, SIZE).getContext('2d')!;
+  context.lineJoin = 'round';
+  paint(context);
+  const { data } = context.getImageData(0, 0, SIZE, SIZE);
+  return ([x, y]: Vec2) => data[(Math.floor(y) * SIZE + Math.floor(x)) * 4 + 3] > 127;
+}
+
+/** Cuts a long band into strokes of different lengths, with a gap between them. */
+function chop({ steps }: Band, pitch: number): Vec2[][] {
+  const strokes: Vec2[][] = [];
+  const [shortest, longest] = LENGTH.map((length) => (length * pitch) / STRIDE);
+  for (let start = 0; start < steps.length;) {
+    let end = start + Math.round(shortest + (longest - shortest) * Random.value() ** 2);
+    // No stub at the end.
+    if (steps.length - end < shortest) end = steps.length;
+    strokes.push(steps.slice(start, end).map(({ at }) => at));
+    start = end + Math.round(config.gap / STRIDE);
+  }
+  return strokes;
+}
+
+/** Everything the seed and the settings decide. */
+function compose() {
+  Random.setSeed(config.seed);
+  const picked = Random.pick(busyCodes) as string;
+  const code = config.code || picked;
+
+  const palette = cuspPalette({ count: 3, ground: config.ground || undefined });
+  const { high, mid, low } = palette.tiers;
+  const inks = [high[0], mid[1], low[2]].map(({ css }) => css);
+  /** One of the city's hues, at a contrast against the ground of its own. */
+  const quiet = (hue: number, contrast: number) => {
+    const miss = (color: OklchColor) => Math.abs(contrastOf(color, palette.bg.color) - contrast);
+    return toCss(palette.ramps[hue].reduce((best, c) => (miss(c) < miss(best) ? c : best)));
+  };
+
+  const cell = SIZE / (config.cells + config.margin * 2);
+  const margin = config.margin * cell;
+  const { outline, streets, metres } = layArea(code, SIZE, margin + config.clear * cell);
+  const pitch = config.stroke + config.gap;
+  const packing = createPacking(outline, {
+    size: SIZE,
+    pitch,
+    length: LENGTH,
+    cross: 0.25,
+    bend: 0.15,
+  });
+  const ringRadius = pitch * 0.9;
+  const rings = deadEnds(streets, outline, config.stroke).filter((end) =>
+    packing.addRing(end, ringRadius),
+  );
+  streets.forEach(({ points }) => packing.addStreet(points));
+  if (config.fill === 'packed') packing.fill();
+
+  const blow = createWind(config.date, {
+    size: SIZE,
+    metres,
+    middle: (places as unknown as Record<string, Vec2>)[code],
+    turn: TURN,
+  });
+  const weather = {
+    size: SIZE,
+    wind: (at: Vec2) => blow(at, (24 * (at[0] - margin)) / (SIZE - margin * 2)),
+    startHour: 0,
+    hours: Infinity,
+    upwind: true,
+  };
+  const fillOutline = (context: OffscreenCanvasRenderingContext2D) =>
+    outline.forEach((ring) => {
+      context.beginPath();
+      ring.forEach(([x, y]) => context.lineTo(x, y));
+      context.closePath();
+      context.fill();
+      if (config.moat > 0) context.stroke();
+    });
+
+  const isCity = createMask((context) => {
+    context.lineWidth = config.moat * 2;
+    fillOutline(context);
+  });
+  const { bands: wind } = fillWithBands({
+    ...weather,
+    // The wind goes on past the frame, which then cuts it off.
+    margin: 0,
+    isOpen: (at) => !isCity(at),
+    gap: config.windGap,
+    apart: config.apart,
+    lengths: [900, 600, 400, 250, 120, 60],
+    passes: Array.from({ length: ROUNDS + 1 }, (_, i) => ({
+      spacing: (cell * FIRST) / 2 ** i,
+      widths: [1, 0.75, 0.55].map((width) => width * config.width),
+    })),
+  });
+
+  const strokes = packing.strokes.map(({ points, kind }) => ({
+    points,
+    ink: Random.pick(kind === 'street' ? [inks[0], inks[0], inks[1]] : inks) as string,
+  }));
+  if (config.fill === 'wind') {
+    const isBlock = createMask((context) => {
+      context.lineWidth = 0.1;
+      fillOutline(context);
+      context.globalCompositeOperation = 'destination-out';
+      context.lineWidth = config.stroke;
+      packing.strokes.forEach(({ points }) => {
+        context.beginPath();
+        points.forEach(([x, y]) => context.lineTo(x, y));
+        context.stroke();
+      });
+      rings.forEach(([x, y]) => {
+        context.beginPath();
+        context.arc(x, y, ringRadius + config.stroke / 2, 0, Math.PI * 2);
+        context.fill();
+      });
+    });
+    const { bands } = fillWithBands({
+      ...weather,
+      margin,
+      isOpen: isBlock,
+      gap: config.gap,
+      lengths: [120, 60, 30, 15, 8],
+      passes: [cell / 2, cell / 4, cell / 8, cell / 16].map((spacing) => ({
+        spacing,
+        widths: [config.stroke],
+      })),
+    });
+    bands
+      .flatMap((band) => chop(band, pitch))
+      .forEach((points) => strokes.push({ points, ink: Random.pick(inks) as string }));
+  }
+  console.log('seed:', config.seed, code, `${strokes.length} strokes, ${wind.length} of wind`);
+
+  return {
+    code,
+    cell,
+    strokes,
+    rings,
+    ringRadius,
+    wind,
+    inks: {
+      ground: palette.bg.css,
+      grid: quiet(0, 1.3),
+      ring: inks[0],
+      wind: quiet(1, config.contrast),
+    },
+  };
+}
+
+/** Every setting. Only `compose` settings lay the lines again. */
+function createPanel(compose: () => string, onDraw: () => void) {
+  const pane = new Pane({ title: 'toronto-postal-wind' }) as any;
+  pane.containerElem_.style.zIndex = 1;
+  const shown = { area: '' };
+  // Refreshing reports every value that moved as a change, and one composition covers them all.
+  let refreshing = false;
+  const refresh = () => {
+    refreshing = true;
+    pane.refresh();
+    refreshing = false;
+  };
+  const onCompose = () => {
+    if (refreshing) return;
+    shown.area = compose();
+    refresh();
+  };
+  const jump = (version: Partial<typeof config>) => {
+    Object.assign(config, version);
+    onCompose();
+  };
+  const optionsOf = (names: string[]) => Object.fromEntries(names.map((name) => [name, name]));
+
+  pane.addBinding(shown, 'area', { readonly: true, label: 'drawing' });
+  pane.addBinding(config, 'seed').on('change', onCompose);
+  pane
+    .addButton({ title: 'new version' })
+    .on('click', () => jump({ seed: Random.getRandomSeed(), code: '' }));
+  Object.entries(saved).forEach(([title, version]) =>
+    pane.addButton({ title }).on('click', () => jump(version)),
+  );
+  const area = { 'from the seed': '', ...optionsOf([...codes].sort()) };
+  pane.addBinding(config, 'code', { label: 'area', options: area }).on('change', onCompose);
+
+  const wind = pane.addFolder({ title: 'wind' });
+  wind.addBinding(config, 'date', { options: optionsOf(dates) }).on('change', onCompose);
+  wind.addBinding(config, 'width', { min: 0.6, max: 6, step: 0.1 }).on('change', onCompose);
+  wind.addBinding(config, 'contrast', { min: 1.5, max: 9, step: 0.1 }).on('change', onCompose);
+  wind.addBinding(config, 'apart', { min: 2, max: 40, step: 0.5 }).on('change', onCompose);
+  wind
+    .addBinding(config, 'windGap', { min: 1, max: 20, step: 0.5, label: 'gap' })
+    .on('change', onCompose);
+  wind.addBinding(config, 'moat', { min: 0, max: 40, step: 1 }).on('change', onCompose);
+
+  const strokes = pane.addFolder({ title: 'city' });
+  strokes
+    .addBinding(config, 'fill', { options: optionsOf(['packed', 'wind']) })
+    .on('change', onCompose);
+  strokes
+    .addBinding(config, 'stroke', { min: 2, max: 16, step: 0.1, label: 'width' })
+    .on('change', onCompose);
+  strokes.addBinding(config, 'gap', { min: 0.5, max: 10, step: 0.1 }).on('change', onCompose);
+
+  const grid = pane.addFolder({ title: 'grid' });
+  grid.addBinding(config, 'cells', { min: 8, max: 40, step: 1 }).on('change', onCompose);
+  grid.addBinding(config, 'margin', { min: 0, max: 4, step: 0.5 }).on('change', onCompose);
+  grid.addBinding(config, 'clear', { min: 0, max: 8, step: 0.5 }).on('change', onCompose);
+  grid
+    .addBinding(config, 'gridLine', { min: 0.1, max: 6, step: 0.1, label: 'line' })
+    .on('change', onDraw);
+  grid
+    .addBinding(config, 'ground', {
+      options: { 'from the seed': '', light: 'light', dark: 'dark' },
+    })
+    .on('change', onCompose);
+
+  return {
+    pane,
+    show: (code: string) => {
+      shown.area = code;
+      refresh();
+    },
+  };
+}
+
+export const sketch = ({ wrap, context, ...props }: SketchProps) => {
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      pane.dispose();
+      wrap.dispose();
+    });
+    import.meta.hot.accept(() => wrap.hotReload());
+  }
+  import.meta.hot?.on('mcp:export', () => {
+    props.exportFrame();
+  });
+
+  config.seed ||= Random.getRandomSeed();
+  let piece = compose();
+  const { pane, show } = createPanel(
+    () => {
+      piece = compose();
+      props.render();
+      return piece.code;
+    },
+    () => props.render(),
+  );
+  show(piece.code);
+
+  wrap.render = ({ width, height }: SketchProps) => {
+    const { cell, strokes, rings, ringRadius, wind, inks } = piece;
+    const [near, far] = [config.margin * cell, SIZE - config.margin * cell];
+    context.fillStyle = inks.ground;
+    context.fillRect(0, 0, width, height);
+
+    context.strokeStyle = inks.grid;
+    context.lineWidth = config.gridLine;
+    context.lineCap = 'square';
+    context.lineJoin = 'round';
+    context.beginPath();
+    for (let i = 0; i <= config.cells; i++) {
+      const at = near + i * cell;
+      context.moveTo(at, near);
+      context.lineTo(at, far);
+      context.moveTo(near, at);
+      context.lineTo(far, at);
+    }
+    context.stroke();
+
+    const draw = (points: Vec2[], ink: string, lineWidth: number) => {
+      context.strokeStyle = ink;
+      context.lineWidth = lineWidth;
+      context.beginPath();
+      points.forEach(([x, y]) => context.lineTo(x, y));
+      context.stroke();
+    };
+    context.lineCap = 'butt';
+    context.save();
+    context.beginPath();
+    context.rect(near, near, far - near, far - near);
+    context.clip();
+    wind.forEach((band) => draw(pointsOf(band), inks.wind, band.width));
+    context.restore();
+
+    // The gap around every stroke first, then the strokes.
+    context.lineJoin = 'miter';
+    const drawCity = (lineWidth: number, ink?: string) => {
+      strokes.forEach((stroke) => draw(stroke.points, ink ?? stroke.ink, lineWidth));
+      rings.forEach(([x, y]) => {
+        context.strokeStyle = ink ?? inks.ring;
+        context.beginPath();
+        context.arc(x, y, ringRadius, 0, Math.PI * 2);
+        context.stroke();
+      });
+    };
+    drawCity(config.stroke + config.gap * 2, inks.ground);
+    drawCity(config.stroke);
+  };
+};
+
+export const settings: SketchSettings = {
+  mode: '2d',
+  dimensions: [SIZE, SIZE],
+  pixelRatio: window.devicePixelRatio,
+  animate: false,
+  attributes: { colorSpace: 'display-p3' },
+};
+
+ssam(sketch as Sketch<'2d'>, settings);
