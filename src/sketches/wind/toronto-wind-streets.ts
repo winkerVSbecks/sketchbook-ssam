@@ -5,17 +5,18 @@ import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
 import type { Ground } from '../../colors/cusphanger';
 import { STRIDE, fillWithBands } from './bands';
+import type { Band } from './bands';
 import { createWind, dates } from './field';
 import type { Vec2 } from './field';
 import city from './streets.json';
 
-// Let nature finish it: a grid, then Toronto's main streets, then the wind. The streets are laid
-// first, turned so that the city's own grid is upright. Lines then set off from points of the
-// drawn grid, and the wind of one real day carries each across its block until it would touch
-// something. A cut in one marks an hour. Where the air was almost still, the grid shows through.
+// Let nature finish it, in three layers: a grid, Toronto's main streets, and the wind on top. The
+// streets are turned so that the city's own grid is upright. The wind of one real day then draws
+// over everything: each line starts at a point of the grid and is carried, hour by hour and to
+// scale, until it would touch another line of wind. A cut marks an hour. Where the air was almost
+// still, only the city shows.
 //
-// It follows city-map/toronto-postal-code.ts, with wind in place of the invented strokes.
-// toronto-wind.ts is the same wind without the city.
+// It follows city-map/toronto-postal-code.ts. toronto-wind.ts is the same wind without the city.
 //
 // Streets © OpenStreetMap contributors (ODbL), via Overture Maps. See scripts/toronto-main-streets.py.
 // Wind from NOAA's HRRR weather model. See scripts/toronto-wind.py.
@@ -25,25 +26,32 @@ type Place = {
   middle: Vec2;
   /** Kilometres a cell of the grid covers. */
   km: number;
-  /** Width of a line. Highways are a little wider. */
-  stroke: number;
-  gap: number;
+  /** Width of a street. Highways are a third wider. */
+  street: number;
   /** Smallest streets drawn: 1 for secondary, 2 for tertiary. */
-  streets: number;
+  smallest: number;
 };
 
 const places: Record<string, Place> = {
-  lake: { middle: [-500, 7000], km: 0.5, stroke: 4.5, gap: 1.9, streets: 2 },
-  calm: { middle: [-8000, 2500], km: 0.4, stroke: 5, gap: 2, streets: 2 },
-  city: { middle: [2200, 1700], km: 1.9, stroke: 3, gap: 1.5, streets: 1 },
+  city: { middle: [2200, 1700], km: 1.9, street: 4.5, smallest: 1 },
+  calm: { middle: [-8000, 2500], km: 0.4, street: 11, smallest: 2 },
+  lake: { middle: [-500, 7000], km: 0.5, street: 9, smallest: 2 },
 };
 
 /** Versions worth keeping. */
 const saved = {
-  lake: { seed: '34', place: 'lake', ground: 'dark' },
-  calm: { seed: '33', place: 'calm', ground: 'light' },
-  city: { seed: '31', place: 'city', ground: 'dark' },
+  calm: { seed: '42', place: 'calm', ground: 'light' },
+  night: { seed: '51', place: 'calm', ground: 'dark' },
+  city: { seed: '52', place: 'city', ground: 'light' },
+  lake: { seed: '55', place: 'lake', ground: 'light' },
 } as const;
+
+/** Clear space between two pieces of street. */
+const STREET_GAP = 2;
+/** Length of the cut that marks an hour. */
+const CUT = 2;
+/** Shortest line of wind on each round, as `lengths` in bands.ts. */
+const LENGTHS = [400, 200, 100, 50, 28];
 
 const config = {
   /** Empty opens on a new one. */
@@ -53,9 +61,12 @@ const config = {
   /** Hours after midnight when the lines set off, and how long the wind has them for. */
   startHour: 0,
   hours: 8,
-  /** Keep the wind inside the city limits, or let it fill the grid. */
-  inside: true,
   cuts: true,
+  /** Widest line of wind, and the least space between two. */
+  width: 8,
+  gap: 5,
+  /** Clear edge around the wind, where it crosses the city. */
+  edge: 2,
   cells: 24,
   margin: 1,
   gridLine: 1.2,
@@ -68,11 +79,14 @@ const SIZE = 1080;
 /** Everything the seed and the settings decide. */
 function compose() {
   Random.setSeed(config.seed);
-  const palette = cuspPalette({ count: 3, ground: config.ground || undefined });
-  const { high, mid, low } = palette.tiers;
-  const windInks = [mid[1], mid[2], low[2]].map(({ css }) => css);
-
-  const { middle, km, stroke, gap, streets: smallest } = places[config.place];
+  // Streets a little stronger than a wash, so that they hold up under the wind.
+  const palette = cuspPalette({
+    count: 3,
+    ground: config.ground || undefined,
+    targets: { low: 2 },
+  });
+  const { high, low } = palette.tiers;
+  const { middle, km, street, smallest } = places[config.place];
   const cell = SIZE / (config.cells + config.margin * 2);
   const metres = (km * 1000) / cell;
   const place = (flat: number[]): Vec2[] =>
@@ -81,34 +95,45 @@ function compose() {
       SIZE / 2 + (flat[i * 2 + 1] - middle[1]) / metres,
     ]);
 
-  const { streets, bands } = fillWithBands({
+  const frame = {
     size: SIZE,
-    gap,
     margin: config.margin * cell,
-    outline: config.inside ? city.outline.map(place) : undefined,
+    wind: createWind(config.date, { size: SIZE, metres, middle, turn: city.turn }),
+    lengths: LENGTHS,
+    startHour: config.startHour,
+    hours: config.hours,
+  };
+  // Two layers that know nothing of each other.
+  const { streets } = fillWithBands({
+    ...frame,
+    gap: STREET_GAP,
+    passes: [],
     streets: city.streets
       .filter(([rank]) => rank <= smallest)
       .map(([rank, ...flat]) => ({
         points: place(flat),
-        width: rank === 0 ? stroke * 1.33 : stroke,
+        width: rank === 0 ? street * 1.33 : street,
       })),
-    wind: createWind(config.date, { size: SIZE, metres, middle, turn: city.turn }),
-    // The first lines start twice in every cell, and each finer grid doubles that.
-    passes: [[1], [1], [1, 0.67], [0.53]].map((widths, i) => ({
-      spacing: cell / 2 ** (i + 1),
-      widths: widths.map((width) => width * stroke),
+  });
+  const { bands } = fillWithBands({
+    ...frame,
+    gap: config.gap,
+    // The first lines start in the middle of every cell, and each finer grid doubles that.
+    passes: [[1, 0.6], [0.6, 0.35], [0.35, 0.25]].map((widths, i) => ({
+      spacing: cell / 2 ** i,
+      widths: widths.map((width) => width * config.width),
     })),
-    lengths: [27, 13, 5.5, 2.2].map((length) => length * stroke),
-    startHour: config.startHour,
-    hours: config.hours,
   });
   console.log('seed:', config.seed, `${streets.length} pieces of street, ${bands.length} of wind`);
 
-  const lines = [
-    ...streets.map((band) => ({ ...band, ink: high[0].css })),
-    ...bands.map((band) => ({ ...band, ink: Random.pick(windInks) as string })),
-  ];
-  return { palette, cell, gap, lines };
+  const inks = [high[0], high[1]].map(({ css }) => css);
+  return {
+    palette,
+    cell,
+    streets,
+    streetInk: low[2].css,
+    wind: bands.map((band) => ({ ...band, ink: Random.pick(inks) as string })),
+  };
 }
 
 /** Every setting. Only `onCompose` settings lay the lines again. */
@@ -139,7 +164,9 @@ function createPanel(onCompose: () => void, onDraw: () => void) {
     .addBinding(config, 'startHour', { min: 0, max: 23, step: 1, label: 'from hour' })
     .on('change', onCompose);
   wind.addBinding(config, 'hours', { min: 1, max: 24, step: 1 }).on('change', onCompose);
-  wind.addBinding(config, 'inside', { label: 'inside city' }).on('change', onCompose);
+  wind.addBinding(config, 'width', { min: 2, max: 24, step: 0.5 }).on('change', onCompose);
+  wind.addBinding(config, 'gap', { min: 1, max: 20, step: 0.5 }).on('change', onCompose);
+  wind.addBinding(config, 'edge', { min: 0, max: 6, step: 0.5 }).on('change', onDraw);
   wind.addBinding(config, 'cuts').on('change', onDraw);
 
   const grid = pane.addFolder({ title: 'grid' });
@@ -177,7 +204,7 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   );
 
   wrap.render = ({ width, height }: SketchProps) => {
-    const { palette, cell, gap, lines } = piece;
+    const { palette, cell, streets, streetInk, wind } = piece;
     context.fillStyle = palette.bg.css;
     context.fillRect(0, 0, width, height);
 
@@ -196,30 +223,24 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     }
     context.stroke();
 
-    // Clear the grid from around every line first, then draw the lines.
-    lines.forEach(({ steps, width: lineWidth }) => {
-      context.strokeStyle = palette.bg.css;
-      context.lineWidth = lineWidth + gap * 2;
-      context.beginPath();
-      steps.forEach(({ at: [x, y] }) => context.lineTo(x, y));
-      context.stroke();
-    });
-
     context.lineCap = 'butt';
-    const cut = Math.max(1, Math.round(gap / STRIDE));
-    lines.forEach(({ steps, width: lineWidth, ink }) => {
+    const draw = ({ steps, width: lineWidth }: Band, ink: string, edge = 0, cuts = false) => {
       context.strokeStyle = ink;
-      context.lineWidth = lineWidth;
+      context.lineWidth = lineWidth + edge * 2;
       context.beginPath();
       let resume = 0;
       steps.forEach(({ at: [x, y], hour }, i) => {
         const struck = i > 0 && Math.floor(hour) !== Math.floor(steps[i - 1].hour);
-        if (config.cuts && struck) resume = i + cut;
+        if (cuts && struck) resume = i + Math.round(CUT / STRIDE);
         if (i === resume) context.moveTo(x, y);
         else if (i > resume) context.lineTo(x, y);
       });
       context.stroke();
-    });
+    };
+    streets.forEach((band) => draw(band, palette.bg.css, STREET_GAP));
+    streets.forEach((band) => draw(band, streetInk));
+    if (config.edge > 0) wind.forEach((band) => draw(band, palette.bg.css, config.edge));
+    wind.forEach((band) => draw(band, band.ink, 0, config.cuts));
   };
 };
 

@@ -22,36 +22,13 @@ export type BandOptions = {
   gap: number;
   /** Ground outside the frame. */
   margin: number;
-  /** Areas to stay inside. Without any, the whole frame is free. */
-  outline?: Vec2[][];
   /** The wind at a place and an hour, in units an hour. */
   wind: (at: Vec2, hour: number) => Vec2;
 };
 
-/** Marks every raster cell outside the areas as taken. */
-function maskOutside(taken: Uint8Array, side: number, outline: Vec2[][]) {
-  for (let row = 0; row < side; row++) {
-    const y = (row + 0.5) / DETAIL;
-    const crossings = outline
-      .flatMap((ring) =>
-        ring.flatMap(([ax, ay], i) => {
-          const [bx, by] = ring[(i + 1) % ring.length];
-          return ay > y === by > y ? [] : [ax + ((y - ay) / (by - ay)) * (bx - ax)];
-        }),
-      )
-      .sort((a, b) => a - b)
-      .map((x) => Math.min(side, Math.max(0, Math.round(x * DETAIL))));
-    const edges = [0, ...crossings, side];
-    for (let i = 0; i < edges.length; i += 2) {
-      taken.fill(1, row * side + edges[i], row * side + edges[i + 1]);
-    }
-  }
-}
-
-export function createBands({ size, gap, margin, wind, outline }: BandOptions) {
+export function createBands({ size, gap, margin, wind }: BandOptions) {
   const side = Math.ceil(size * DETAIL);
   const taken = new Uint8Array(side * side);
-  if (outline) maskOutside(taken, side, outline);
 
   const isFree = (x: number, y: number) => {
     if (x < margin || y < margin || x > size - margin || y > size - margin) return false;

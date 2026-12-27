@@ -1,6 +1,6 @@
 """Extract Toronto's main streets for src/sketches/wind (writes streets.json).
 
-{turn, outline: [[x, y, ...], ...], streets: [[rank, x, y, ...], ...]}
+{turn, streets: [[rank, x, y, ...], ...]}
   turn  degrees anticlockwise that the city's grid leans from north, and that x and y are turned
         back by, so that the grid is upright
   x, y  metres from the middle of wind.json; y runs down, as on a canvas
@@ -84,19 +84,15 @@ def main(folder):
             for line in shapely.get_parts(merged)
             if line.length >= SHORTEST
         ]
-    parts = [p for p in shapely.get_parts(city) if p.area > 2e5]
     data = {
         "source": f"Overture Maps {city_map.RELEASE}. Streets (c) OpenStreetMap contributors, "
         "ODbL, https://www.openstreetmap.org/copyright",
         "turn": round(float(turn), 2),
-        "outline": [flat(p.exterior.simplify(20)) for p in parts],
         "streets": streets,
     }
     path = Path(folder) / "streets.json"
     path.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
     print(path, path.stat().st_size, "bytes,", len(streets), f"streets, turned {turn:.1f} degrees")
-    points = np.array(sum(data["outline"], [])).reshape(-1, 2)
-    print("extent", points.min(0), points.max(0))
 
 
 if __name__ == "__main__":
