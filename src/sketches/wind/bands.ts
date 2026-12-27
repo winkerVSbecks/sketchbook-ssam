@@ -70,8 +70,17 @@ export function createBands(options: BandOptions) {
     const steps: Step[] = [];
     const reach = width + gap;
     const recent = Math.ceil((reach * 1.6) / STRIDE);
-    const meets = ([x, y]: Vec2, path: Step[]) =>
-      path.some(({ at }) => Math.hypot(at[0] - x, at[1] - y) < reach + STRIDE);
+    /** Whether a place is too near a path, between two of its steps. */
+    const meets = ([x, y]: Vec2, path: Step[], first: number, end: number) => {
+      for (let i = first; i < end;) {
+        const [px, py] = path[i].at;
+        const spare = Math.hypot(px - x, py - y) - (reach + STRIDE);
+        if (spare < 0) return true;
+        // Each step comes at most a stride closer, so the ones before that can't be too near.
+        i += Math.max(1, Math.floor(spare / STRIDE));
+      }
+      return false;
+    };
     let at = from;
     let hour = startHour;
     while (Math.abs(hour - startHour) < hours) {
@@ -90,8 +99,8 @@ export function createBands(options: BandOptions) {
       if (!hasRoom(step, half, gap)) break;
       // Its own path, once it has had room to come round.
       const count = steps.length;
-      if (count > recent && meets(at, steps.slice(0, count - recent))) break;
-      if (meets(at, behind.slice(Math.max(0, recent - count)))) break;
+      if (meets(at, steps, 0, count - recent)) break;
+      if (meets(at, behind, Math.max(0, recent - count), behind.length)) break;
       steps.push(step);
       at = [at[0] + (vx / speed) * STRIDE, at[1] + (vy / speed) * STRIDE];
       hour += (way * STRIDE) / speed;
