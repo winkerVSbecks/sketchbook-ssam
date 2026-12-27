@@ -4,7 +4,7 @@ import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
 import type { Ground } from '../../colors/cusphanger';
-import { fillWithBands } from './bands';
+import { STRIDE, fillWithBands } from './bands';
 import type { Band } from './bands';
 import { createWind, dates } from './field';
 import type { Vec2 } from './field';
@@ -14,6 +14,7 @@ import city from './streets.json';
 // streets are turned so that the city's own grid is upright. The wind over them is one hour of a
 // real day, as long lines that never touch. A few start first, on a very coarse grid, and run as far
 // as they can both ways. Finer grids then fill the gaps, but only where a long line still fits.
+// Last, each line is cut where a street passes and goes on in line with itself on the other side.
 //
 // It follows city-map/toronto-postal-code.ts. toronto-wind.ts is the same wind without the city.
 //
@@ -32,9 +33,9 @@ type Place = {
 };
 
 const places: Record<string, Place> = {
-  city: { middle: [2200, 1700], km: 1.9, street: 4.5, smallest: 1 },
-  eye: { middle: [-8000, 2500], km: 0.4, street: 11, smallest: 2 },
-  lake: { middle: [-500, 7000], km: 0.5, street: 9, smallest: 2 },
+  city: { middle: [2200, 1700], km: 1.9, street: 2.8, smallest: 1 },
+  eye: { middle: [-8000, 2500], km: 0.4, street: 8, smallest: 2 },
+  lake: { middle: [-500, 7000], km: 0.5, street: 6, smallest: 2 },
 };
 
 /** Versions worth keeping. */
@@ -53,7 +54,7 @@ const LENGTHS = [900, 600, 400, 250, 150];
 const config = {
   /** Empty opens on a new one. */
   seed: '',
-  place: 'city',
+  place: 'eye',
   date: '2026-01-06',
   /** Hours after midnight. */
   hour: 0,
@@ -70,6 +71,12 @@ const config = {
   streetContrast: 1.6,
   /** Clear edge around the wind, where it crosses the city. */
   edge: 1.5,
+  /** Break the wind where a street passes. Off, it runs over the streets. */
+  broken: true,
+  /** Clear space between a street and the wind it breaks. */
+  clear: 2.5,
+  /** Shortest piece of wind to keep between two streets. */
+  sliver: 7,
   cells: 24,
   margin: 1,
   gridLine: 1.2,
@@ -78,6 +85,34 @@ const config = {
 };
 
 const SIZE = 1080;
+
+/** The pieces of each line that no street, or the space beside it, covers. */
+function breakAt(streets: Band[], wind: Band[]): Band[] {
+  const mask = new OffscreenCanvas(SIZE, SIZE).getContext('2d')!;
+  mask.lineJoin = 'round';
+  // Reaches across the gaps between pieces of street, so that no wind slips through a crossing.
+  mask.lineCap = 'square';
+  streets.forEach(({ steps, width }) => {
+    mask.lineWidth = width + config.clear * 2;
+    mask.beginPath();
+    steps.forEach(({ at: [x, y] }) => mask.lineTo(x, y));
+    mask.stroke();
+  });
+  const { data } = mask.getImageData(0, 0, SIZE, SIZE);
+  const isCovered = ([x, y]: Vec2) => data[(Math.floor(y) * SIZE + Math.floor(x)) * 4 + 3] > 127;
+
+  return wind.flatMap(({ steps, width }) => {
+    const pieces: Band[] = [];
+    let start = 0;
+    for (let i = 0; i <= steps.length; i++) {
+      if (i < steps.length && !isCovered(steps[i].at)) continue;
+      const piece = steps.slice(start, i);
+      if (piece.length * STRIDE >= config.sliver) pieces.push({ width, steps: piece });
+      start = i + 1;
+    }
+    return pieces;
+  });
+}
 
 /** Everything the seed and the settings decide. */
 function compose() {
@@ -135,7 +170,7 @@ function compose() {
   return {
     cell,
     streets,
-    wind: bands,
+    wind: config.broken ? breakAt(streets, bands) : bands,
     inks: { ground: palette.bg.css, grid: low[0].css, street: low[2].css, wind: mid[1].css },
   };
 }
@@ -172,6 +207,11 @@ function createPanel(onCompose: () => void, onDraw: () => void) {
   wind.addBinding(config, 'contrast', { min: 1.5, max: 9, step: 0.1 }).on('change', onCompose);
   wind.addBinding(config, 'first', { min: 1, max: 12, step: 1 }).on('change', onCompose);
   wind.addBinding(config, 'rounds', { min: 0, max: 6, step: 1 }).on('change', onCompose);
+
+  const streets = pane.addFolder({ title: 'streets' });
+  streets.addBinding(config, 'broken', { label: 'break wind' }).on('change', onCompose);
+  streets.addBinding(config, 'clear', { min: 0, max: 12, step: 0.5 }).on('change', onCompose);
+  streets.addBinding(config, 'sliver', { min: 0, max: 60, step: 1 }).on('change', onCompose);
 
   const grid = pane.addFolder({ title: 'grid' });
   grid.addBinding(config, 'cells', { min: 8, max: 40, step: 1 }).on('change', onCompose);
