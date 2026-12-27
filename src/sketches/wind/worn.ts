@@ -3,10 +3,24 @@ import type { Stroke, Vec2 } from '../city-map/packing';
 
 // Takes strokes out of a packed city and lets the wind carry them off. Every stroke blown away was
 // in the city, and it lands only where it touches no other: none are added, and any that find no
-// room before the edge of the paper are gone.
+// room before the edge of the paper are gone. Only a trail repeats a stroke, along its way.
 
-/** A stroke or a ring that the wind has or hasn't moved. `blown` is how far, 0 to stay. */
-export type Piece = { points: Vec2[]; kind: Stroke['kind'] | 'ring'; blown: number };
+/**
+ * A stroke or a ring that the wind has or hasn't moved. `blown` is how far, 0 to stay. `trail` tells
+ * which strokes are one stroke seen again and again.
+ */
+export type Piece = {
+  points: Vec2[];
+  kind: Stroke['kind'] | 'ring';
+  blown: number;
+  trail?: number;
+};
+
+/**
+ * Where blown strokes end up: 'spread' along the way, each leaving a 'trail' of itself to the edge of
+ * the paper, or in a 'drift' piled against the edge of the grid.
+ */
+export type Landing = 'spread' | 'trail' | 'drift';
 
 export type WearOptions = {
   size: number;
@@ -26,10 +40,15 @@ export type WearOptions = {
   gustWidth: number;
   /** How far strokes fly, from those that barely leave to those that go furthest. */
   flight: number;
-  /** How well streets hold on compared with what fills the blocks, 0 to 1. */
+  /** How well streets hold on compared with what fills the blocks. From 1 they hardly break. */
   hold: number;
   /** Distance over which a stroke swings round to the wind. */
   swing: number;
+  landing: Landing;
+  /** Share of the blown strokes that reach the drift. */
+  piled: number;
+  /** How far inside the paper the drift piles up. */
+  wall: number;
 };
 
 const STEP = 2;
@@ -177,6 +196,7 @@ export function wear(strokes: Stroke[], rings: Vec2[], options: WearOptions) {
   }
 
   let gone = 0;
+  let trails = 0;
   // Those that go least first, so that they take the places others have left.
   loosened.sort((a, b) => a.by - b.by);
   for (const { points, kind, by } of loosened) {
@@ -194,25 +214,50 @@ export function wear(strokes: Stroke[], rings: Vec2[], options: WearOptions) {
 
     // Most land soon and a few go a long way, so the stream thins out by itself.
     const wanted = flight * Math.max(0, by) ** 1.3 * -Math.log(1 - Random.value() * 0.98) * 0.5;
+    const piles = options.landing === 'drift' && Random.chance(options.piled);
+    const edge = options.landing === 'drift' ? options.wall : -40;
+    const isInside = ([x, y]: Vec2) => x > edge && y > edge && x < size - edge && y < size - edge;
+    const put = (body: Vec2[], blown: number, trail?: number) => {
+      (kind === 'ring' ? around(body[0]) : body).forEach(room.take);
+      (kind === 'ring' ? spots : still).push({ points: body, kind, blown, trail });
+    };
+    const land = (from: Vec2, blown: number, turn = 0) => {
+      const body =
+        kind === 'ring'
+          ? [from]
+          : settle(turn ? shape.map((angle) => angle + turn) : shape, from, blown);
+      const taken = kind === 'ring' ? around(from) : body;
+      if (!taken.every(room.isFree) || (options.landing === 'drift' && !taken.every(isInside)))
+        return undefined;
+      return body;
+    };
+
     let blown = 0;
-    let landed: Vec2[] | undefined;
-    while (at[0] > -40 && at[1] > -40 && at[0] < size + 40 && at[1] < size + 40) {
-      if (blown >= wanted) {
-        const body = kind === 'ring' ? [at] : settle(shape, at, blown);
-        if ((kind === 'ring' ? around(at) : body).every(room.isFree)) {
-          landed = body;
-          break;
+    let landed = false;
+    const way: Vec2[] = [];
+    while (isInside(at)) {
+      if (piles) way.push(at);
+      else if (blown >= (options.landing === 'trail' ? 0 : wanted)) {
+        const body = land(at, blown);
+        if (body) {
+          put(body, blown, options.landing === 'trail' ? trails : undefined);
+          landed = true;
+          if (options.landing !== 'trail' || kind === 'ring') break;
         }
       }
       at = move(at, windAt(at), STEP);
       blown += STEP;
     }
-    if (!landed) {
-      gone++;
-      continue;
+    // The drift grows from the edge back towards the city.
+    for (let i = way.length - 1; i > 0 && !landed; i--) {
+      // What doesn't fit as it is may fit lying across.
+      const body = land(way[i], i * STEP) ?? land(way[i], i * STEP, Math.PI / 2);
+      if (!body) continue;
+      put(body, i * STEP);
+      landed = true;
     }
-    (kind === 'ring' ? around(landed[0]) : landed).forEach(room.take);
-    (kind === 'ring' ? spots : still).push({ points: landed, kind, blown });
+    trails++;
+    if (!landed) gone++;
   }
   return { strokes: still, rings: spots, gone };
 }

@@ -10,11 +10,13 @@ import { createWind, dates } from './field';
 import type { Vec2 } from './field';
 import places from './places.json';
 import { wear } from './worn';
+import type { Landing } from './worn';
 
 // Let nature finish it. One Toronto postal area, packed with strokes as in
 // city-map/toronto-postal-code.ts, and then left out in the wind of one real day. The side the
 // wind comes from stays whole. On the other side strokes come loose, swing round and blow away, and
 // the further one has gone the later in the day it is: the stream bends where the wind changed.
+// Blown strokes can also leave a trail of themselves, or pile up in a drift at the edge of the grid.
 //
 // Streets © OpenStreetMap contributors (ODbL), via Overture Maps. See scripts/toronto-streets.py.
 // Wind from NOAA's HRRR weather model. See scripts/toronto-wind.py.
@@ -24,23 +26,30 @@ type Inks = 'colour' | 'black and white';
 /** One day in August the wind turned half a circle. On both January 6ths here it blew west. */
 const august = { date: '2024-08-18', hour: 8, hours: 9 };
 
+/** What every saved version starts from, so that one leaves nothing behind for the next. */
+const usual = { landing: 'spread', hold: 0.3, swing: 60, piled: 0.85, stroke: 4.4, gap: 1.9 };
+const ink = { inks: 'black and white', ground: 'light', gridLine: 0.6 };
+const inkM9A = {
+  ...usual,
+  ...august,
+  ...ink,
+  ...{ seed: '47', code: 'M9A' },
+  ...{ scale: 0.72, reach: 0.8, fray: 0.45, gusts: 0.3, gustWidth: 110, flight: 800 },
+};
+
 /** Versions worth keeping. */
 const saved = {
   M9A: {
+    ...usual,
     ...august,
     seed: '47',
     code: 'M9A',
     ...{ scale: 0.72, reach: 0.8, fray: 0.45, gusts: 0.3, gustWidth: 110, flight: 800 },
     ...{ inks: 'colour', ground: '', gridLine: 1.2 },
   },
-  'M9A, black on white': {
-    ...august,
-    seed: '47',
-    code: 'M9A',
-    ...{ scale: 0.72, reach: 0.8, fray: 0.45, gusts: 0.3, gustWidth: 110, flight: 800 },
-    ...{ inks: 'black and white', ground: 'light', gridLine: 0.6 },
-  },
+  'M9A, black on white': inkM9A,
   M4L: {
+    ...usual,
     ...{ date: '2024-01-06', hour: 11, hours: 14 },
     seed: '7',
     code: 'M4L',
@@ -48,6 +57,7 @@ const saved = {
     ...{ inks: 'colour', ground: '', gridLine: 1.2 },
   },
   M2H: {
+    ...usual,
     ...august,
     hours: 8,
     seed: '43',
@@ -56,11 +66,32 @@ const saved = {
     ...{ inks: 'colour', ground: '', gridLine: 1.2 },
   },
   'M2H, white on black': {
+    ...usual,
     ...{ date: '2026-01-06', hour: 12, hours: 13 },
     seed: '43',
     code: 'M2H',
     ...{ scale: 0.72, reach: 1, fray: 0.6, gusts: 0.35, gustWidth: 110, flight: 900 },
     ...{ inks: 'black and white', ground: 'dark', gridLine: 0.6 },
+  },
+  'M4L, trails': {
+    ...usual,
+    ...{ date: '2024-01-06', hour: 11, hours: 14 },
+    seed: '7',
+    code: 'M4L',
+    landing: 'trail',
+    ...{ scale: 0.8, reach: 0.8, fray: 0.45, gusts: 0.35, gustWidth: 110, flight: 800 },
+    ...{ inks: 'colour', ground: '', gridLine: 1.2 },
+  },
+  'M9A, trails': { ...inkM9A, landing: 'trail' },
+  'M9A, drift': {
+    ...inkM9A,
+    landing: 'drift',
+    ...{ swing: 3000, piled: 0.93, reach: 0.95, fray: 0.4, gusts: 0.25 },
+  },
+  'M9A, bones': { ...inkM9A, hold: 3, reach: 1.2, fray: 0.4, gusts: 0.2 },
+  'M9A, big': {
+    ...inkM9A,
+    ...{ stroke: 9, gap: 3.4, scale: 0.9, reach: 0.85, gustWidth: 150 },
   },
 } as const;
 
@@ -82,6 +113,9 @@ const config = {
   flight: 800,
   hold: 0.3,
   swing: 60,
+  /** Where blown strokes end up, and the share of them that a drift gathers. */
+  landing: 'spread' as Landing,
+  piled: 0.85,
   cells: 24,
   margin: 1,
   gridLine: 1.2,
@@ -170,6 +204,7 @@ function compose() {
     outline,
     windAt,
     towards,
+    wall: config.margin * cell + pitch,
   });
   const blown = worn.strokes.filter((stroke) => stroke.blown > 0).length;
   console.log(
@@ -179,10 +214,16 @@ function compose() {
     `${worn.strokes.length} strokes, ${blown} blown, ${worn.gone} gone`,
   );
 
-  const strokes = worn.strokes.map(({ points, kind }) => ({
-    points,
-    ink: Random.pick(kind === 'street' ? [inks[0], inks[0], inks[1]] : inks) as string,
-  }));
+  // A trail is one stroke seen again and again, so it keeps its ink.
+  const trailInks = new Map<number, string>();
+  const strokes = worn.strokes.map(({ points, kind, trail }) => {
+    const known = trail === undefined ? undefined : trailInks.get(trail);
+    const ink =
+      known ?? (Random.pick(kind === 'street' ? [inks[0], inks[0], inks[1]] : inks) as string);
+    if (trail !== undefined) trailInks.set(trail, ink);
+    return { points, ink };
+  });
+
   const colours = { ground: palette.bg.css, grid: palette.tiers.mid[0].css, ring: inks[0] };
   if (config.inks === 'black and white') {
     const [ground, ink] =
@@ -249,8 +290,12 @@ function createPanel(compose: () => string) {
   slider(wind, 'gusts', 0, 0.6, 0.01);
   slider(wind, 'gustWidth', 20, 400, 5);
   slider(wind, 'flight', 20, 900, 10);
-  slider(wind, 'hold', 0, 1, 0.01);
-  slider(wind, 'swing', 5, 300, 5);
+  slider(wind, 'hold', 0, 3, 0.01);
+  slider(wind, 'swing', 5, 3000, 5);
+  wind
+    .addBinding(config, 'landing', { options: optionsOf(['spread', 'trail', 'drift']) })
+    .on('change', onCompose);
+  slider(wind, 'piled', 0, 1, 0.01);
 
   const city = pane.addFolder({ title: 'city' });
   slider(city, 'scale', 0.3, 1, 0.01);
