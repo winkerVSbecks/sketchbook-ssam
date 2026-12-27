@@ -69,13 +69,13 @@ const sparsest = {
   width: 2.4,
 };
 
-/** In two flat colours, weight and dashes tell the streets, the blocks and the wind apart. */
+/** In two flat colours, only weight and dashes tell the city from the wind around it. */
 const plain = {
   ...sparser,
   inks: 'black and white',
   fill: 'through',
   stroke: 7.6,
-  blockStroke: 3.8,
+  blockStroke: 7.6,
   chop: false,
   gridLine: 0.5,
 } as const;
@@ -160,7 +160,7 @@ const config = {
   dash: 20,
   dashGap: 6,
   /** Width of the wind between the streets. */
-  blockStroke: 3.8,
+  blockStroke: 7.6,
   /** Cut the strokes that follow the wind into shorter ones. */
   chop: false,
 };
@@ -197,15 +197,40 @@ function beyond(from: Vec2, to: Vec2, distance: number): Vec2 {
 }
 
 /** The pieces of a band where a test holds, but for those too short to read as a line. */
-function piecesOf({ width, steps }: Band, isKept: (at: Vec2) => boolean): Band[] {
+function piecesOf(
+  { width, steps }: Band,
+  isKept: (at: Vec2) => boolean,
+  shortest = SLIVER,
+): Band[] {
   const pieces: Band[] = [];
   let start = 0;
   for (let i = 0; i <= steps.length; i++) {
     if (i < steps.length && isKept(steps[i].at)) continue;
-    if ((i - start) * STRIDE >= SLIVER) pieces.push({ width, steps: steps.slice(start, i) });
+    if ((i - start) * STRIDE >= shortest) pieces.push({ width, steps: steps.slice(start, i) });
     start = i + 1;
   }
   return pieces;
+}
+
+/** Remembers places, and tells whether another is at least `distance` from all of them. */
+function createRoom(distance: number) {
+  const taken = new Map<string, Vec2[]>();
+  const cellOf = (value: number) => Math.floor(value / distance);
+  const near = [-1, 0, 1];
+  return {
+    take(at: Vec2) {
+      const key = `${cellOf(at[0])},${cellOf(at[1])}`;
+      taken.set(key, [...(taken.get(key) ?? []), at]);
+    },
+    isFree: ([x, y]: Vec2) =>
+      near.every((i) =>
+        near.every((j) =>
+          (taken.get(`${cellOf(x) + i},${cellOf(y) + j}`) ?? []).every(
+            (other) => Math.hypot(other[0] - x, other[1] - y) >= distance,
+          ),
+        ),
+      ),
+  };
 }
 
 /** Cuts a long band into strokes of different lengths, with a gap between them. */
@@ -332,9 +357,19 @@ function compose() {
     strokes.push({ points, width, ink: Random.pick(inks) as string });
   if (isThrough) {
     const isBlock = createBlocks(config.gap + config.blockStroke / 2);
-    lines
-      .flatMap((line) => piecesOf(line, isBlock))
-      .forEach((piece) => addToBlocks(pointsOf(piece), config.blockStroke));
+    // Lines may run closer together than they are wide here, and then the later one gives way.
+    const room = createRoom(config.blockStroke + config.gap);
+    lines.forEach((line) => {
+      const pieces = piecesOf(
+        line,
+        (at) => isBlock(at) && room.isFree(at),
+        Math.max(SLIVER, config.blockStroke),
+      ).map(pointsOf);
+      pieces.forEach((points) => {
+        addToBlocks(points, config.blockStroke);
+        points.forEach(room.take);
+      });
+    });
   } else if (config.fill === 'wind') {
     const { bands } = fillWithBands({
       ...weather,
