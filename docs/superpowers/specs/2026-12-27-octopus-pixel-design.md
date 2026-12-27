@@ -1,6 +1,6 @@
 # Isometric pixel octopus
 
-**Status:** awaiting approval
+**Status:** approved 2026-12-27, built
 
 ## Intent
 
