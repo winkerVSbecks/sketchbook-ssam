@@ -42,8 +42,8 @@ const full = {
 };
 const sparser = {
   ...full,
-  apart: 14,
-  windGap: 2.5,
+  apart: 22,
+  windGap: 4,
   blockGap: 8.9,
   shortest: 120,
   dash: 20,
@@ -52,8 +52,8 @@ const sparser = {
 };
 const sparse = {
   ...sparser,
-  apart: 26,
-  windGap: 5,
+  apart: 32,
+  windGap: 6,
   blockGap: 15.9,
   dash: 24,
   dashGap: 7,
@@ -144,8 +144,8 @@ const config = {
   width: 1.8,
   contrast: 3,
   /** Space a new line needs around its start, and how close it may then come to another. */
-  apart: 14,
-  windGap: 2.5,
+  apart: 22,
+  windGap: 4,
   /** The same gap for the lines between the streets. */
   blockGap: 8.9,
   /** Shortest line of wind outside the area. */
@@ -316,6 +316,8 @@ function compose() {
     gap: config.windGap,
     apart: config.apart,
     edge: 4,
+    // So that the wind is as sparse inside the city as around it.
+    even: isThrough,
     lengths: [900, 600, 400, 250, 120, 60].filter((length) => length >= config.shortest),
     passes: Array.from({ length: ROUNDS + 1 }, (_, i) => (cell * FIRST) / 2 ** i)
       // Starts much closer together than the lines can be are only slow.

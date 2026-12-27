@@ -223,15 +223,47 @@ export type FillOptions = BandOptions & {
   startHour: number;
   /** Most hours the wind carries a band. */
   hours: number;
+  /** Start each band right beside one that is laid, for even gaps, before the grids fill the rest. */
+  even?: boolean;
 };
+
+/** Units between the places along a band where another might start beside it. */
+const BESIDE = 12;
 
 /** Starts a band at every point of each grid that has room for one. The rest is up to the wind. */
 export function fillWithBands(fill: FillOptions) {
-  const { passes, lengths, startHour, hours, streets = [], ...options } = fill;
+  const { passes, lengths, startHour, hours, streets = [], even = false, ...options } = fill;
   const { size, margin } = options;
   const { grow, lay, layStreet } = createBands(options);
   const paved = streets.flatMap(({ points, width }) => layStreet(points, width, SHORTEST_STREET));
   const laid: Band[] = [];
+  if (even) {
+    const { gap, apart = gap } = options;
+    const width = () => Random.pick(passes[0].widths) as number;
+    const first = grow([size / 2, size / 2], width(), hours, startHour);
+    if (first) {
+      lay(first);
+      laid.push(first);
+    }
+    for (const length of lengths) {
+      // Goes on over the bands that are laid on the way.
+      for (const beside of laid) {
+        for (let i = 0; i < beside.steps.length; i += BESIDE / STRIDE) {
+          const { at, angle } = beside.steps[i];
+          for (const side of [1, -1]) {
+            const next = width();
+            // A little over, as the raster rounds places to its cells.
+            const off = side * (beside.width / 2 + apart + next / 2 + 1 / DETAIL);
+            const from: Vec2 = [at[0] - Math.sin(angle) * off, at[1] + Math.cos(angle) * off];
+            const band = grow(from, next, hours, startHour);
+            if (!band || band.steps.length * STRIDE < length) continue;
+            lay(band);
+            laid.push(band);
+          }
+        }
+      }
+    }
+  }
   for (const { spacing, widths } of passes) {
     const count = Math.round((size - margin * 2) / spacing);
     const place = (i: number) => margin + (i + 0.5) * spacing;
