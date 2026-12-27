@@ -4,8 +4,12 @@ export const BLOCKS = 7;
 /** Samples of the lamp's view of the blinds. */
 export const VIEW = [1280, 896] as const;
 
-// The scene, in block widths: seven blocks hang in a window, a lamp stands behind them, and the
-// viewer is in the room in front, where the air is hazy enough to show the light.
+/** Places on the floor that pass their light on to the rest of the room. */
+export const SPOTS = [10, 8] as const;
+
+// The scene, in block widths: a closed, dark room whose far wall is the seven blocks, edge to edge.
+// The lamp is outside. Nothing in the room is lit except by what comes through the gaps, straight
+// or off the floor, and the air is hazy enough to show it.
 const scene = /* wgsl */ `
 struct Uniforms {
   size: vec2f,
@@ -20,19 +24,21 @@ struct Uniforms {
   light: vec4f,
   room: vec4f,
   twist: array<vec4f, 2>,
+  /** x: how rough everything is, from 0 to 1. */
+  rough: vec4f,
+  /** Each block's own faults: shift, lean, width, and where its wobble starts. */
+  odd: array<vec4f, 7>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
 const PI = 3.14159265;
 const TALL = 7.3;
 const PITCH = 1.5;
-const HALF_ROW = 5.55;
-const FLOOR = -0.35;
-const HEAD = 7.5;
-const WALL = 0.5;
+const HALF = 5.08;
+const DEEP = 15.0;
 /** The part of the blinds' own plane that the lamp's view covers. */
-const VIEW_MIN = vec2f(-6.4, -1.4);
-const VIEW_MAX = vec2f(6.4, 8.6);
+const VIEW_MIN = vec2f(-5.3, -0.2);
+const VIEW_MAX = vec2f(5.3, 7.5);
 const VIEW_SIZE = vec2f(${VIEW[0]}.0, ${VIEW[1]}.0);
 
 fn box2(p: vec2f, b: vec2f) -> f32 {
@@ -44,15 +50,16 @@ fn box2(p: vec2f, b: vec2f) -> f32 {
 fn untwist(p: vec3f, i: i32) -> vec2f {
   let twist = u.twist[i / 4][i % 4];
   let down = clamp(1.0 - p.y / TALL, 0.0, 1.0);
-  let turn = PI * max(0.0, down - (1.0 - twist));
-  let x = p.x - (f32(i) - 3.0) * PITCH;
+  let odd = u.odd[i];
+  let turn = PI * max(0.0, down - (1.0 - twist)) + sin(p.y * 1.7 + odd.w) * sin(p.y * 0.6 + odd.w * 2.0) * 0.09 * u.rough.x;
+  let x = p.x - (f32(i) - 3.0) * PITCH - odd.x - odd.y * (p.y / TALL - 0.5);
   let c = cos(turn);
   let s = sin(turn);
   return vec2f(x * c - p.z * s, x * s + p.z * c);
 }
 
 fn block(p: vec3f, i: i32) -> f32 {
-  let d = box2(untwist(p, i), vec2f(0.5, ${THICK / 2}) - 0.012) - 0.012;
+  let d = box2(untwist(p, i), vec2f(0.5 + u.odd[i].z, ${THICK / 2}) - 0.012) - 0.012;
   let h = abs(p.y - TALL * 0.5) - TALL * 0.5;
   return min(max(d, h), 0.0) + length(max(vec2f(d, h), vec2f(0.0)));
 }
@@ -62,13 +69,12 @@ fn nearest(x: f32) -> i32 { return clamp(i32(round(x / PITCH)) + 3, 0, ${BLOCKS 
 fn blocks(p: vec3f) -> f32 {
   let i = nearest(p.x);
   let side = select(-1, 1, p.x > (f32(i) - 3.0) * PITCH);
-  return min(block(p, i), block(p, clamp(i + side, 0, ${BLOCKS - 1}))) * 0.92;
+  return min(block(p, i), block(p, clamp(i + side, 0, ${BLOCKS - 1}))) * 0.88;
 }
 
-/** The wall round the window, and the floor. */
+/** The room from inside. It runs on past the blinds, where it is never drawn. */
 fn room(p: vec3f) -> f32 {
-  let opening = box2(p.xy - vec2f(0.0, (HEAD + FLOOR) * 0.5 - 1.0), vec2f(HALF_ROW, (HEAD - FLOOR) * 0.5 + 1.0));
-  return min(max(abs(p.z) - WALL, -opening), p.y - FLOOR);
+  return min(min(HALF - abs(p.x), p.y), min(TALL - p.y, DEEP - p.z));
 }
 
 fn map(p: vec3f) -> f32 { return min(blocks(p), room(p)); }
@@ -79,50 +85,8 @@ fn normal(p: vec3f) -> vec3f {
 }
 `;
 
-// The lamp looks first. One ray for every place it can look, through the window: how far it gets,
-// how narrowly it passes a block, and which side of the block it grazes on the way.
-export const lookWgsl = /* wgsl */ `
-${scene}
-@group(0) @binding(1) var<storage, read_write> look: array<vec4f>;
-
-@compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3u) {
-  if (f32(id.x) >= VIEW_SIZE.x || f32(id.y) >= VIEW_SIZE.y) { return; }
-  let at = mix(VIEW_MIN, VIEW_MAX, (vec2f(id.xy) + 0.5) / VIEW_SIZE);
-  let away = vec3f(at, 0.0) - u.lamp.xyz;
-  let far = length(away);
-  let rd = away / far;
-  // Only the slab of air the window stands in can hold anything back.
-  var t = (-0.62 - u.lamp.z) / rd.z;
-  let end = (0.62 - u.lamp.z) / rd.z;
-  var open = 1.0;
-  var reach = 1e5;
-  var graze = vec2f(0.0);
-  for (var i = 0; i < 80; i++) {
-    let p = u.lamp.xyz + rd * t;
-    let b = blocks(p);
-    let opening = box2(p.xy - vec2f(0.0, (HEAD + FLOOR) * 0.5 - 1.0), vec2f(HALF_ROW, (HEAD - FLOOR) * 0.5 + 1.0));
-    let d = min(b, max(abs(p.z) - WALL, -opening));
-    if (d < 0.002) { reach = t; open = 0.0; break; }
-    open = min(open, d * 45.0);
-    let through = untwist(p, nearest(p.x)).y;
-    let near = exp(-b * 9.0) * 0.12;
-    graze += select(vec2f(near, 0.0), vec2f(0.0, near), through < 0.0);
-    t += clamp(d, 0.008, 0.2);
-    if (t > end) { break; }
-  }
-  look[id.y * u32(VIEW_SIZE.x) + id.x] = vec4f(reach, smoothstep(0.0, 1.0, open), min(graze, vec2f(1.0)));
-}
-`;
-
-export const drawWgsl = /* wgsl */ `
-${scene}
+const light = /* wgsl */ `
 @group(0) @binding(1) var<storage, read> look: array<vec4f>;
-
-@vertex
-fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
-}
 
 /** How much of the lamp a point sees, and what its light has grazed on the way there. */
 fn lit(p: vec3f) -> vec3f {
@@ -130,7 +94,7 @@ fn lit(p: vec3f) -> vec3f {
   if (away.z <= 0.0) { return vec3f(1.0, 0.0, 0.0); }
   let on = u.lamp.xyz + away * (-u.lamp.z / away.z);
   let at = (on.xy - VIEW_MIN) / (VIEW_MAX - VIEW_MIN);
-  if (any(at <= vec2f(0.002)) || any(at >= vec2f(0.998))) { return vec3f(select(0.0, 1.0, p.z < -WALL), 0.0, 0.0); }
+  if (any(at <= vec2f(0.002)) || any(at >= vec2f(0.998))) { return vec3f(0.0); }
   let g = at * VIEW_SIZE - 0.5;
   let c = vec2i(floor(g));
   let f = fract(g);
@@ -181,11 +145,99 @@ fn noise(x: vec3f) -> f32 {
     f.z);
 }
 
-/** Air, thicker in some places than others; it repeats once a loop. */
+/** Air, thicker in some places than others; it drifts, and repeats once a loop. */
 fn air(p: vec3f) -> f32 {
   let a = u.time * 2.0 * PI;
-  let q = p * vec3f(0.45, 0.6, 0.45) + vec3f(cos(a), sin(a), sin(a)) * 0.35;
-  return mix(1.0, 0.35 + 1.3 * (0.65 * noise(q) + 0.35 * noise(q * 2.3)), 0.7);
+  let q = p * vec3f(0.5, 0.7, 0.5) + vec3f(cos(a), sin(a), sin(a)) * 0.5;
+  let bent = q + (noise(q * 0.8 + 7.0) - 0.5) * 1.6;
+  let n = 0.5 * noise(bent) + 0.3 * noise(bent * 2.3) + 0.2 * noise(bent * 5.1);
+  return mix(1.0, 0.12 + 5.5 * n * n * n + 0.35 * n, u.rough.x);
+}
+`;
+
+// The lamp looks first. One ray for every place it can look, through the window: how far it gets,
+// how narrowly it passes a block, and which side of the block it grazes on the way.
+export const lookWgsl = /* wgsl */ `
+${scene}
+@group(0) @binding(1) var<storage, read_write> look: array<vec4f>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (f32(id.x) >= VIEW_SIZE.x || f32(id.y) >= VIEW_SIZE.y) { return; }
+  let at = mix(VIEW_MIN, VIEW_MAX, (vec2f(id.xy) + 0.5) / VIEW_SIZE);
+  let away = vec3f(at, 0.0) - u.lamp.xyz;
+  let far = length(away);
+  let rd = away / far;
+  // Only the slab of air the window stands in can hold anything back.
+  var t = (-0.62 - u.lamp.z) / rd.z;
+  let end = (0.62 - u.lamp.z) / rd.z;
+  var open = 1.0;
+  var reach = 1e5;
+  var graze = vec2f(0.0);
+  for (var i = 0; i < 80; i++) {
+    let p = u.lamp.xyz + rd * t;
+    let b = blocks(p);
+    let d = max(b, 0.0);
+    if (d < 0.002) { reach = t; open = 0.0; break; }
+    open = min(open, d * 24.0);
+    let through = untwist(p, nearest(p.x)).y;
+    let near = exp(-b * 9.0) * 0.12;
+    graze += select(vec2f(near, 0.0), vec2f(0.0, near), through < 0.0);
+    t += clamp(d, 0.008, 0.2);
+    if (t > end) { break; }
+  }
+  // Floor, ceiling and side walls close the room: no light comes round the blinds.
+  if (abs(at.x) > HALF || at.y < 0.0 || at.y > TALL) { reach = 0.0; open = 0.0; }
+  look[id.y * u32(VIEW_SIZE.x) + id.x] = vec4f(reach, smoothstep(0.0, 1.0, open), min(graze, vec2f(1.0)));
+}
+`;
+
+// Then the floor: what lands on each patch of it goes on to light the walls and the blocks.
+export const spotsWgsl = /* wgsl */ `
+${scene}
+${light}
+@group(0) @binding(2) var<storage, read_write> spots: array<vec4f>;
+
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  var sum = vec3f(0.0);
+  for (var i = 0; i < 64; i++) {
+    let in_ = (vec2f(id.xy) + (vec2f(f32(i % 8), f32(i / 8)) + 0.5) / 8.0) / vec2f(${SPOTS[0]}.0, ${SPOTS[1]}.0);
+    let p = vec3f((in_.x * 2.0 - 1.0) * HALF, 0.02, in_.y * DEEP);
+    sum += arriving(p) * max(normalize(u.lamp.xyz - p).y, 0.0);
+  }
+  spots[id.y * ${SPOTS[0]}u + id.x] = vec4f(sum / 64.0, 1.0);
+}
+`;
+
+export const drawWgsl = /* wgsl */ `
+${scene}
+${light}
+@group(0) @binding(2) var<storage, read> spots: array<vec4f>;
+
+/** Light that reaches a point off the floor. */
+fn bounced(p: vec3f, n: vec3f) -> vec3f {
+  var sum = vec3f(0.0);
+  let area = 2.0 * HALF * DEEP / ${SPOTS[0] * SPOTS[1]}.0;
+  for (var i = 0; i < ${SPOTS[0] * SPOTS[1]}; i++) {
+    let at = (vec2f(f32(i % ${SPOTS[0]}), f32(i / ${SPOTS[0]})) + 0.5) / vec2f(${SPOTS[0]}.0, ${SPOTS[1]}.0);
+    let to = vec3f((at.x * 2.0 - 1.0) * HALF, 0.0, at.y * DEEP) - p;
+    let d2 = dot(to, to);
+    let w = to / sqrt(d2);
+    // What has bounced more than once comes weakly from everywhere, most of all from the room behind.
+    sum += spots[i].rgb * (max(dot(n, w), 0.0) * max(-w.y, 0.0) / (d2 + 1.0) + 0.0012 + 0.007 * max(n.z, 0.0));
+  }
+  return sum * u.room.rgb * area / PI;
+}
+
+/** Uneven plaster: how a surface differs from flat paint. */
+fn worn(p: vec3f) -> f32 {
+  return 0.45 * noise(p * 0.9) + 0.3 * noise(p * vec3f(3.1, 1.3, 3.1)) + 0.25 * noise(p * 11.0);
+}
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }
 
 /** What is out there behind the window. */
@@ -214,33 +266,37 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
 
   var colour = outside(rd);
   let p = eye + rd * t;
-  if (hit && p.z > -WALL - 0.3) {
-    let n = normal(p);
+  if (hit && p.z > -0.6) {
+    var n = normal(p);
     let to = normalize(u.lamp.xyz - p);
+    let rough = u.rough.x;
     var paint = u.room.rgb;
-    var through = 0.0;
+    var shiny = 0.0;
+    var grain = p;
     if (blocks(p) < room(p)) {
       let i = nearest(p.x);
       let q = untwist(p, i);
-      let side = abs(q) - vec2f(0.5, ${THICK / 2});
+      let side = abs(q) - vec2f(0.5 + u.odd[i].z, ${THICK / 2});
       paint = select(select(u.back.rgb, u.front.rgb, q.y > 0.0), u.edge.rgb, side.x > side.y);
-      through = 1.0;
+      shiny = 1.0;
+      // The marks belong to the block and turn with it.
+      grain = vec3f(q.x * 2.0 + f32(i) * 9.0, p.y * 0.6, q.y * 2.0);
     }
-    // The room side of the wall faces away from the lamp; its rim would catch a stray line.
-    let rim = through < 0.5 && p.y > FLOOR + 0.05 && p.z > WALL - 0.04;
-    let sun = select(arriving(p + n * 0.02) * max(dot(n, to), 0.0), vec3f(0.0), rim);
-    // The haze itself lights the room a little, most of all near the window.
-    let glow = u.light.rgb * 0.05 + u.front.rgb * 0.05;
-    let fill = glow * (0.55 + 0.45 * n.y) * exp(-max(p.z, 0.0) * 0.06) + u.back.rgb * 0.05 * max(-n.z, 0.0);
-    let shine = pow(max(dot(reflect(rd, n), to), 0.0), 40.0) * 0.25 * through;
-    colour = paint * (sun * 0.75 + fill * mix(1.2, 4.0, through)) + arriving(p + n * 0.02) * shine;
+    let e = vec2f(0.03, 0.0);
+    let bump = vec3f(worn(grain + e.xyy), worn(grain + e.yxy), worn(grain + e.yyx)) - worn(grain);
+    n = normalize(n - bump * 1.6 * rough);
+    paint *= mix(1.0, 0.45 + 1.1 * worn(grain + 31.0), rough);
+    let got = arriving(p + n * 0.02);
+    let sun = got * max(dot(n, to), 0.0);
+    let shine = pow(max(dot(reflect(rd, n), to), 0.0), 40.0) * 0.25 * shiny;
+    colour = paint * (sun * 0.75 + bounced(p, n) * u.lamp.w) + got * shine;
   } else {
     t = min(t, 40.0);
   }
 
   // The light in the air between here and there.
   let steps = 110;
-  let last = min(t, select(t, (-WALL - eye.z) / rd.z, rd.z < 0.0));
+  let last = min(t, select(t, (-0.6 - eye.z) / rd.z, rd.z < 0.0));
   let dt = last / f32(steps);
   let jitter = fract(52.9829189 * fract(dot(at.xy, vec2f(0.06711056, 0.00583715))));
   var seen = 1.0;
@@ -264,7 +320,12 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
 
   colour = 1.0 - exp(-colour * u.light.w);
   colour = pow(colour, vec3f(1.0 / 2.2));
-  colour += (hash(at.xy + u.time * 977.0) - 0.5) * 0.022;
+  // Film grain: two sizes, strongest in the middle tones.
+  let shift = floor(u.time * 288.0) * vec2f(17.3, 31.7);
+  let fine = hash(at.xy + shift) + hash(at.xy + shift + 57.0) - 1.0;
+  let coarse = noise(vec3f(at.xy * 0.55 + shift, 3.0)) - 0.5;
+  let tone = dot(colour, vec3f(0.3, 0.6, 0.1));
+  colour += (fine * 0.09 + coarse * 0.12) * (0.25 + 2.2 * tone * (1.0 - tone)) * u.rough.x + (hash(at.xy) - 0.5) / 255.0;
   return vec4f(colour, 1.0);
 }
 `;
