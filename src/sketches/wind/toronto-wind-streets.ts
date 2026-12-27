@@ -40,10 +40,10 @@ const places: Record<string, Place> = {
 
 /** Versions worth keeping. */
 const saved = {
-  calm: { seed: '42', place: 'calm', ground: 'light' },
-  night: { seed: '51', place: 'calm', ground: 'dark' },
-  city: { seed: '52', place: 'city', ground: 'light' },
-  lake: { seed: '55', place: 'lake', ground: 'light' },
+  calm: { seed: '42', place: 'calm', ground: 'light', contrast: 2.7 },
+  night: { seed: '51', place: 'calm', ground: 'dark', contrast: 5 },
+  city: { seed: '52', place: 'city', ground: 'light', contrast: 2.7 },
+  lake: { seed: '55', place: 'lake', ground: 'light', contrast: 2.7 },
 } as const;
 
 /** Clear space between two pieces of street. */
@@ -63,10 +63,13 @@ const config = {
   hours: 8,
   cuts: true,
   /** Widest line of wind, and the least space between two. */
-  width: 8,
+  width: 2.2,
   gap: 5,
+  /** Contrast of the wind and of the streets against the ground, as WCAG ratios. */
+  contrast: 2.7,
+  streetContrast: 1.6,
   /** Clear edge around the wind, where it crosses the city. */
-  edge: 2,
+  edge: 1.5,
   cells: 24,
   margin: 1,
   gridLine: 1.2,
@@ -79,13 +82,13 @@ const SIZE = 1080;
 /** Everything the seed and the settings decide. */
 function compose() {
   Random.setSeed(config.seed);
-  // Streets a little stronger than a wash, so that they hold up under the wind.
+  // One colour for each layer: the wind quiet, the streets and the grid paler still.
   const palette = cuspPalette({
     count: 3,
     ground: config.ground || undefined,
-    targets: { low: 2 },
+    targets: { mid: config.contrast, low: config.streetContrast },
   });
-  const { high, low } = palette.tiers;
+  const { mid, low } = palette.tiers;
   const { middle, km, street, smallest } = places[config.place];
   const cell = SIZE / (config.cells + config.margin * 2);
   const metres = (km * 1000) / cell;
@@ -119,20 +122,18 @@ function compose() {
     ...frame,
     gap: config.gap,
     // The first lines start in the middle of every cell, and each finer grid doubles that.
-    passes: [[1, 0.6], [0.6, 0.35], [0.35, 0.25]].map((widths, i) => ({
+    passes: [[1, 0.75], [0.75, 0.55], [0.55, 0.45]].map((widths, i) => ({
       spacing: cell / 2 ** i,
       widths: widths.map((width) => width * config.width),
     })),
   });
   console.log('seed:', config.seed, `${streets.length} pieces of street, ${bands.length} of wind`);
 
-  const inks = [high[0], high[1]].map(({ css }) => css);
   return {
-    palette,
     cell,
     streets,
-    streetInk: low[2].css,
-    wind: bands.map((band) => ({ ...band, ink: Random.pick(inks) as string })),
+    wind: bands,
+    inks: { ground: palette.bg.css, grid: low[0].css, street: low[2].css, wind: mid[1].css },
   };
 }
 
@@ -164,9 +165,10 @@ function createPanel(onCompose: () => void, onDraw: () => void) {
     .addBinding(config, 'startHour', { min: 0, max: 23, step: 1, label: 'from hour' })
     .on('change', onCompose);
   wind.addBinding(config, 'hours', { min: 1, max: 24, step: 1 }).on('change', onCompose);
-  wind.addBinding(config, 'width', { min: 2, max: 24, step: 0.5 }).on('change', onCompose);
+  wind.addBinding(config, 'width', { min: 0.6, max: 12, step: 0.1 }).on('change', onCompose);
   wind.addBinding(config, 'gap', { min: 1, max: 20, step: 0.5 }).on('change', onCompose);
   wind.addBinding(config, 'edge', { min: 0, max: 6, step: 0.5 }).on('change', onDraw);
+  wind.addBinding(config, 'contrast', { min: 1.5, max: 9, step: 0.1 }).on('change', onCompose);
   wind.addBinding(config, 'cuts').on('change', onDraw);
 
   const grid = pane.addFolder({ title: 'grid' });
@@ -204,11 +206,11 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   );
 
   wrap.render = ({ width, height }: SketchProps) => {
-    const { palette, cell, streets, streetInk, wind } = piece;
-    context.fillStyle = palette.bg.css;
+    const { cell, streets, wind, inks } = piece;
+    context.fillStyle = inks.ground;
     context.fillRect(0, 0, width, height);
 
-    context.strokeStyle = palette.tiers.mid[0].css;
+    context.strokeStyle = inks.grid;
     context.lineWidth = config.gridLine;
     context.lineCap = 'square';
     context.lineJoin = 'round';
@@ -237,10 +239,10 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
       });
       context.stroke();
     };
-    streets.forEach((band) => draw(band, palette.bg.css, STREET_GAP));
-    streets.forEach((band) => draw(band, streetInk));
-    if (config.edge > 0) wind.forEach((band) => draw(band, palette.bg.css, config.edge));
-    wind.forEach((band) => draw(band, band.ink, 0, config.cuts));
+    streets.forEach((band) => draw(band, inks.ground, STREET_GAP));
+    streets.forEach((band) => draw(band, inks.street));
+    if (config.edge > 0) wind.forEach((band) => draw(band, inks.ground, config.edge));
+    wind.forEach((band) => draw(band, inks.wind, 0, config.cuts));
   };
 };
 
