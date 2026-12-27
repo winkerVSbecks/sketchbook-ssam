@@ -28,17 +28,20 @@ export type BandOptions = {
   margin: number;
   /** Whether a band may cover a place. Everywhere inside the frame, by default. */
   isOpen?: (at: Vec2) => boolean;
+  /** Clear space beside places that aren't open. As beside a band, by default. */
+  edge?: number;
   /** The wind at a place and an hour, in units an hour. */
   wind: (at: Vec2, hour: number) => Vec2;
 };
 
 export function createBands(options: BandOptions) {
-  const { size, gap, margin, wind, apart = gap, upwind = false, isOpen } = options;
+  const { size, gap, margin, wind, apart = gap, upwind = false, isOpen, edge } = options;
   const side = Math.ceil(size * DETAIL);
   const taken = new Uint8Array(side * side);
+  const closed = edge === undefined ? taken : new Uint8Array(side * side);
   if (isOpen) {
-    for (let i = 0; i < taken.length; i++) {
-      if (!isOpen([(i % side) / DETAIL, Math.floor(i / side) / DETAIL])) taken[i] = 1;
+    for (let i = 0; i < closed.length; i++) {
+      if (!isOpen([(i % side) / DETAIL, Math.floor(i / side) / DETAIL])) closed[i] = 1;
     }
   }
 
@@ -57,8 +60,31 @@ export function createBands(options: BandOptions) {
     });
   }
 
+  /** As `across`, but only until a place fails the test. This runs too often to list the places. */
+  function isAll(
+    { at, angle }: Step,
+    half: number,
+    ahead: number,
+    test: (x: number, y: number) => boolean,
+  ) {
+    const [dx, dy] = [Math.cos(angle), Math.sin(angle)];
+    const count = Math.max(1, Math.ceil(half * 2 * DETAIL));
+    for (let i = 0; i <= count; i++) {
+      const offset = -half + (i / count) * half * 2;
+      if (!test(at[0] + dx * ahead - dy * offset, at[1] + dy * ahead + dx * offset)) return false;
+    }
+    return true;
+  }
+
+  const isOpenAt = (x: number, y: number) =>
+    !closed[Math.floor(y * DETAIL) * side + Math.floor(x * DETAIL)];
+
   const hasRoom = (step: Step, half: number, ahead: number) =>
-    across(step, half + gap, ahead).every(([x, y]) => isFree(x, y));
+    isAll(step, half + gap, ahead, isFree);
+
+  /** Whether closed ground is far enough off, `way` a step's direction or against it. */
+  const isClear = (step: Step, half: number, way: 1 | -1) =>
+    edge === undefined || isAll(step, half + edge, edge * way, isOpenAt);
 
   type Trip = {
     from: Vec2;
@@ -103,7 +129,7 @@ export function createBands(options: BandOptions) {
         const turn = Math.abs(Math.atan2(Math.sin(change), Math.cos(change)));
         if (turn * (half + gap) > STRIDE) break;
       }
-      if (!hasRoom(step, half, gap)) break;
+      if (!hasRoom(step, half, gap) || !isClear(step, half, 1)) break;
       // Its own path, once it has had room to come round.
       const count = steps.length;
       if (meets(at, steps, 0, count - recent)) break;
@@ -122,6 +148,7 @@ export function createBands(options: BandOptions) {
     for (let back = -apart; back < 0; back += STRIDE) {
       if (!hasRoom(start, width / 2 + apart - gap, back)) return;
     }
+    if (!isClear(start, width / 2, -1)) return;
     const trip = { from, width, hours, startHour };
     const ahead = follow({ ...trip, way: 1 });
     if (!upwind || !ahead.length) return { width, steps: ahead };

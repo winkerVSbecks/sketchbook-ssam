@@ -30,17 +30,52 @@ import places from './places.json';
 type Fill = 'packed' | 'wind';
 type Inks = 'black and white' | 'colour';
 
+/** How far apart the lines of wind are. The fewer there are, the wider they get and their dashes. */
+const full = {
+  apart: 8,
+  windGap: 4,
+  blockGap: 1.8,
+  shortest: 60,
+  dash: 18,
+  dashGap: 5,
+  width: 1.6,
+};
+const sparser = {
+  ...full,
+  apart: 14,
+  windGap: 9,
+  blockGap: 7,
+  shortest: 120,
+  dash: 20,
+  dashGap: 6,
+  width: 1.8,
+};
+const sparse = { ...sparser, apart: 26, windGap: 17, blockGap: 14, dash: 24, dashGap: 7, width: 2 };
+const sparsest = {
+  ...sparser,
+  apart: 44,
+  windGap: 28,
+  blockGap: 28,
+  dash: 28,
+  dashGap: 8,
+  width: 2.4,
+};
+
 /** In two flat colours, weight and dashes tell the streets, the blocks and the wind apart. */
 const plain = {
+  ...full,
   inks: 'black and white',
-  dashGap: 5,
+  ground: 'light',
+  fill: 'wind',
   thin: 0.5,
   chop: false,
   gridLine: 0.5,
 } as const;
 const coloured = {
+  ...full,
   inks: 'colour',
   ground: '',
+  fill: 'wind',
   dashGap: 0,
   thin: 1,
   chop: true,
@@ -48,27 +83,26 @@ const coloured = {
 } as const;
 
 const M9A = { seed: '47', code: 'M9A', date: '2026-01-06' };
-const M6H = { seed: '49', code: 'M6H', date: '2026-01-06' };
-const M4K = { seed: '42', code: 'M4K', date: '2023-07-09' };
+const M4K = { seed: '42', code: 'M4K', date: '2024-08-18' };
 const M2H = { seed: '43', code: 'M2H', date: '2024-08-18' };
 
 /** Versions worth keeping. */
 const saved = {
-  'M9A, on black': { ...M9A, ...plain, ground: 'dark', fill: 'wind' },
-  'M9A, on white': { ...M9A, ...plain, ground: 'light', fill: 'wind' },
-  'M2H, on black': { ...M2H, ...plain, ground: 'dark', fill: 'wind' },
-  'M4K, on white, packed': { ...M4K, ...plain, ground: 'light', fill: 'packed', thin: 1 },
-  'M6H, on black, packed': { ...M6H, ...plain, ground: 'dark', fill: 'packed', thin: 1 },
-  'M9A, colour': { ...M9A, ...coloured, fill: 'wind' },
-  'M4K, colour': { ...M4K, ...coloured, date: '2024-08-18', fill: 'wind' },
-  'M2H, colour': { ...M2H, ...coloured, fill: 'wind' },
-  'M9A, colour, packed': { ...M9A, ...coloured, fill: 'packed' },
-  'M4K, colour, packed': { ...M4K, ...coloured, fill: 'packed' },
-  'M6H, colour, packed': { ...M6H, ...coloured, fill: 'packed' },
+  M9A: { ...M9A, ...plain },
+  'M9A, on black': { ...M9A, ...plain, ground: 'dark' },
+  'M9A, sparser': { ...M9A, ...plain, ...sparser },
+  'M9A, sparse': { ...M9A, ...plain, ...sparse },
+  'M9A, sparsest': { ...M9A, ...plain, ...sparsest },
+  'M9A, sparse around': { ...M9A, ...plain, ...sparse, blockGap: full.blockGap },
+  'M9A, sparse on black': { ...M9A, ...plain, ...sparse, ground: 'dark' },
+  'M2H, sparse': { ...M2H, ...plain, ...sparse },
+  'M9A, colour': { ...M9A, ...coloured },
+  'M4K, colour': { ...M4K, ...coloured },
+  'M2H, colour': { ...M2H, ...coloured },
 } as const;
 
 const config = {
-  /** Opens on the saved 'M9A, on white'. Empty opens on a new one. */
+  /** Opens on the saved M9A. Empty opens on a new one. */
   seed: '47',
   /** A postal area such as 'M5V'. Empty lets the seed decide. */
   code: 'M9A',
@@ -89,6 +123,10 @@ const config = {
   /** Space a new line needs around its start, and how close it may then come to another. */
   apart: 8,
   windGap: 4,
+  /** The same gap for the lines between the streets. */
+  blockGap: 1.8,
+  /** Shortest line of wind outside the area. */
+  shortest: 60,
   /** Clear ground between the city and the wind. */
   moat: 6,
   /** Empty lets the seed decide. */
@@ -204,11 +242,15 @@ function compose() {
     isOpen: (at) => !isCity(at),
     gap: config.windGap,
     apart: config.apart,
-    lengths: [900, 600, 400, 250, 120, 60],
-    passes: Array.from({ length: ROUNDS + 1 }, (_, i) => ({
-      spacing: (cell * FIRST) / 2 ** i,
-      widths: [1, 0.75, 0.55].map((width) => width * config.width),
-    })),
+    edge: 4,
+    lengths: [900, 600, 400, 250, 120, 60].filter((length) => length >= config.shortest),
+    passes: Array.from({ length: ROUNDS + 1 }, (_, i) => (cell * FIRST) / 2 ** i)
+      // Starts much closer together than the lines can be are only slow.
+      .filter((spacing) => spacing > config.apart / 3)
+      .map((spacing) => ({
+        spacing,
+        widths: [1, 0.75, 0.55].map((width) => width * config.width),
+      })),
   });
 
   const strokes = packing.strokes.map(({ points, kind }) => ({
@@ -237,12 +279,13 @@ function compose() {
       ...weather,
       margin,
       isOpen: isBlock,
-      gap: config.gap,
+      gap: config.blockGap,
+      edge: config.gap,
       lengths: [120, 60, 30, 15, 8],
-      passes: [cell / 2, cell / 4, cell / 8, cell / 16].map((spacing) => ({
-        spacing,
-        widths: [config.stroke],
-      })),
+      passes: [2, 4, 8, 16]
+        .map((parts) => cell / parts)
+        .filter((spacing) => spacing > config.blockGap / 3)
+        .map((spacing) => ({ spacing, widths: [config.stroke] })),
     });
     bands
       .flatMap((band) => (config.chop ? chop(band, pitch) : [pointsOf(band)]))
@@ -327,6 +370,7 @@ function createPanel(compose: () => string, onDraw: () => void) {
   wind
     .addBinding(config, 'windGap', { min: 1, max: 20, step: 0.5, label: 'gap' })
     .on('change', onCompose);
+  wind.addBinding(config, 'shortest', { min: 60, max: 400, step: 10 }).on('change', onCompose);
   wind.addBinding(config, 'moat', { min: 0, max: 40, step: 1 }).on('change', onCompose);
 
   const strokes = pane.addFolder({ title: 'city' });
@@ -337,6 +381,9 @@ function createPanel(compose: () => string, onDraw: () => void) {
     .addBinding(config, 'stroke', { min: 2, max: 16, step: 0.1, label: 'width' })
     .on('change', onCompose);
   strokes.addBinding(config, 'thin', { min: 0.2, max: 1, step: 0.05 }).on('change', onCompose);
+  strokes
+    .addBinding(config, 'blockGap', { min: 0.5, max: 40, step: 0.1, label: 'fill gap' })
+    .on('change', onCompose);
   strokes.addBinding(config, 'chop').on('change', onCompose);
   strokes.addBinding(config, 'gap', { min: 0.5, max: 10, step: 0.1 }).on('change', onCompose);
 
