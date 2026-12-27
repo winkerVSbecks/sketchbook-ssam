@@ -20,14 +20,14 @@ import places from './places.json';
 // edge the next midnight. Each line points, all along its way, where the wind over the area blew at
 // that hour.
 //
-// The strokes between the real streets are either packed as in city-map/toronto-postal-code.ts, or
-// take their direction from the same wind. In black and white the wind is dashed outside the area
-// and whole inside it.
+// In black and white each line of wind is dashed until it reaches the area, whole between the
+// streets, and dashed again on the other side. The blocks can also have wind of their own, or be
+// packed as in city-map/toronto-postal-code.ts.
 //
 // Streets © OpenStreetMap contributors (ODbL), via Overture Maps. See scripts/toronto-streets.py.
 // Wind from NOAA's HRRR weather model. See scripts/toronto-wind.py.
 
-type Fill = 'packed' | 'wind';
+type Fill = 'through' | 'wind' | 'packed';
 type Inks = 'black and white' | 'colour';
 
 /** How far apart the lines of wind are. The fewer there are, the wider they get and their dashes. */
@@ -43,7 +43,7 @@ const full = {
 const sparser = {
   ...full,
   apart: 14,
-  windGap: 9,
+  windGap: 2.5,
   blockGap: 8.9,
   shortest: 120,
   dash: 20,
@@ -53,7 +53,7 @@ const sparser = {
 const sparse = {
   ...sparser,
   apart: 26,
-  windGap: 17,
+  windGap: 5,
   blockGap: 15.9,
   dash: 24,
   dashGap: 7,
@@ -62,7 +62,7 @@ const sparse = {
 const sparsest = {
   ...sparser,
   apart: 44,
-  windGap: 28,
+  windGap: 8,
   blockGap: 29.9,
   dash: 28,
   dashGap: 8,
@@ -73,7 +73,7 @@ const sparsest = {
 const plain = {
   ...sparser,
   inks: 'black and white',
-  fill: 'wind',
+  fill: 'through',
   stroke: 7.6,
   blockStroke: 1.9,
   chop: false,
@@ -107,7 +107,14 @@ const saved = {
   'M9A, dense': { ...M9A, ...plain, ...full },
   'M9A, sparse': { ...M9A, ...plain, ...sparse },
   'M9A, sparsest': { ...M9A, ...plain, ...sparsest },
-  'M9A, sparse around': { ...M9A, ...plain, ...sparse, blockGap: full.blockGap },
+  'M9A, sparse around': {
+    ...M9A,
+    ...plain,
+    ...sparse,
+    fill: 'wind',
+    windGap: 17,
+    blockGap: full.blockGap,
+  },
   'M9A, colour': { ...M9A, ...coloured },
   'M4K, colour': { seed: '42', code: 'M4K', date: '2024-08-18', ...coloured },
   'M2H, colour': { seed: '43', code: 'M2H', date: '2024-08-18', ...coloured },
@@ -119,8 +126,11 @@ const config = {
   /** A postal area such as 'M5V'. Empty lets the seed decide. */
   code: 'M9A',
   date: '2026-01-06',
-  /** What fills the blocks: strokes 'packed' beside the streets, or strokes along the 'wind'. */
-  fill: 'wind' as Fill,
+  /**
+   * What fills the blocks: the lines of wind on their way 'through' the city, more lines of their
+   * own along the 'wind', or strokes 'packed' beside the streets.
+   */
+  fill: 'through' as Fill,
   /** Cells across the grid, cells of ground outside it, and cells between the area and its edge. */
   cells: 24,
   margin: 1,
@@ -134,7 +144,7 @@ const config = {
   contrast: 3,
   /** Space a new line needs around its start, and how close it may then come to another. */
   apart: 14,
-  windGap: 9,
+  windGap: 2.5,
   /** The same gap for the lines between the streets. */
   blockGap: 8.9,
   /** Shortest line of wind outside the area. */
@@ -160,6 +170,8 @@ const LENGTH: [number, number] = [2, 11];
 /** Cells between the first lines of wind, and how many times that is halved to fill the gaps. */
 const FIRST = 6;
 const ROUNDS = 6;
+/** Shortest piece of a line of wind to keep where the city cuts it. */
+const SLIVER = 5;
 /** Degrees that streets.json and postal.json are turned, so that the city's grid is upright. */
 const TURN = 18.1;
 
@@ -172,6 +184,18 @@ function createMask(paint: (context: OffscreenCanvasRenderingContext2D) => void)
   paint(context);
   const { data } = context.getImageData(0, 0, SIZE, SIZE);
   return ([x, y]: Vec2) => data[(Math.floor(y) * SIZE + Math.floor(x)) * 4 + 3] > 127;
+}
+
+/** The pieces of a band where a test holds, but for those too short to read as a line. */
+function piecesOf({ width, steps }: Band, isKept: (at: Vec2) => boolean): Band[] {
+  const pieces: Band[] = [];
+  let start = 0;
+  for (let i = 0; i <= steps.length; i++) {
+    if (i < steps.length && isKept(steps[i].at)) continue;
+    if ((i - start) * STRIDE >= SLIVER) pieces.push({ width, steps: steps.slice(start, i) });
+    start = i + 1;
+  }
+  return pieces;
 }
 
 /** Cuts a long band into strokes of different lengths, with a gap between them. */
@@ -247,11 +271,13 @@ function compose() {
     context.lineWidth = config.moat * 2;
     fillOutline(context);
   });
-  const { bands: wind } = fillWithBands({
+  const isThrough = config.fill === 'through';
+  const { bands: lines } = fillWithBands({
     ...weather,
     // The wind goes on past the frame, which then cuts it off.
     margin: 0,
-    isOpen: (at) => !isCity(at),
+    // Lines that go through the city are laid as if it weren't there, and cut afterwards.
+    isOpen: isThrough ? undefined : (at) => !isCity(at),
     gap: config.windGap,
     apart: config.apart,
     edge: 4,
@@ -265,17 +291,20 @@ function compose() {
       })),
   });
 
+  const wind = isThrough ? lines.flatMap((line) => piecesOf(line, (at) => !isCity(at))) : lines;
+
   const strokes = packing.strokes.map(({ points, kind }) => ({
     points,
     width: config.stroke,
     ink: Random.pick(kind === 'street' ? [inks[0], inks[0], inks[1]] : inks) as string,
   }));
-  if (config.fill === 'wind') {
-    const isBlock = createMask((context) => {
+  /** Tests whether a place is inside the area and at least `clear` from its streets. */
+  const createBlocks = (clear: number) =>
+    createMask((context) => {
       context.lineWidth = 0.1;
       fillOutline(context);
       context.globalCompositeOperation = 'destination-out';
-      context.lineWidth = config.stroke;
+      context.lineWidth = config.stroke + clear * 2;
       packing.strokes.forEach(({ points }) => {
         context.beginPath();
         points.forEach(([x, y]) => context.lineTo(x, y));
@@ -283,14 +312,22 @@ function compose() {
       });
       rings.forEach(([x, y]) => {
         context.beginPath();
-        context.arc(x, y, ringRadius + config.stroke / 2, 0, Math.PI * 2);
+        context.arc(x, y, ringRadius + config.stroke / 2 + clear, 0, Math.PI * 2);
         context.fill();
       });
     });
+  const addToBlocks = (points: Vec2[], width: number) =>
+    strokes.push({ points, width, ink: Random.pick(inks) as string });
+  if (isThrough) {
+    const isBlock = createBlocks(config.gap + 1);
+    lines
+      .flatMap((line) => piecesOf(line, isBlock))
+      .forEach((piece) => addToBlocks(pointsOf(piece), config.blockStroke || piece.width));
+  } else if (config.fill === 'wind') {
     const { bands } = fillWithBands({
       ...weather,
       margin,
-      isOpen: isBlock,
+      isOpen: createBlocks(0),
       gap: config.blockGap,
       edge: config.gap,
       lengths: [120, 60, 30, 15, 8],
@@ -303,15 +340,9 @@ function compose() {
       .flatMap((band) =>
         config.chop ? chop(band, config.blockStroke + config.gap) : [pointsOf(band)],
       )
-      .forEach((points) =>
-        strokes.push({
-          points,
-          width: config.blockStroke,
-          ink: Random.pick(inks) as string,
-        }),
-      );
+      .forEach((points) => addToBlocks(points, config.blockStroke));
   }
-  console.log('seed:', config.seed, code, `${strokes.length} strokes, ${wind.length} of wind`);
+  console.log('seed:', config.seed, code, `${strokes.length} strokes, ${lines.length} of wind`);
 
   const colours = {
     ground: palette.bg.css,
@@ -392,7 +423,7 @@ function createPanel(compose: () => string, onDraw: () => void) {
 
   const strokes = pane.addFolder({ title: 'city' });
   strokes
-    .addBinding(config, 'fill', { options: optionsOf(['packed', 'wind']) })
+    .addBinding(config, 'fill', { options: optionsOf(['through', 'wind', 'packed']) })
     .on('change', onCompose);
   strokes
     .addBinding(config, 'stroke', { min: 2, max: 16, step: 0.1, label: 'width' })
