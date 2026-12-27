@@ -21,22 +21,51 @@ import places from './places.json';
 // that hour.
 //
 // The strokes between the real streets are either packed as in city-map/toronto-postal-code.ts, or
-// take their direction from the same wind.
+// take their direction from the same wind. In black and white the wind is dashed outside the area
+// and whole inside it.
 //
 // Streets © OpenStreetMap contributors (ODbL), via Overture Maps. See scripts/toronto-streets.py.
 // Wind from NOAA's HRRR weather model. See scripts/toronto-wind.py.
 
-type Version = { seed: string; code: string; date: string; fill: 'packed' | 'wind' };
+type Fill = 'packed' | 'wind';
+type Inks = 'black and white' | 'colour';
+
+/** In two flat colours, weight and dashes tell the streets, the blocks and the wind apart. */
+const plain = {
+  inks: 'black and white',
+  dashGap: 5,
+  thin: 0.5,
+  chop: false,
+  gridLine: 0.5,
+} as const;
+const coloured = {
+  inks: 'colour',
+  ground: '',
+  dashGap: 0,
+  thin: 1,
+  chop: true,
+  gridLine: 1.2,
+} as const;
+
+const M9A = { seed: '47', code: 'M9A', date: '2026-01-06' };
+const M6H = { seed: '49', code: 'M6H', date: '2026-01-06' };
+const M4K = { seed: '42', code: 'M4K', date: '2023-07-09' };
+const M2H = { seed: '43', code: 'M2H', date: '2024-08-18' };
 
 /** Versions worth keeping. */
-const saved: Record<string, Version> = {
-  'M9A, wind': { seed: '47', code: 'M9A', date: '2026-01-06', fill: 'wind' },
-  'M4K, wind': { seed: '42', code: 'M4K', date: '2024-08-18', fill: 'wind' },
-  'M2H, wind': { seed: '43', code: 'M2H', date: '2024-08-18', fill: 'wind' },
-  'M9A, packed': { seed: '47', code: 'M9A', date: '2026-01-06', fill: 'packed' },
-  'M4K, packed': { seed: '42', code: 'M4K', date: '2023-07-09', fill: 'packed' },
-  'M6H, packed': { seed: '49', code: 'M6H', date: '2026-01-06', fill: 'packed' },
-};
+const saved = {
+  'M9A, on black': { ...M9A, ...plain, ground: 'dark', fill: 'wind' },
+  'M9A, on white': { ...M9A, ...plain, ground: 'light', fill: 'wind' },
+  'M2H, on black': { ...M2H, ...plain, ground: 'dark', fill: 'wind' },
+  'M4K, on white, packed': { ...M4K, ...plain, ground: 'light', fill: 'packed', thin: 1 },
+  'M6H, on black, packed': { ...M6H, ...plain, ground: 'dark', fill: 'packed', thin: 1 },
+  'M9A, colour': { ...M9A, ...coloured, fill: 'wind' },
+  'M4K, colour': { ...M4K, ...coloured, date: '2024-08-18', fill: 'wind' },
+  'M2H, colour': { ...M2H, ...coloured, fill: 'wind' },
+  'M9A, colour, packed': { ...M9A, ...coloured, fill: 'packed' },
+  'M4K, colour, packed': { ...M4K, ...coloured, fill: 'packed' },
+  'M6H, colour, packed': { ...M6H, ...coloured, fill: 'packed' },
+} as const;
 
 const config = {
   /** Empty opens on a new one. */
@@ -45,16 +74,16 @@ const config = {
   code: '',
   date: '2026-01-06',
   /** What fills the blocks: strokes 'packed' beside the streets, or strokes along the 'wind'. */
-  fill: 'wind' as Version['fill'],
+  fill: 'wind' as Fill,
   /** Cells across the grid, cells of ground outside it, and cells between the area and its edge. */
   cells: 24,
   margin: 1,
   clear: 2.5,
-  gridLine: 1.2,
+  gridLine: 0.5,
   /** Width of the city's strokes, and the gap between them. */
   stroke: 3.8,
   gap: 1.8,
-  /** Widest line of wind, and its contrast against the ground as a WCAG ratio. */
+  /** Widest line of wind, and in colour its contrast against the ground as a WCAG ratio. */
   width: 1.6,
   contrast: 3,
   /** Space a new line needs around its start, and how close it may then come to another. */
@@ -63,6 +92,15 @@ const config = {
   /** Clear ground between the city and the wind. */
   moat: 6,
   ground: '' as Ground | '',
+  /** Colours from the seed, or only black and white. */
+  inks: 'black and white' as Inks,
+  /** Length of a dash of wind and of the gap after it. A gap of 0 leaves the lines whole. */
+  dash: 18,
+  dashGap: 5,
+  /** Width of the strokes between the streets, as a share of the streets' own. */
+  thin: 0.5,
+  /** Cut the strokes that follow the wind into shorter ones. */
+  chop: false,
 };
 
 const SIZE = 1080;
@@ -174,6 +212,7 @@ function compose() {
 
   const strokes = packing.strokes.map(({ points, kind }) => ({
     points,
+    width: kind === 'street' ? config.stroke : config.stroke * config.thin,
     ink: Random.pick(kind === 'street' ? [inks[0], inks[0], inks[1]] : inks) as string,
   }));
   if (config.fill === 'wind') {
@@ -205,10 +244,29 @@ function compose() {
       })),
     });
     bands
-      .flatMap((band) => chop(band, pitch))
-      .forEach((points) => strokes.push({ points, ink: Random.pick(inks) as string }));
+      .flatMap((band) => (config.chop ? chop(band, pitch) : [pointsOf(band)]))
+      .forEach((points) =>
+        strokes.push({
+          points,
+          width: config.stroke * config.thin,
+          ink: Random.pick(inks) as string,
+        }),
+      );
   }
   console.log('seed:', config.seed, code, `${strokes.length} strokes, ${wind.length} of wind`);
+
+  const colours = {
+    ground: palette.bg.css,
+    grid: quiet(0, 1.3),
+    ring: inks[0],
+    wind: quiet(1, config.contrast),
+  };
+  if (config.inks === 'black and white') {
+    const [ground, ink] =
+      palette.options.ground === 'dark' ? ['black', 'white'] : ['white', 'black'];
+    strokes.forEach((stroke) => (stroke.ink = ink));
+    Object.assign(colours, { ground, grid: ink, ring: ink, wind: ink });
+  }
 
   return {
     code,
@@ -216,13 +274,9 @@ function compose() {
     strokes,
     rings,
     ringRadius,
-    wind,
-    inks: {
-      ground: palette.bg.css,
-      grid: quiet(0, 1.3),
-      ring: inks[0],
-      wind: quiet(1, config.contrast),
-    },
+    // Each line starts somewhere else in a dash, so that the gaps don't line up.
+    wind: wind.map((band) => ({ ...band, offset: Random.range(0, config.dash + config.dashGap) })),
+    inks: colours,
   };
 }
 
@@ -263,6 +317,10 @@ function createPanel(compose: () => string, onDraw: () => void) {
   const wind = pane.addFolder({ title: 'wind' });
   wind.addBinding(config, 'date', { options: optionsOf(dates) }).on('change', onCompose);
   wind.addBinding(config, 'width', { min: 0.6, max: 6, step: 0.1 }).on('change', onCompose);
+  wind.addBinding(config, 'dash', { min: 2, max: 60, step: 1 }).on('change', onCompose);
+  wind
+    .addBinding(config, 'dashGap', { min: 0, max: 30, step: 0.5, label: 'dash gap' })
+    .on('change', onCompose);
   wind.addBinding(config, 'contrast', { min: 1.5, max: 9, step: 0.1 }).on('change', onCompose);
   wind.addBinding(config, 'apart', { min: 2, max: 40, step: 0.5 }).on('change', onCompose);
   wind
@@ -277,7 +335,13 @@ function createPanel(compose: () => string, onDraw: () => void) {
   strokes
     .addBinding(config, 'stroke', { min: 2, max: 16, step: 0.1, label: 'width' })
     .on('change', onCompose);
+  strokes.addBinding(config, 'thin', { min: 0.2, max: 1, step: 0.05 }).on('change', onCompose);
+  strokes.addBinding(config, 'chop').on('change', onCompose);
   strokes.addBinding(config, 'gap', { min: 0.5, max: 10, step: 0.1 }).on('change', onCompose);
+
+  pane
+    .addBinding(config, 'inks', { options: optionsOf(['black and white', 'colour']) })
+    .on('change', onCompose);
 
   const grid = pane.addFolder({ title: 'grid' });
   grid.addBinding(config, 'cells', { min: 8, max: 40, step: 1 }).on('change', onCompose);
@@ -331,13 +395,15 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     context.fillStyle = inks.ground;
     context.fillRect(0, 0, width, height);
 
+    const dpr = window.devicePixelRatio;
     context.strokeStyle = inks.grid;
     context.lineWidth = config.gridLine;
     context.lineCap = 'square';
     context.lineJoin = 'round';
     context.beginPath();
     for (let i = 0; i <= config.cells; i++) {
-      const at = near + i * cell;
+      // On the middle of a pixel, so that a hairline is one flat colour.
+      const at = (Math.floor((near + i * cell) * dpr) + 0.5) / dpr;
       context.moveTo(at, near);
       context.lineTo(at, far);
       context.moveTo(near, at);
@@ -357,13 +423,18 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     context.beginPath();
     context.rect(near, near, far - near, far - near);
     context.clip();
-    wind.forEach((band) => draw(pointsOf(band), inks.wind, band.width));
+    if (config.dashGap > 0) context.setLineDash([config.dash, config.dashGap]);
+    wind.forEach((band) => {
+      context.lineDashOffset = band.offset;
+      draw(pointsOf(band), inks.wind, band.width);
+    });
     context.restore();
 
     // The gap around every stroke first, then the strokes.
     context.lineJoin = 'miter';
-    const drawCity = (lineWidth: number, ink?: string) => {
-      strokes.forEach((stroke) => draw(stroke.points, ink ?? stroke.ink, lineWidth));
+    const drawCity = (edge: number, ink?: string) => {
+      strokes.forEach((stroke) => draw(stroke.points, ink ?? stroke.ink, stroke.width + edge * 2));
+      context.lineWidth = config.stroke + edge * 2;
       rings.forEach(([x, y]) => {
         context.strokeStyle = ink ?? inks.ring;
         context.beginPath();
@@ -371,8 +442,8 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
         context.stroke();
       });
     };
-    drawCity(config.stroke + config.gap * 2, inks.ground);
-    drawCity(config.stroke);
+    drawCity(config.gap, inks.ground);
+    drawCity(0);
   };
 };
 
