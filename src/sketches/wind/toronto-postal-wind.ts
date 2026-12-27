@@ -187,6 +187,15 @@ function createMask(paint: (context: OffscreenCanvasRenderingContext2D) => void)
   return ([x, y]: Vec2) => data[(Math.floor(y) * SIZE + Math.floor(x)) * 4 + 3] > 127;
 }
 
+/** The place `distance` past `to`, coming from `from`. */
+function beyond(from: Vec2, to: Vec2, distance: number): Vec2 {
+  const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+  return [
+    to[0] + ((to[0] - from[0]) / length) * distance,
+    to[1] + ((to[1] - from[1]) / length) * distance,
+  ];
+}
+
 /** The pieces of a band where a test holds, but for those too short to read as a line. */
 function piecesOf({ width, steps }: Band, isKept: (at: Vec2) => boolean): Band[] {
   const pieces: Band[] = [];
@@ -308,7 +317,9 @@ function compose() {
       context.lineWidth = config.stroke + clear * 2;
       packing.strokes.forEach(({ points }) => {
         context.beginPath();
-        points.forEach(([x, y]) => context.lineTo(x, y));
+        context.lineTo(...beyond(points[1], points[0], clear));
+        points.slice(1, -1).forEach(([x, y]) => context.lineTo(x, y));
+        context.lineTo(...beyond(points.at(-2)!, points.at(-1)!, clear));
         context.stroke();
       });
       rings.forEach(([x, y]) => {
