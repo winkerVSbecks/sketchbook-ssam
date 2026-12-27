@@ -20,13 +20,18 @@ export type BandOptions = {
   size: number;
   /** Clear space around every band. */
   gap: number;
+  /** Clear space a band needs where it starts. More than `gap` lets it squeeze by others later. */
+  apart?: number;
+  /** Also draw where the air came from, so that a band runs through its start. */
+  upwind?: boolean;
   /** Ground outside the frame. */
   margin: number;
   /** The wind at a place and an hour, in units an hour. */
   wind: (at: Vec2, hour: number) => Vec2;
 };
 
-export function createBands({ size, gap, margin, wind }: BandOptions) {
+export function createBands(options: BandOptions) {
+  const { size, gap, margin, wind, apart = gap, upwind = false } = options;
   const side = Math.ceil(size * DETAIL);
   const taken = new Uint8Array(side * side);
 
@@ -48,14 +53,29 @@ export function createBands({ size, gap, margin, wind }: BandOptions) {
   const hasRoom = (step: Step, half: number, ahead: number) =>
     across(step, half + gap, ahead).every(([x, y]) => isFree(x, y));
 
-  /** Lets the wind carry a band from a place, until its hours are up or it has no more room. */
-  function grow(from: Vec2, width: number, hours: number, startHour: number): Band | undefined {
+  type Trip = {
+    from: Vec2;
+    width: number;
+    hours: number;
+    startHour: number;
+    /** 1 to go with the wind, -1 to go back to where it came from. */
+    way: 1 | -1;
+    /** The band's path the other way, which it must not meet either. */
+    behind?: Step[];
+  };
+
+  /** Follows the wind from a place, until its hours are up or it has no more room. */
+  function follow({ from, width, hours, startHour, way, behind = [] }: Trip): Step[] {
     const half = width / 2;
     const steps: Step[] = [];
+    const reach = width + gap;
+    const recent = Math.ceil((reach * 1.6) / STRIDE);
+    const meets = ([x, y]: Vec2, path: Step[]) =>
+      path.some(({ at }) => Math.hypot(at[0] - x, at[1] - y) < reach + STRIDE);
     let at = from;
     let hour = startHour;
-    while (hour < startHour + hours) {
-      const [vx, vy] = wind(at, hour);
+    while (Math.abs(hour - startHour) < hours) {
+      const [vx, vy] = wind(at, hour).map((v) => v * way);
       const speed = Math.hypot(vx, vy);
       // Air this slow has stopped.
       if (speed < 2) break;
@@ -66,23 +86,34 @@ export function createBands({ size, gap, margin, wind }: BandOptions) {
         const change = step.angle - last.angle;
         const turn = Math.abs(Math.atan2(Math.sin(change), Math.cos(change)));
         if (turn * (half + gap) > STRIDE) break;
-      } else {
-        for (let back = -gap; back < 0; back += STRIDE) if (!hasRoom(step, half, back)) return;
       }
       if (!hasRoom(step, half, gap)) break;
       // Its own path, once it has had room to come round.
-      const reach = width + gap;
-      const recent = Math.ceil((reach * 1.6) / STRIDE);
-      const meetsItself = steps.some(
-        ({ at: [x, y] }, i) =>
-          i < steps.length - recent && Math.hypot(x - at[0], y - at[1]) < reach + STRIDE,
-      );
-      if (meetsItself) break;
+      const count = steps.length;
+      if (count > recent && meets(at, steps.slice(0, count - recent))) break;
+      if (meets(at, behind.slice(Math.max(0, recent - count)))) break;
       steps.push(step);
       at = [at[0] + (vx / speed) * STRIDE, at[1] + (vy / speed) * STRIDE];
-      hour += STRIDE / speed;
+      hour += (way * STRIDE) / speed;
     }
-    return { width, steps };
+    return steps;
+  }
+
+  /** Lets the wind carry a band from a place, if there is room to start there. */
+  function grow(from: Vec2, width: number, hours: number, startHour: number): Band | undefined {
+    const [vx, vy] = wind(from, startHour);
+    const start: Step = { at: from, angle: Math.atan2(vy, vx), hour: startHour };
+    for (let back = -apart; back < 0; back += STRIDE) {
+      if (!hasRoom(start, width / 2 + apart - gap, back)) return;
+    }
+    const trip = { from, width, hours, startHour };
+    const ahead = follow({ ...trip, way: 1 });
+    if (!upwind || !ahead.length) return { width, steps: ahead };
+    const behind = follow({ ...trip, way: -1, behind: ahead })
+      .slice(1)
+      .reverse()
+      .map((step) => ({ ...step, angle: step.angle + Math.PI }));
+    return { width, steps: [...behind, ...ahead] };
   }
 
   /** Takes the ground a band covers. */

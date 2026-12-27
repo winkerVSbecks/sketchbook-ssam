@@ -4,17 +4,16 @@ import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
 import type { Ground } from '../../colors/cusphanger';
-import { STRIDE, fillWithBands } from './bands';
+import { fillWithBands } from './bands';
 import type { Band } from './bands';
 import { createWind, dates } from './field';
 import type { Vec2 } from './field';
 import city from './streets.json';
 
 // Let nature finish it, in three layers: a grid, Toronto's main streets, and the wind on top. The
-// streets are turned so that the city's own grid is upright. The wind of one real day then draws
-// over everything: each line starts at a point of the grid and is carried, hour by hour and to
-// scale, until it would touch another line of wind. A cut marks an hour. Where the air was almost
-// still, only the city shows.
+// streets are turned so that the city's own grid is upright. The wind over them is one hour of a
+// real day, as long lines that never touch. A few start first, on a very coarse grid, and run as far
+// as they can both ways. Finer grids then fill the gaps, but only where a long line still fits.
 //
 // It follows city-map/toronto-postal-code.ts. toronto-wind.ts is the same wind without the city.
 //
@@ -34,37 +33,38 @@ type Place = {
 
 const places: Record<string, Place> = {
   city: { middle: [2200, 1700], km: 1.9, street: 4.5, smallest: 1 },
-  calm: { middle: [-8000, 2500], km: 0.4, street: 11, smallest: 2 },
+  eye: { middle: [-8000, 2500], km: 0.4, street: 11, smallest: 2 },
   lake: { middle: [-500, 7000], km: 0.5, street: 9, smallest: 2 },
 };
 
 /** Versions worth keeping. */
 const saved = {
-  calm: { seed: '42', place: 'calm', ground: 'light', contrast: 2.7 },
-  night: { seed: '51', place: 'calm', ground: 'dark', contrast: 5 },
+  eye: { seed: '42', place: 'eye', ground: 'light', contrast: 2.7 },
+  night: { seed: '51', place: 'eye', ground: 'dark', contrast: 5 },
   city: { seed: '52', place: 'city', ground: 'light', contrast: 2.7 },
   lake: { seed: '55', place: 'lake', ground: 'light', contrast: 2.7 },
 } as const;
 
 /** Clear space between two pieces of street. */
 const STREET_GAP = 2;
-/** Length of the cut that marks an hour. */
-const CUT = 2;
-/** Shortest line of wind on each round, as `lengths` in bands.ts. */
-const LENGTHS = [400, 200, 100, 50, 28];
+/** Shortest line of wind on each round of a grid. Where only a stub would fit, nothing goes. */
+const LENGTHS = [900, 600, 400, 250, 150];
 
 const config = {
   /** Empty opens on a new one. */
   seed: '',
-  place: 'calm',
+  place: 'city',
   date: '2026-01-06',
-  /** Hours after midnight when the lines set off, and how long the wind has them for. */
-  startHour: 0,
-  hours: 8,
-  cuts: true,
-  /** Widest line of wind, and the least space between two. */
+  /** Hours after midnight. */
+  hour: 0,
+  /** Widest line of wind. */
   width: 2.2,
-  gap: 5,
+  /** Space a new line needs around its start, and how close it may then come to another. */
+  apart: 9,
+  gap: 4,
+  /** Cells between the first lines, and how many times that is halved to fill the gaps. */
+  first: 6,
+  rounds: 5,
   /** Contrast of the wind and of the streets against the ground, as WCAG ratios. */
   contrast: 2.7,
   streetContrast: 1.6,
@@ -98,13 +98,14 @@ function compose() {
       SIZE / 2 + (flat[i * 2 + 1] - middle[1]) / metres,
     ]);
 
+  const blow = createWind(config.date, { size: SIZE, metres, middle, turn: city.turn });
   const frame = {
     size: SIZE,
     margin: config.margin * cell,
-    wind: createWind(config.date, { size: SIZE, metres, middle, turn: city.turn }),
+    wind: (at: Vec2) => blow(at, config.hour),
     lengths: LENGTHS,
-    startHour: config.startHour,
-    hours: config.hours,
+    startHour: config.hour,
+    hours: Infinity,
   };
   // Two layers that know nothing of each other.
   const { streets } = fillWithBands({
@@ -121,10 +122,12 @@ function compose() {
   const { bands } = fillWithBands({
     ...frame,
     gap: config.gap,
+    apart: config.apart,
+    upwind: true,
     // The first lines start in the middle of every cell, and each finer grid doubles that.
-    passes: [[1, 0.75], [0.75, 0.55], [0.55, 0.45]].map((widths, i) => ({
-      spacing: cell / 2 ** i,
-      widths: widths.map((width) => width * config.width),
+    passes: Array.from({ length: config.rounds + 1 }, (_, i) => ({
+      spacing: (cell * config.first) / 2 ** i,
+      widths: [1, 0.75, 0.55].map((width) => width * config.width),
     })),
   });
   console.log('seed:', config.seed, `${streets.length} pieces of street, ${bands.length} of wind`);
@@ -161,15 +164,14 @@ function createPanel(onCompose: () => void, onDraw: () => void) {
 
   const wind = pane.addFolder({ title: 'wind' });
   wind.addBinding(config, 'date', { options: optionsOf(dates) }).on('change', onCompose);
-  wind
-    .addBinding(config, 'startHour', { min: 0, max: 23, step: 1, label: 'from hour' })
-    .on('change', onCompose);
-  wind.addBinding(config, 'hours', { min: 1, max: 24, step: 1 }).on('change', onCompose);
+  wind.addBinding(config, 'hour', { min: 0, max: 24, step: 0.25 }).on('change', onCompose);
   wind.addBinding(config, 'width', { min: 0.6, max: 12, step: 0.1 }).on('change', onCompose);
+  wind.addBinding(config, 'apart', { min: 2, max: 40, step: 0.5 }).on('change', onCompose);
   wind.addBinding(config, 'gap', { min: 1, max: 20, step: 0.5 }).on('change', onCompose);
   wind.addBinding(config, 'edge', { min: 0, max: 6, step: 0.5 }).on('change', onDraw);
   wind.addBinding(config, 'contrast', { min: 1.5, max: 9, step: 0.1 }).on('change', onCompose);
-  wind.addBinding(config, 'cuts').on('change', onDraw);
+  wind.addBinding(config, 'first', { min: 1, max: 12, step: 1 }).on('change', onCompose);
+  wind.addBinding(config, 'rounds', { min: 0, max: 6, step: 1 }).on('change', onCompose);
 
   const grid = pane.addFolder({ title: 'grid' });
   grid.addBinding(config, 'cells', { min: 8, max: 40, step: 1 }).on('change', onCompose);
@@ -226,23 +228,17 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     context.stroke();
 
     context.lineCap = 'butt';
-    const draw = ({ steps, width: lineWidth }: Band, ink: string, edge = 0, cuts = false) => {
+    const draw = ({ steps, width: lineWidth }: Band, ink: string, edge = 0) => {
       context.strokeStyle = ink;
       context.lineWidth = lineWidth + edge * 2;
       context.beginPath();
-      let resume = 0;
-      steps.forEach(({ at: [x, y], hour }, i) => {
-        const struck = i > 0 && Math.floor(hour) !== Math.floor(steps[i - 1].hour);
-        if (cuts && struck) resume = i + Math.round(CUT / STRIDE);
-        if (i === resume) context.moveTo(x, y);
-        else if (i > resume) context.lineTo(x, y);
-      });
+      steps.forEach(({ at: [x, y] }) => context.lineTo(x, y));
       context.stroke();
     };
     streets.forEach((band) => draw(band, inks.ground, STREET_GAP));
     streets.forEach((band) => draw(band, inks.street));
     if (config.edge > 0) wind.forEach((band) => draw(band, inks.ground, config.edge));
-    wind.forEach((band) => draw(band, inks.wind, 0, config.cuts));
+    wind.forEach((band) => draw(band, inks.wind));
   };
 };
 

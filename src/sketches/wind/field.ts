@@ -20,7 +20,10 @@ export type View = {
 };
 
 /** The wind on one day as canvas units an hour, at the scale of the view. */
-export function createWind(date: string, { size, metres, middle: [mx, my] = [0, 0], turn = 0 }: View) {
+export function createWind(
+  date: string,
+  { size, metres, middle: [mx, my] = [0, 0], turn = 0 }: View,
+) {
   const hours = days[date];
   const { step, count } = wind;
   const centre = (count - 1) / 2;
@@ -44,8 +47,8 @@ export function createWind(date: string, { size, metres, middle: [mx, my] = [0, 
     const [across, down] = [(x - size / 2) * metres + mx, (y - size / 2) * metres + my];
     const column = clamp((across * cos + down * sin) / step + centre, count - 1);
     const row = clamp((down * cos - across * sin) / step + centre, count - 1);
-    const h = Math.min(hours.length - 2, Math.floor(hour));
-    const t = Math.min(1, hour - h);
+    const h = clamp(Math.floor(hour), hours.length - 2);
+    const t = clamp(hour - h, 1);
     const [now, next] = [sample(hours[h], column, row), sample(hours[h + 1], column, row)];
     const [east, south] = [0, 1].map((i) => (now[i] * (1 - t) + next[i] * t) * scale);
     return [east * cos - south * sin, south * cos + east * sin];

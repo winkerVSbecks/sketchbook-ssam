@@ -18,6 +18,9 @@ for (const [i, { date, streets }] of cases.entries()) {
   const laid = fillWithBands({
     size: SIZE,
     gap: 2,
+    // Half the days as drifting bands, half as long lines through their starts.
+    apart: i % 2 ? 6 : 2,
+    upwind: i % 2 === 1,
     margin: 45,
     wind: createWind(date, { size: SIZE, metres: METRES[i], turn: streets ? city.turn : 0 }),
     streets: streets
@@ -36,11 +39,11 @@ for (const [i, { date, streets }] of cases.entries()) {
     ],
     lengths: [200, 40, 14],
     startHour: streets ? 0 : i * 3,
-    hours: 8,
+    hours: i % 2 ? 4 : 8,
   });
   const bands = [...laid.streets, ...laid.bands];
   assert.equal(laid.streets.length > 100, streets, `${date}: ${laid.streets.length} streets`);
-  assert(laid.bands.length > 300, `${date}: only ${laid.bands.length} bands`);
+  assert(laid.bands.length > 100, `${date}: only ${laid.bands.length} bands`);
 
   const near = new Map<number, { band: number; step: (typeof bands)[0]['steps'][0] }[]>();
   const key = (x: number, y: number) => Math.floor(x / CELL) * 1000 + Math.floor(y / CELL);
