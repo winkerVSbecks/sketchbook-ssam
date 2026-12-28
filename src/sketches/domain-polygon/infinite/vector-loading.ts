@@ -109,8 +109,10 @@ function cornersFrom(at: Pt[], [cx, cy]: Pt) {
 
 function drawConnector(ctx: CanvasRenderingContext2D, points: Pt[], alpha: number) {
   ctx.globalAlpha = alpha;
+  ctx.fillStyle = colors.window.background;
   ctx.strokeStyle = colors.vector.connector;
   trace(ctx, points);
+  ctx.fill();
   ctx.stroke();
 }
 

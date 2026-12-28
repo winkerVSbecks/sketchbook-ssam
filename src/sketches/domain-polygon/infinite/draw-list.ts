@@ -1,6 +1,7 @@
 import { colors, config } from '../window/config';
 import { drawPart, drawVectorNetwork, drawWindow } from '../window/ui';
 import type { Domain } from '../types';
+import type { Ghost } from './neon';
 import type { Item, Pages } from './pages';
 import { ARRIVE, drawVectorLoading, settle, trace } from './vector-loading';
 
@@ -85,6 +86,9 @@ export function ghostOf(piece: Pt[]): { shape: Pt[]; ghost: Pt[] } {
   return { shape: cut(piece), ghost: cut(block) };
 }
 
+/** Without this the neon is clipped to sRGB. */
+const P3: CanvasRenderingContext2DSettings = { colorSpace: 'display-p3' };
+
 /**
  * The pages, one after another, drawn with the three things in `window/sketch`: windows, solid
  * pieces of polygon, and vertices where there is no window.
@@ -93,7 +97,7 @@ export function ghostOf(piece: Pt[]): { shape: Pt[]; ghost: Pt[] } {
  * placeholder knows. It stays one until all of it is on screen. Then the real one arrives, and the
  * block turns out to be a piece of polygon. `wait` stretches the short, uneven pause in between.
  */
-export function createList(pages: Pages, width: number, wait: number) {
+export function createList(pages: Pages, width: number, wait: number, ghost: Ghost) {
   const loading = new Map<string, Loading & { index: number }>();
 
   function loadingOf(item: Item, index: number, view: View): Loading {
@@ -139,12 +143,16 @@ export function createList(pages: Pages, width: number, wait: number) {
     y: number,
     grey: CanvasGradient,
   ) {
+    ctx.fillStyle = colors.window.background;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, config.r);
+    ctx.fill();
     ctx.fillStyle = grey;
     ctx.beginPath();
     ctx.roundRect(x, y, w, config.window.toolbar, [config.r, config.r, 0, 0]);
     ctx.fill();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = colors.window.topbar[1];
+    ctx.strokeStyle = ghost.tint;
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, config.r);
     ctx.stroke();
@@ -156,7 +164,7 @@ export function createList(pages: Pages, width: number, wait: number) {
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil((item.w + SHADOW * 2) * density);
     canvas.height = Math.ceil((item.h + SHADOW * 2) * density);
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d', P3)!;
     ctx.scale(density, density);
     drawItem(ctx, item, SHADOW, SHADOW);
     return (load.picture = canvas);
@@ -179,8 +187,7 @@ export function createList(pages: Pages, width: number, wait: number) {
       gradient.addColorStop(1, dark);
       return gradient;
     };
-    const [pale, mid] = colors.window.topbar;
-    const grey = sheen(mid, pale);
+    const grey = sheen(ghost.tint, ghost.light);
 
     for (let index = first; index <= last; index++)
       for (const item of pages.page(index)) {
@@ -241,15 +248,15 @@ export function createList(pages: Pages, width: number, wait: number) {
       drawWindow(ctx, x, y, w, h);
       // A half-faded window lets its own shadow through, so the inside is painted over.
       ctx.globalAlpha = 1;
-      ctx.fillStyle = colors.background;
+      ctx.fillStyle = colors.window.background;
       const bar = config.window.toolbar + 1;
       ctx.fillRect(x + 1, y + bar, w - 2, h - bar - 1);
     }
     ctx.globalAlpha = 1;
     if (!load.outline) return;
-    const { shape, ghost } = load.outline;
+    const { shape, ghost: block } = load.outline;
     const bend = settle(inside);
-    const at = ghost.map(([gx, gy], i): Pt => [
+    const at = block.map(([gx, gy], i): Pt => [
       x + lerp(gx, shape[i][0], bend),
       y + lerp(gy, shape[i][1], bend),
     ]);

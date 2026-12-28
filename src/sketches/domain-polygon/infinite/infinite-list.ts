@@ -3,6 +3,7 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { config } from '../window/config';
+import { useNeon } from './neon';
 import { createPages } from './pages';
 import { createList } from './draw-list';
 
@@ -51,6 +52,7 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
       }),
       width,
       options.wait,
+      useNeon(options.seed),
     );
   let list = start();
   let scroll = Number(query.get('scroll')) || 0;
@@ -147,6 +149,7 @@ export const settings: SketchSettings = {
   dimensions: [1080, 1350],
   pixelRatio: window.devicePixelRatio,
   animate: true,
+  attributes: { colorSpace: 'display-p3' },
 };
 
 ssam(sketch as Sketch<'2d'>, settings);

@@ -5,6 +5,7 @@ import { Pane } from 'tweakpane';
 import { config } from '../window/config';
 import { createList } from './draw-list';
 import { CARDS, createFeed, FEED_DURATION } from './feed';
+import { useNeon } from './neon';
 import { createPages } from './pages';
 
 // infinite-list as a feed of cards, on a loop: swipe up, load, swipe up, load. Each page is a card,
@@ -46,6 +47,7 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
       }),
       width,
       options.wait,
+      useNeon(options.seed),
     );
   let list = start();
   const deal = () => {
@@ -75,6 +77,7 @@ export const settings: SketchSettings = {
   dimensions: [1080, 1350],
   pixelRatio: window.devicePixelRatio,
   animate: true,
+  attributes: { colorSpace: 'display-p3' },
   duration: FEED_DURATION,
   playFps: 60,
   exportFps: 60,
