@@ -2,25 +2,22 @@ import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
-import { createFeed } from './feed';
+import { config } from '../window/config';
+import { createPages } from './pages';
 import { createList } from './draw-list';
 
-// window/sketch as an infinite, multi-column list. Domains are dealt into the shortest column, some
-// as windows and many as nothing but space, and polygons lie across them. Every window shows its own
-// piece, and in the open space the polygon is only an outline. Everything arrives as a ghost first, a
-// grey block in a grey window, and the block turns out to be a piece of polygon.
+// window/sketch as an infinite scroll. Every page is its own composition, filled by the original
+// algorithm, and scrolling brings the next one. Windows arrive as ghosts first, a grey block in a
+// grey window, and the block turns out to be a piece of polygon.
 //
 // It scrolls by itself. Wheel or drag to take over, and it carries on once you let go. R deals a
-// new list.
+// new run of pages.
 
 const query = new URLSearchParams(window.location.search);
 const options = {
   seed: Number(query.get('seed')) || Random.rangeFloor(1, 100000),
-  columns: 4,
-  open: 0.5,
-  row: 84,
-  gap: 24,
-  margin: 90,
+  /** Empty space above and below each composition, as a share of the page. */
+  space: 0.125,
   wait: 1,
   /** Pixels a second it scrolls by itself, for recording. */
   drift: 60,
@@ -40,7 +37,21 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
     props.exportFrame();
   });
 
-  const start = () => createList(createFeed(options), { ...options, width });
+  // Pages are square, like the canvas of window/sketch.
+  const start = () =>
+    createList(
+      createPages({
+        seed: options.seed,
+        width,
+        height: width,
+        margin: [0.125, options.space],
+        gap: config.gap,
+        inset: config.inset,
+        toolbar: config.window.toolbar,
+      }),
+      width,
+      options.wait,
+    );
   let list = start();
   let scroll = Number(query.get('scroll')) || 0;
   let speed = 0;
@@ -52,7 +63,8 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
     list = start();
   };
   const fresh = () => {
-    options.seed = Random.rangeFloor(1, 100000);
+    // The pages seed `Random` themselves, so it can't be asked for a new seed.
+    options.seed = Math.ceil(Math.random() * 100000);
     scroll = speed = 0;
     deal();
     pane.refresh();
@@ -107,11 +119,7 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
   pane.containerElem_.style.zIndex = 1;
   pane.addButton({ title: 'new list (r)' }).on('click', fresh);
   pane.addBinding(options, 'seed', { step: 1 }).on('change', deal);
-  pane.addBinding(options, 'columns', { min: 2, max: 8, step: 1 }).on('change', deal);
-  pane.addBinding(options, 'open', { min: 0, max: 0.9, step: 0.05 }).on('change', deal);
-  pane.addBinding(options, 'row', { min: 40, max: 160, step: 1 }).on('change', deal);
-  pane.addBinding(options, 'gap', { min: 0, max: 60, step: 1 }).on('change', deal);
-  pane.addBinding(options, 'margin', { min: 0, max: 200, step: 1 }).on('change', deal);
+  pane.addBinding(options, 'space', { min: 0, max: 0.3, step: 0.005 }).on('change', deal);
   pane.addBinding(options, 'wait', { min: 0, max: 4, step: 0.1 }).on('change', deal);
   pane.addBinding(options, 'drift', { min: 0, max: 400, step: 1 });
 

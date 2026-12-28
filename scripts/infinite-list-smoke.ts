@@ -1,52 +1,47 @@
 /**
- * Node smoke test for the endless domain polygon list: no canvas, only the layout.
+ * Node smoke test for the endless pages of domain polygon windows: layout only, no canvas.
  * Run: `npx tsx scripts/infinite-list-smoke.ts`
  */
 import assert from 'node:assert/strict';
-import { area, clip, convexOrder, createFeed } from '../src/sketches/domain-polygon/infinite/feed';
+import { createPages, type Item } from '../src/sketches/domain-polygon/infinite/pages';
 
-const ROWS = 1500;
-for (const columns of [3, 4, 6])
-  for (const seed of [1, 2, 3]) {
-    const feed = createFeed({ seed, columns, open: 0.5 });
-    feed.ensure(ROWS);
+const quiet = console.log;
+const base = { margin: [0.125, 0.125] as [number, number], gap: 0.02, inset: 10, toolbar: 20 };
+for (const [width, height] of [
+  [1080, 1080],
+  [560, 700],
+]) {
+  const options = { ...base, seed: 7, width, height };
+  console.log = () => {};
+  const pages = createPages(options);
+  const run = Array.from({ length: 300 }, (_, i) => pages.page(i));
+  const later = createPages(options).page(250);
+  console.log = quiet;
 
-    const taken = new Set<string>();
-    for (const c of feed.cells)
-      for (let y = c.y; y < c.y + c.h; y++)
-        for (let x = c.x; x < c.x + c.w; x++) {
-          assert(
-            x < columns && !taken.has(`${x},${y}`),
-            'cells stay in the list and never overlap',
-          );
-          taken.add(`${x},${y}`);
-        }
-    for (let y = 0; y < ROWS; y++)
-      for (let x = 0; x < columns; x++) assert(taken.has(`${x},${y}`), `no hole at ${x},${y}`);
-
-    const share = feed.cells.filter((c) => c.kind === 'open').length / feed.cells.length;
-    assert(share > 0.4 && share < 0.6, 'the list keeps its open space');
-
-    feed.shapes.forEach((shape, i) => {
-      assert(
-        convexOrder(shape.points, (p) => p),
-        'every shape is convex',
-      );
-      const next = feed.shapes[i + 1];
-      if (next) assert(next.top > shape.bottom, 'shapes never run into each other');
-      let shown = 0;
-      for (const c of feed.cellsBetween(shape.top, shape.bottom))
-        shown += area(clip(shape.points, c.x, c.y, c.x + c.w, c.y + c.h));
-      assert(Math.abs(shown - area(shape.points)) < 1e-6, 'the pieces add up to the shape');
+  assert.deepEqual(later, run[250], 'a page is the same however you reach it');
+  assert.equal(
+    new Set(run.flat().map((item) => item.id)).size,
+    run.flat().length,
+    'ids are unique',
+  );
+  run.forEach((page, i) => {
+    assert(page.length > 0, `page ${i} is filled`);
+    page.forEach((a, k) => {
+      assert(a.w > 0 && a.h > 0 && a.x >= 0 && a.x + a.w <= width && a.y + a.h <= height);
+      for (const b of page.slice(k + 1)) assert(!overlap(a, b), `page ${i}: windows stay apart`);
+      for (const [x, y] of a.piece ?? [])
+        assert(
+          x > a.x - 0.01 && x < a.x + a.w + 0.01 && y > a.y - 0.01 && y < a.y + a.h + 0.01,
+          'a piece stays in its domain',
+        );
     });
-    const again = createFeed({ seed, columns, open: 0.5 });
-    for (let r = 0; r <= ROWS; r += 3) again.ensure(r);
-    assert.deepEqual(
-      again.shapes.slice(0, 100),
-      feed.shapes.slice(0, 100),
-      'the same list, however it is scrolled',
-    );
-    console.log(
-      `  ✓ ${columns} columns, seed ${seed}: ${feed.shapes.length} shapes, ${feed.cells.length} cells`,
-    );
-  }
+  });
+  const windows = run.flat().filter((item) => item.kind === 'window').length;
+  console.log(
+    `  ✓ ${width} × ${height}: 300 pages, ${windows} windows, ${run.flat().length - windows} open`,
+  );
+}
+
+function overlap(a: Item, b: Item): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
