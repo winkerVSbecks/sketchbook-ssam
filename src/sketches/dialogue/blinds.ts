@@ -159,9 +159,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
   const draw = (playhead: number) => {
     // The 2020 motion: there and back once a loop, each block an eighth of a turn behind in all.
     const twists = Array.from({ length: BLOCKS }, (_, i) =>
-      Math.abs(
-        Math.sin(playhead * Math.PI + ((Math.PI / 4) * i) / 6 + odd[i].late * config.rough),
-      ),
+      Math.abs(Math.sin(playhead * Math.PI + ((Math.PI / 4) * i) / 6 + odd[i].late * config.rough)),
     );
     const { x, y, z } = config.lamp;
     const lamp = [x - config.drift * Math.cos(playhead * Math.PI * 2), y, z];
@@ -225,6 +223,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
 export const settings: SketchSettings = {
   mode: 'webgpu',
   dimensions: [1080, 1080],
+  // dimensions: [1920, 1080],
   pixelRatio: 1,
   animate: true,
   duration: 12_000,
