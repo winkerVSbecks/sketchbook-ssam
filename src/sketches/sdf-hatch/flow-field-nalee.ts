@@ -71,6 +71,9 @@ const config: Config = {
   camAngle: 0.35,
 };
 
+/** The settings the sketch opens with, for the reset button. */
+const START = structuredClone(config);
+
 /** Pitch and gamma that suit each lattice, set when the panel switches to it. */
 const PRESETS: Record<Config['lattice'], Pick<Config, 'pitch' | 'gamma'>> = {
   flow: { pitch: 7, gamma: 1.4 },
@@ -1017,45 +1020,69 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
 
   build();
 
-  // the preset's own change events must not each rebuild the drawing
-  let switching = false;
   const pane = new Pane({ title: 'Nalee Flow Field' }) as any;
   pane.containerElem_.style.zIndex = 1;
-  pane.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
+
+  // refresh() fires a change event per control it moves; rebuild once, after
+  let refreshing = false;
+  function refreshPane() {
+    refreshing = true;
+    pane.refresh();
+    refreshing = false;
+  }
+
   pane
     .addBinding(config, 'lattice', {
       options: {
-        flow: 'flow',
-        grid: 'grid',
+        'square grid': 'grid',
+        curved: 'flow',
         'one line': 'one line',
         'one curved line': 'one curved line',
       },
     })
     .on('change', () => {
+      if (refreshing) return;
       Object.assign(config, PRESETS[config.lattice]);
-      switching = true;
-      pane.refresh();
-      switching = false;
+      refreshPane();
     });
-  pane.addBinding(config, 'pitch', { min: 3, max: 40, step: 0.5 });
-  pane.addBinding(config, 'minWeight', { min: 0.02, max: 0.9, step: 0.01 });
-  pane.addBinding(config, 'maxWeight', { min: 0.1, max: 0.95, step: 0.01 });
-  pane.addBinding(config, 'gamma', { min: 0.3, max: 4, step: 0.05 });
-  pane.addBinding(config, 'highlight', { min: 0.3, max: 1, step: 0.01 });
-  pane.addBinding(config, 'turnChance', { min: 0, max: 0.5, step: 0.005 });
-  pane.addBinding(config, 'maxSteps', { min: 2, max: 2000, step: 1 });
-  pane.addBinding(config, 'minNodes', { min: 1, max: 20, step: 1 });
-  pane.addBinding(config, 'inks', { min: 1, max: 6, step: 1 });
-  pane.addBinding(config, 'hatchDir', {
-    x: { min: -1, max: 1 },
-    y: { min: -1, max: 1 },
-    z: { min: -1, max: 1 },
+  pane.addBinding(config, 'lightAngle', {
+    label: 'light around',
+    min: -Math.PI,
+    max: Math.PI,
+    step: 0.01,
   });
-  pane.addBinding(config, 'lightAngle', { min: -Math.PI, max: Math.PI, step: 0.01 });
-  pane.addBinding(config, 'lightHeight', { min: 0.1, max: 3, step: 0.01 });
-  pane.addBinding(config, 'camAngle', { min: -Math.PI, max: Math.PI, step: 0.01 });
+  pane.addBinding(config, 'lightHeight', { label: 'light height', min: 0.1, max: 3, step: 0.01 });
+  pane.addBinding(config.hatchDir, 'x', { label: 'hatch axis tilt', min: -1, max: 1, step: 0.01 });
+  pane.addBinding(config, 'pitch', { label: 'grid spacing', min: 3, max: 40, step: 0.5 });
+  pane.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
+  pane.addButton({ title: 'Reset' }).on('click', () => {
+    const { hatchDir, ...rest } = structuredClone(START);
+    Object.assign(config, rest);
+    Object.assign(config.hatchDir, hatchDir);
+    refreshPane();
+    build();
+    render();
+  });
+
+  const more = pane.addFolder({ title: 'More', expanded: false });
+  more.addBinding(config, 'camAngle', {
+    label: 'camera around',
+    min: -Math.PI,
+    max: Math.PI,
+    step: 0.01,
+  });
+  more.addBinding(config.hatchDir, 'y', { label: 'hatch axis y', min: -1, max: 1, step: 0.01 });
+  more.addBinding(config.hatchDir, 'z', { label: 'hatch axis z', min: -1, max: 1, step: 0.01 });
+  more.addBinding(config, 'inks', { min: 1, max: 6, step: 1 });
+  more.addBinding(config, 'minWeight', { label: 'thinnest', min: 0.02, max: 0.9, step: 0.01 });
+  more.addBinding(config, 'maxWeight', { label: 'thickest', min: 0.1, max: 0.95, step: 0.01 });
+  more.addBinding(config, 'gamma', { min: 0.3, max: 4, step: 0.05 });
+  more.addBinding(config, 'highlight', { min: 0.3, max: 1, step: 0.01 });
+  more.addBinding(config, 'turnChance', { label: 'turn chance', min: 0, max: 0.5, step: 0.005 });
+  more.addBinding(config, 'maxSteps', { label: 'max steps', min: 2, max: 2000, step: 1 });
+  more.addBinding(config, 'minNodes', { label: 'min nodes', min: 1, max: 20, step: 1 });
   pane.on('change', (ev: { last: boolean }) => {
-    if (!ev.last || switching) return;
+    if (!ev.last || refreshing) return;
     build();
     render();
   });
