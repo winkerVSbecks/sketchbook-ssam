@@ -86,7 +86,7 @@ export function ghostOf(piece: Pt[]): { shape: Pt[]; ghost: Pt[] } {
  * pieces of polygon, and vertices where there is no window.
  *
  * Each window comes into view as a ghost: a grey window holding a grey block, which is all a
- * placeholder knows. It stays one until all of it is on the screen. Then the real one arrives, and the
+ * placeholder knows. It stays one until all of it is on screen. Then the real one arrives, and the
  * block turns out to be a piece of polygon. `wait` stretches the short, uneven pause in between.
  */
 export function createList(pages: Pages, width: number, wait: number) {
@@ -97,13 +97,9 @@ export function createList(pages: Pages, width: number, wait: number) {
     const key = `${index}:${item.id}`;
     const known = loading.get(key);
     if (known) return known;
-    const { kind, piece, x, y, h } = item;
+    const { piece, x, y, h } = item;
     const local = piece?.map((p): Pt => [p[0] - x, p[1] - y]);
-    const outline = local
-      ? kind === 'window'
-        ? ghostOf(local)
-        : { shape: local, ghost: local }
-      : null;
+    const outline = local ? ghostOf(local) : null;
     // At one speed, that moment follows from the place in the list.
     const entry = index * pages.height + y + Math.min(h, view.height) - view.height;
     const seen = view.speed ? (entry / view.speed) * 1000 : null;
@@ -171,16 +167,21 @@ export function createList(pages: Pages, width: number, wait: number) {
     ctx.fillRect(0, 0, width, height);
 
     const sweep = shimmer ? lerp(-0.6, 1.6, (now / 1800) % 1) * width : -width;
-    const grey = ctx.createLinearGradient(sweep - width * 0.3, 0, sweep + width * 0.3, 0);
-    grey.addColorStop(0, colors.window.topbar[1]);
-    grey.addColorStop(0.5, colors.window.topbar[0]);
-    grey.addColorStop(1, colors.window.topbar[1]);
+    const sheen = (dark: string, bright: string) => {
+      const gradient = ctx.createLinearGradient(sweep - width * 0.3, 0, sweep + width * 0.3, 0);
+      gradient.addColorStop(0, dark);
+      gradient.addColorStop(0.5, bright);
+      gradient.addColorStop(1, dark);
+      return gradient;
+    };
+    const [pale, mid] = colors.window.topbar;
+    const light = { grey: sheen(mid, pale), edge: sheen(colors.vector.connector, mid) };
 
     for (let index = first; index <= last; index++)
       for (const item of pages.page(index)) {
         const y = index * pages.height + item.y - scroll;
         if (y > height + SHADOW || y + item.h < -SHADOW) continue;
-        drawLoading(ctx, item, loadingOf(item, index, view), y, view, grey);
+        drawLoading(ctx, item, loadingOf(item, index, view), y, view, light);
       }
 
     for (const load of loading.values())
@@ -194,18 +195,18 @@ export function createList(pages: Pages, width: number, wait: number) {
     load: Loading,
     y: number,
     { now, density, height }: View,
-    grey: CanvasGradient,
+    light: { grey: CanvasGradient; edge: CanvasGradient },
   ) {
     const { x, w, h, kind } = item;
+    const { grey } = light;
     // A cell taller than the screen counts once it covers the screen from top to bottom.
     const shown = Math.min(y + h, height) - Math.max(y, 0);
     if (load.seen === null && shown > Math.min(h, height) - 0.5) load.seen = now;
     const t =
       load.seen === null ? 0 : Math.min(1, Math.max(0, (now - load.seen - load.wait) / ARRIVE));
-    if (t === 1 || (kind === 'vertex' && t > 0)) {
-      if (kind === 'vertex' && !item.piece) return;
+    if (kind === 'vertex' && !item.piece) return;
+    if (t === 1) {
       const picture = pictureOf(item, load, density);
-      ctx.globalAlpha = t;
       ctx.drawImage(
         picture,
         x - SHADOW,
@@ -213,10 +214,13 @@ export function createList(pages: Pages, width: number, wait: number) {
         picture.width / density,
         picture.height / density,
       );
-      ctx.globalAlpha = 1;
       return;
     }
-    if (kind === 'vertex') return;
+    if (kind === 'vertex') {
+      const at = item.piece!.map((p): Pt => [p[0], p[1] - item.y + y]);
+      drawVertexLoading(ctx, at, t, light.edge);
+      return;
+    }
 
     ctx.globalAlpha = 1 - t;
     drawGhost(ctx, item, x, y, grey);
@@ -247,6 +251,59 @@ export function createList(pages: Pages, width: number, wait: number) {
       drawPart(ctx, at, colorOf(item));
       ctx.globalAlpha = 1;
     }
+  }
+
+  /**
+   * An outline starts as a selection box, the way a layer is held in Figma: a grey frame with a
+   * handle in each corner. Then the line draws itself round, leaving a vertex wherever it turns.
+   */
+  function drawVertexLoading(
+    ctx: CanvasRenderingContext2D,
+    at: Pt[],
+    t: number,
+    edge: CanvasGradient,
+  ) {
+    const xs = at.map((p) => p[0]);
+    const ys = at.map((p) => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    ctx.fillStyle = colors.background;
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1.5;
+    // The box lets go once the line is most of the way round.
+    ctx.globalAlpha = Math.min(1, (1 - t) / 0.4);
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    // Smaller handles on a small box, so that they never meet.
+    const size = Math.min(8, (x1 - x0) / 2.5, (y1 - y0) / 2.5);
+    for (const x of [x0, x1])
+      for (const y of [y0, y1]) {
+        ctx.fillRect(x - size / 2, y - size / 2, size, size);
+        ctx.strokeRect(x - size / 2, y - size / 2, size, size);
+      }
+    ctx.globalAlpha = 1;
+    if (t === 0) return;
+
+    const ends = [0];
+    at.forEach((a, i) => {
+      const b = at[(i + 1) % at.length];
+      ends.push(ends[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    });
+    const round = ends[at.length];
+    const drawn = round * (t * t * (3 - 2 * t));
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = colors.vector.connector;
+    ctx.setLineDash([drawn, round]);
+    trace(ctx, at);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = colors.window.background;
+    ctx.strokeStyle = colors.vector.fg;
+    at.forEach(([x, y], i) => {
+      if (ends[i] > drawn) return;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
   }
 
   return { draw };
