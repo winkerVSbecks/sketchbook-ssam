@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Nalee scene explained</title>
+    <meta
+      name="claude:search"
+      content="An interactive visual explainer of a generative art sketch: a 3D scene of a sphere, ring and box drawn with nalee lines that never cross. Scrub from shading to finished drawing, drag a point to see how a surface gets its line direction, step one walker through the grid, watch the curved grid and the single unbroken line version being built, and move the light to redraw the piece. Red, blue, pink and brown lines on pale paper."
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light;
+        --paper: #efedf6;
+        --ink: #33151b;
+        --brown: #5a2229;
+        --red: #c23a49;
+        --blue: #2c5fab;
+        --line: #33151b33;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          500 16px/1.5 'M PLUS Rounded 1c',
+          'Arial Rounded MT Bold',
+          system-ui,
+          sans-serif;
+        overflow-x: clip;
+      }
+      section {
+        padding: clamp(32px, 5vw, 72px) max(16px, calc((100vw - 1200px) / 2), 5vw);
+      }
+      h1,
+      h2 {
+        font-weight: 800;
+        line-height: 1.08;
+        margin: 0;
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(32px, 4.4vw, 50px);
+      }
+      h2 {
+        font-size: clamp(26px, 3.2vw, 38px);
+      }
+      p {
+        margin: 12px 0 0;
+        max-width: 58ch;
+      }
+      canvas,
+      img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 6px;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        margin-top: 10px;
+      }
+      b {
+        font-weight: 800;
+      }
+      .side {
+        display: grid;
+        gap: clamp(20px, 3.5vw, 52px);
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        align-items: center;
+      }
+      .side.flip {
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      }
+      .trio,
+      .duo {
+        display: grid;
+        gap: clamp(14px, 2vw, 28px);
+        margin-top: 28px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .duo {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .dark {
+        background: var(--brown);
+        color: #fff;
+      }
+      .blue {
+        background: var(--blue);
+        color: #fff;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      button {
+        font: inherit;
+        font-weight: 800;
+        min-height: 44px;
+        padding: 8px 16px;
+        border: 2px solid currentColor;
+        border-radius: 22px;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+      }
+      button[aria-pressed='true'],
+      button.main {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: #fff;
+      }
+      .dark button[aria-pressed='true'],
+      .dark button.main {
+        background: #fff;
+        border-color: #fff;
+        color: var(--brown);
+      }
+      .blue button[aria-pressed='true'] {
+        background: #fff;
+        border-color: #fff;
+        color: var(--blue);
+      }
+      :focus-visible {
+        outline: 3px solid var(--red);
+        outline-offset: 3px;
+      }
+      .dark :focus-visible,
+      .blue :focus-visible {
+        outline-color: #fff;
+      }
+      input[type='range'] {
+        width: 100%;
+        height: 44px;
+        margin: 0;
+        accent-color: var(--red);
+        cursor: pointer;
+      }
+      .blue input[type='range'] {
+        accent-color: #fff;
+      }
+      #stages {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 4px;
+        margin-top: 20px;
+      }
+      #stages button {
+        padding: 6px 2px;
+        border-radius: 10px;
+        font-size: 14px;
+        border-width: 0;
+        box-shadow: inset 0 0 0 2px var(--line);
+      }
+      #say {
+        min-height: 3em;
+      }
+      #probe {
+        touch-action: pan-y;
+        cursor: crosshair;
+      }
+      .key {
+        color: var(--c);
+        font-weight: 800;
+      }
+      #why {
+        min-height: 6em;
+        font-size: 18px;
+      }
+      #strip {
+        margin-top: 28px;
+      }
+      label {
+        display: block;
+        margin-top: 10px;
+      }
+      label output {
+        float: right;
+      }
+      @media (max-width: 760px) {
+        .side,
+        .side.flip {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .side.flip > :first-child {
+          order: 2;
+        }
+        .pic {
+          order: -1;
+        }
+        .side.flip > .pic {
+          order: -1;
+        }
+      }
+      @media (max-width: 480px) {
+        #stages button {
+          font-size: 13px;
+        }
+        .duo {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .trio {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <section class="side">
+      <div>
+        <h1>How the nalee scene draws itself</h1>
+        <p id="say"></p>
+        <div id="stages"></div>
+        <input
+          type="range"
+          id="story"
+          min="0"
+          max="1000"
+          value="700"
+          aria-label="Position in the drawing process"
+        />
+        <div class="row"><button id="play" class="main">Play from the start</button></div>
+      </div>
+      <canvas
+        id="hero"
+        class="pic"
+        role="img"
+        aria-label="The scene at the chosen stage, from shading to finished line drawing"
+      ></canvas>
+    </section>
+
+    <section class="dark">
+      <h2>The shader leaves three notes at every pixel</h2>
+      <div class="trio">
+        <figure>
+          <img
+            src="light.jpg"
+            alt="Grey shaded sphere, ring and box with soft shadows"
+            width="1080"
+            height="1080"
+          />
+          <figcaption><b>Light</b> becomes line weight.</figcaption>
+        </figure>
+        <figure>
+          <canvas
+            id="ticks"
+            role="img"
+            aria-label="Short strokes showing the flow direction across the scene"
+          ></canvas>
+          <figcaption><b>Direction</b> is where a walker wants to go.</figcaption>
+        </figure>
+        <figure>
+          <img
+            src="forms.png"
+            alt="Flat silhouettes of the ground, sphere, ring and box, each one color"
+            width="1080"
+            height="1080"
+          />
+          <figcaption><b>Form</b> keeps each line on one object.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="side flip">
+      <canvas
+        id="probe"
+        class="pic"
+        role="img"
+        aria-label="The shaded scene with a draggable point showing its normal, the hatch axis and the resulting flow direction"
+      ></canvas>
+      <div>
+        <h2>Direction is a cross product</h2>
+        <p>
+          Drag the point. The <span class="key" style="--c: #2c5fab">surface normal</span> changes
+          with the form. The <span class="key" style="--c: #33151b">hatch axis</span> never does.
+          Their cross product, the <span class="key" style="--c: #c23a49">flow</span>, always lies
+          flat on the surface, so it wraps around whatever it touches.
+        </p>
+        <div class="row" id="spots"></div>
+      </div>
+    </section>
+
+    <section class="side">
+      <div>
+        <h2>The grid is cut before any walker starts</h2>
+        <p>
+          This is the gap between the sphere and the box. Links join neighbors on the same form
+          only, so no line can run from one object to the next.
+        </p>
+        <p>Where light is above 0.95 there are no points at all. That is the blank highlight.</p>
+      </div>
+      <canvas
+        id="grid"
+        class="pic"
+        role="img"
+        aria-label="Close-up of the grid points and links between the sphere, the ground and the box"
+      ></canvas>
+    </section>
+
+    <section class="dark">
+      <div class="side flip">
+        <canvas
+          id="walk"
+          class="pic"
+          role="img"
+          aria-label="One walker taking its steps on the grid"
+        ></canvas>
+        <div>
+          <h2>Follow one walker</h2>
+          <p id="why" aria-live="polite"></p>
+          <input type="range" id="step" min="0" max="10" value="0" aria-label="Walker step" />
+          <div class="row">
+            <button id="wplay" class="main">Play</button><button id="back">Back</button
+            ><button id="next">Next step</button>
+          </div>
+        </div>
+      </div>
+      <div class="trio moves" id="moves"></div>
+      <p>
+        On the square grid each point is used once and links only join neighbors, so there is
+        nowhere for two lines to cross.
+      </p>
+    </section>
+
+    <section>
+      <h2>Weight alone brings the scene back</h2>
+      <div class="duo">
+        <figure>
+          <canvas
+            id="even"
+            role="img"
+            aria-label="The finished lines, all drawn at one weight"
+          ></canvas>
+          <figcaption>Same lines, one weight</figcaption>
+        </figure>
+        <figure>
+          <canvas
+            id="tone"
+            role="img"
+            aria-label="The finished lines with weight set by the light"
+          ></canvas>
+          <figcaption>Same lines, weight from the light</figcaption>
+        </figure>
+      </div>
+      <figure>
+        <canvas
+          id="strip"
+          role="img"
+          aria-label="Twelve strokes getting thinner as the light under them gets brighter"
+        ></canvas>
+        <figcaption>
+          Dark to light: the stroke goes from 82% of the grid spacing down to 12%.
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="dark" id="curved">
+      <div class="side">
+        <div>
+          <h2>The curved grid bends the rows first</h2>
+          <p>
+            The square grid is straight, so its walkers staircase to hold an angle. Here the rows
+            already run along the flow, so a walker mostly just stays in its row.
+          </p>
+          <p id="bsay"></p>
+          <input
+            type="range"
+            id="bend"
+            min="0"
+            max="1000"
+            value="230"
+            aria-label="Position in building the curved grid"
+          />
+          <div class="row" id="bstages"></div>
+          <div class="row"><button id="bplay" class="main">Play from the start</button></div>
+        </div>
+        <canvas
+          id="curve"
+          class="pic"
+          role="img"
+          aria-label="The curved grid being built, from rows to finished lines"
+        ></canvas>
+      </div>
+      <div class="trio" id="bends">
+        <figure>
+          <canvas
+            role="img"
+            aria-label="Close-up of evenly spaced rows following the sphere"
+          ></canvas>
+          <figcaption>
+            <b>Rows</b> follow the flow, about one spacing apart. They end at an object's edge, in
+            the brightest light or near another row.
+          </figcaption>
+        </figure>
+        <figure>
+          <canvas
+            role="img"
+            aria-label="The same close-up with points on the rows and rungs between them"
+          ></canvas>
+          <figcaption>
+            <b>Rungs</b> join points that sit side by side in neighboring rows on the same object.
+            Rows too far apart get none.
+          </figcaption>
+        </figure>
+        <figure>
+          <canvas
+            role="img"
+            aria-label="The same close-up with finished lines, one turning from row to row"
+          ></canvas>
+          <figcaption>
+            <b>Walkers</b> run along a row. When blocked, they cross a rung and come back along the
+            next one.
+          </figcaption>
+        </figure>
+      </div>
+      <p>A rung that would cross another link is dropped, so the lines still can't cross.</p>
+    </section>
+
+    <section id="one-line">
+      <div class="side flip">
+        <canvas
+          id="loop"
+          class="pic"
+          role="img"
+          aria-label="The one-line version being built, from separate walkers to a single closed line"
+        ></canvas>
+        <div>
+          <h2>One line runs around a tree</h2>
+          <p>
+            Walkers end up boxing themselves in, so one walker can't fill the scene. The one-line
+            version turns their paths into a branching tree, then draws the outline of that tree.
+          </p>
+          <p id="osay"></p>
+          <input
+            type="range"
+            id="one"
+            min="0"
+            max="1000"
+            value="800"
+            aria-label="Position in building the one-line version"
+          />
+          <div class="row" id="ostages"></div>
+          <div class="row"><button id="oplay" class="main">Play from the start</button></div>
+        </div>
+      </div>
+      <div class="trio" id="ones">
+        <figure>
+          <canvas
+            role="img"
+            aria-label="Close-up of walker paths on a grid twice as coarse"
+          ></canvas>
+          <figcaption>
+            <b>Walk</b> on a grid twice as coarse. Each square will hold four points of the final
+            line.
+          </figcaption>
+        </figure>
+        <figure>
+          <canvas
+            role="img"
+            aria-label="The same close-up with red links joining the paths into a tree"
+          ></canvas>
+          <figcaption>
+            <b>Join</b> the paths into one tree, with
+            <span class="key" style="--c: #c23a49">links</span> that never close a ring.
+          </figcaption>
+        </figure>
+        <figure>
+          <canvas
+            role="img"
+            aria-label="The same close-up with the line running around the tree"
+          ></canvas>
+          <figcaption>
+            <b>Trace</b> around the outside. The line passes through every point once and ends where
+            it began.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="blue">
+      <div class="side flip">
+        <canvas
+          id="live"
+          class="pic"
+          role="img"
+          aria-label="The whole sketch, redrawn with your settings"
+        ></canvas>
+        <div>
+          <h2>Move the light</h2>
+          <p id="livesay">The whole sketch runs here: shader, grid and walkers.</p>
+          <div class="row" id="lattice">
+            <button data-v="grid" aria-pressed="true">Square grid</button
+            ><button data-v="flow" aria-pressed="false">Curved</button
+            ><button data-v="one line" aria-pressed="false">One line</button>
+          </div>
+          <div id="knobs"></div>
+          <div class="row"><button id="reset">Reset</button></div>
+        </div>
+      </div>
+    </section>
+
+    <script src="engine.js"></script>
+    <script src="field.js"></script>
+    <script src="curve.js"></script>
+    <script src="oneline.js"></script>
+    <script src="page.js"></script>
+  </body>
+</html>
