@@ -3,6 +3,7 @@ import { ssam } from 'ssam';
 import type { Sketch, SketchSettings, WebGPUProps } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { converter } from 'culori';
+import { Pane } from 'tweakpane';
 import { BLOCKS, VIEW, SPOTS, drawWgsl, lookWgsl, spotsWgsl } from './blinds.wgsl';
 
 // Dialogue with light, in the round. The seven blocks of the 2020 "Torsions" animation are one
@@ -15,15 +16,15 @@ import { BLOCKS, VIEW, SPOTS, drawWgsl, lookWgsl, spotsWgsl } from './blinds.wgs
 
 const config = {
   /** Behind the window and high. */
-  lamp: [-0.5, 7.5, -7],
+  lamp: { x: -0.5, y: 7.5, z: -7 },
   /** How much of the light on the floor comes back into the room. */
   bounce: 7.5,
   /** How uneven the air, the blocks and the film are, from 0 to 1. */
   rough: 0.5,
   /** How far the lamp drifts to either side in a loop. */
   drift: 3.2,
-  eye: [3.7, 1.7, 13.6],
-  target: [-0.6, 3.2, 0],
+  eye: { x: 3.7, y: 1.7, z: 13.6 },
+  target: { x: -0.6, y: 3.2, z: 0 },
   /** Longer is closer. */
   lens: 1.75,
   haze: 0.08,
@@ -48,10 +49,57 @@ const rgb = (css: string) => {
   const { r, g, b } = linear(css)!;
   return [r, g, b];
 };
+const xyz = ({ x, y, z }: { x: number; y: number; z: number }) => [x, y, z];
+
+function createPanel(onChange: () => void) {
+  const pane = new Pane({ title: 'blinds' }) as any;
+  pane.containerElem_.style.zIndex = 1;
+
+  // The lamp has to stay outside the blinds, and the eye inside the room and behind its target.
+  const lamp = pane.addFolder({ title: 'lamp' });
+  lamp.addBinding(config, 'lamp', {
+    label: 'place',
+    x: { min: -10, max: 10, step: 0.1 },
+    y: { min: 0.5, max: 16, step: 0.1 },
+    z: { min: -20, max: -1.5, step: 0.1 },
+  });
+  lamp.addBinding(config, 'drift', { min: 0, max: 8, step: 0.1 });
+  lamp.addBinding(config, 'bounce', { min: 0, max: 20, step: 0.1 });
+
+  const camera = pane.addFolder({ title: 'camera' });
+  camera.addBinding(config, 'eye', {
+    x: { min: -4.9, max: 4.9, step: 0.1 },
+    y: { min: 0.1, max: 7.2, step: 0.1 },
+    z: { min: 2, max: 14.9, step: 0.1 },
+  });
+  camera.addBinding(config, 'target', {
+    x: { min: -5, max: 5, step: 0.1 },
+    y: { min: 0, max: 7.3, step: 0.1 },
+    z: { min: -5, max: 1.5, step: 0.1 },
+  });
+  camera.addBinding(config, 'lens', { min: 0.6, max: 5, step: 0.05 });
+  camera.addBinding(config, 'exposure', { min: 0.1, max: 4, step: 0.01 });
+
+  const air = pane.addFolder({ title: 'air' });
+  air.addBinding(config, 'haze', { min: 0, max: 0.4, step: 0.005 });
+  air.addBinding(config, 'settle', { min: 0, max: 2, step: 0.01 });
+  air.addBinding(config, 'steps', { min: 8, max: 160, step: 1 });
+  air.addBinding(config, 'rough', { min: 0, max: 1, step: 0.01 });
+
+  const tones = pane.addFolder({ title: 'inks' });
+  for (const ink of Object.keys(inks)) tones.addBinding(inks, ink);
+
+  pane.on('change', onChange);
+  return pane;
+}
 
 export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props }) => {
+  let pane: ReturnType<typeof createPanel> | undefined;
   if (import.meta.hot) {
-    import.meta.hot.dispose(() => wrap.dispose());
+    import.meta.hot.dispose(() => {
+      pane?.dispose();
+      wrap.dispose();
+    });
     import.meta.hot.accept(() => wrap.hotReload());
   }
 
@@ -115,7 +163,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
         Math.sin(playhead * Math.PI + ((Math.PI / 4) * i) / 6 + odd[i].late * config.rough),
       ),
     );
-    const [x, y, z] = config.lamp;
+    const { x, y, z } = config.lamp;
     const lamp = [x - config.drift * Math.cos(playhead * Math.PI * 2), y, z];
     device.queue.writeBuffer(
       uniforms,
@@ -123,8 +171,8 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
       new Float32Array([
         ...[canvas.width, canvas.height, playhead, config.haze],
         ...[...lamp, config.bounce],
-        ...[...config.eye, config.settle],
-        ...[...config.target, config.lens],
+        ...[...xyz(config.eye), config.settle],
+        ...[...xyz(config.target), config.lens],
         ...[...rgb(inks.front), 0],
         ...[...rgb(inks.back), 0],
         ...[...rgb(inks.edge), 0],
@@ -161,6 +209,8 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
 
   // A WebGPU canvas can only be read in the task that drew it, so an export draws first.
   let now = 0;
+  // Drawing here as well lets the panel work while the sketch is paused.
+  pane = createPanel(() => draw(now));
   import.meta.hot?.on('mcp:export', () => {
     draw(now);
     props.exportFrame();
