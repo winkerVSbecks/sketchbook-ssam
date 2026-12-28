@@ -5,6 +5,8 @@ import { Pane } from 'tweakpane';
 import { config } from '../window/config';
 import { createPages } from './pages';
 import { createList } from './draw-list';
+import { vectorStates } from './vector-loading';
+import type { VectorState } from './vector-loading';
 
 // window/sketch as an infinite scroll. Every page is its own composition, filled by the original
 // algorithm, and scrolling brings the next one. Windows arrive as ghosts first, a grey block in a
@@ -21,6 +23,8 @@ const options = {
   wait: 1,
   /** Pixels a second it scrolls by itself, for recording. */
   drift: 60,
+  /** What stands in for an outline while it loads. */
+  vector: (query.get('vector') ?? 'typing') as VectorState,
 };
 console.log(options.seed);
 
@@ -121,6 +125,9 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
   pane.addBinding(options, 'seed', { step: 1 }).on('change', deal);
   pane.addBinding(options, 'space', { min: 0, max: 0.3, step: 0.005 }).on('change', deal);
   pane.addBinding(options, 'wait', { min: 0, max: 4, step: 0.1 }).on('change', deal);
+  pane.addBinding(options, 'vector', {
+    options: Object.fromEntries(vectorStates.map((state) => [state, state])),
+  });
   pane.addBinding(options, 'drift', { min: 0, max: 400, step: 1 });
 
   wrap.render = ({ deltaTime, height }: SketchProps) => {
@@ -138,6 +145,7 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
       scroll,
       now: performance.now(),
       density: window.devicePixelRatio,
+      vector: options.vector,
     });
   };
 };

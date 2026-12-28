@@ -3,6 +3,7 @@
  * Run: `npx tsx scripts/infinite-list-smoke.ts`
  */
 import assert from 'node:assert/strict';
+import { CARDS, createFeed, FEED_DURATION } from '../src/sketches/domain-polygon/infinite/feed';
 import { createPages, type Item } from '../src/sketches/domain-polygon/infinite/pages';
 
 const quiet = console.log;
@@ -54,6 +55,22 @@ for (let i = 0; i < 9; i++) {
   );
 }
 console.log('  ✓ nine pages loop');
+
+const feed = createFeed(1080, 1350);
+for (let t = 0; t <= 1; t += 1 / 500) {
+  const now = (1 + t) * FEED_DURATION;
+  const lap = feed.scroll(now + FEED_DURATION) - feed.scroll(now);
+  assert(Math.abs(lap - CARDS * 1080) < 0.01, 'every lap scrolls alike');
+}
+for (let card = 1; card <= CARDS * 2; card++) {
+  const seam = (card * FEED_DURATION) / CARDS;
+  const step = feed.scroll(seam) - feed.scroll(seam - 0.01);
+  assert(Math.abs(step) < 0.05, `card ${card} has settled before the next one`);
+  const { appear, load } = feed.stop(card);
+  assert(load > appear, `card ${card} is a ghost before it loads`);
+  assert(Math.abs(card * 1080 - 135 - feed.scroll(load)) < 40, `card ${card} loads in the middle`);
+}
+console.log(`  ✓ the feed loops, ${FEED_DURATION / 1000} s a lap`);
 
 function overlap(a: Item, b: Item): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
