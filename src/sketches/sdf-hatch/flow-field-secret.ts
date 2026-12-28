@@ -2,8 +2,8 @@ import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
-import { cuspPalette } from '../../colors/cusphanger';
-import type { Ground } from '../../colors/cusphanger';
+import { interpolate, formatHex, wcagContrast } from 'culori';
+import { logColors, randomPalette } from '../../colors';
 import { attachPointer, createCamera, createLoupe, createUI } from '../../ui';
 
 /**
@@ -31,11 +31,6 @@ interface Config {
   ripple: number;
   turnChance: number;
   maxSteps: number;
-  ground: Ground;
-  hue: number;
-  hueAngle: number;
-  saturation: number;
-  coolWarm: number;
   paletteSeed: number;
   hatchDir: { x: number; y: number; z: number };
   spin: number;
@@ -67,12 +62,8 @@ const config: Config = {
   ripple: 1.6,
   turnChance: 0.02,
   maxSteps: 400,
-  ground: 'light',
-  hue: 290,
-  hueAngle: 72,
-  saturation: 0.8,
-  coolWarm: 0,
-  paletteSeed: 7,
+  // which palette, and which of its colours is the paper; `seed` leaves these alone
+  paletteSeed: 4,
   hatchDir: { x: 0.35, y: 1, z: 0.25 },
   spin: 0.5,
   tilt: 0.9,
@@ -769,6 +760,34 @@ function drawStretch(
   }
 }
 
+/**
+ * A random palette, given jobs by contrast: the page has to read as one even
+ * pattern, and the form has to stand clear of the backdrop in the loupe.
+ */
+function pickColors() {
+  Random.setSeed(config.paletteSeed);
+  const colors: string[] = [...new Set(Random.shuffle([...randomPalette()]) as string[])];
+  const against = (paper: string) =>
+    colors
+      .filter((c) => c !== paper)
+      .sort((a, b) => wcagContrast(b, paper) - wcagContrast(a, paper));
+  const clear = (paper: string) => {
+    const others = against(paper);
+    return wcagContrast(others[Math.min(2, others.length - 1)], paper);
+  };
+
+  // the first colour that the form's three parts all show up on, or else the best there is
+  const bg =
+    colors.find((c) => clear(c) >= 2 && wcagContrast(against(c)[0], c) >= 4.5) ??
+    colors.reduce((a, b) => (clear(b) > clear(a) ? b : a));
+  const others = against(bg);
+  const ink = others[0];
+  // the ink is never seen in the loupe, so it is free to be a part there too
+  const parts = Random.shuffle(others.slice(0, 3)) as string[];
+  const pale = formatHex(interpolate([bg, ink], 'oklab')(0.25))!;
+  return { bg, ink, pale, parts };
+}
+
 export const sketch = ({
   wrap,
   context,
@@ -796,6 +815,7 @@ export const sketch = ({
   });
 
   let marks: Stretch[] = [];
+  let laid = '';
   let bg = '';
   let ink = '';
   let pale = '';
@@ -823,23 +843,22 @@ export const sketch = ({
   }
 
   function build() {
-    Random.setSeed(config.paletteSeed);
-    const { bg: ground, tiers } = cuspPalette({
-      hue: config.hue,
-      angle: config.hueAngle,
-      count: 4,
-      saturation: config.saturation,
-      coolWarm: config.coolWarm,
-      ground: config.ground,
-    });
-    bg = ground.css;
-    ink = tiers.high[0].css;
-    pale = tiers.low[0].css;
-    parts = (tiers.mid.length > 1 ? tiers.mid.slice(1) : tiers.mid).map((s) => s.css);
+    ({ bg, ink, pale, parts } = pickColors());
+    logColors([bg, ink, pale, ...parts]);
 
-    Random.setSeed(config.seed);
-    const field = fieldRenderer.render();
-    marks = stretches(runWalkers(config.lattice === 'flow' ? flowLattice(field) : gridLattice(field)));
+    // raymarching and walking is the slow part, so skip it when only the look has changed
+    const { seed, form, lattice, pitch, ripple, turnChance, hatchDir, spin, tilt, size: scale } = config;
+    const { lightAngle, lightHeight } = config;
+    const now = JSON.stringify([
+      [seed, form, lattice, pitch, ripple, turnChance, hatchDir],
+      [spin, tilt, scale, lightAngle, lightHeight],
+    ]);
+    if (now !== laid) {
+      laid = now;
+      Random.setSeed(seed);
+      const field = fieldRenderer.render();
+      marks = stretches(runWalkers(lattice === 'flow' ? flowLattice(field) : gridLattice(field)));
+    }
 
     pageContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     pageContext.lineCap = 'round';
@@ -914,13 +933,12 @@ export const sketch = ({
   lens.addBinding(config, 'magnification', { min: 1, max: 4, step: 0.1 });
   lens.addBinding(config, 'loupeSize', { label: 'size', min: 0.08, max: 0.45, step: 0.01 });
 
-  const colours = pane.addFolder({ title: 'Colour', expanded: false });
-  colours.addBinding(config, 'ground', { options: { light: 'light', dark: 'dark' } });
-  colours.addBinding(config, 'hue', { min: 0, max: 360, step: 1 });
-  colours.addBinding(config, 'hueAngle', { label: 'hue angle', min: 1, max: 180, step: 1 });
-  colours.addBinding(config, 'saturation', { min: 0, max: 1, step: 0.01 });
-  colours.addBinding(config, 'coolWarm', { label: 'cool to warm', min: 0, max: 1, step: 0.01 });
-  colours.addBinding(config, 'paletteSeed', { label: 'colour seed', min: 1, max: 999, step: 1 });
+  pane.addBinding(config, 'paletteSeed', { label: 'colours', min: 1, max: 999, step: 1 });
+  pane.addButton({ title: 'New colours' }).on('click', () => {
+    config.paletteSeed = 1 + Math.floor(Math.random() * 999);
+    refreshPane();
+    apply();
+  });
 
   const more = pane.addFolder({ title: 'More', expanded: false });
   more.addBinding(config, 'lightAngle', { label: 'light around', min: -3.14, max: 3.14, step: 0.01 });
