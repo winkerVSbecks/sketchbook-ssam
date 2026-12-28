@@ -2,7 +2,8 @@ import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
-import { randomPalette } from '../../colors/riso';
+import { cuspPalette } from '../../colors/cusphanger';
+import type { Ground, Tier } from '../../colors/cusphanger';
 
 /**
  * sdf-hatch/flow-field drawn with nalee: the same raymarched scene and the
@@ -40,6 +41,13 @@ interface Config {
   maxSteps: number;
   minNodes: number;
   inks: number;
+  tier: Tier;
+  ground: Ground;
+  hue: number;
+  hueAngle: number;
+  saturation: number;
+  coolWarm: number;
+  paletteSeed: number;
   hatchDir: { x: number; y: number; z: number };
   lightAngle: number;
   lightHeight: number;
@@ -63,8 +71,19 @@ const config: Config = {
   maxSteps: 400,
   // shorter lines are left out; 1 keeps nalee's dots
   minNodes: 3,
-  // the one-line lattices always use one
+  // the one-line lattices always use one, from the palette's high-contrast tier
   inks: 4,
+  tier: 'mid',
+  ground: 'light',
+  // tints the ground and starts the ring that the inks' hues are taken from
+  hue: 250,
+  // degrees between neighbouring hues on that ring
+  hueAngle: 45,
+  saturation: 0.8,
+  // pulls the light end of the inks toward yellow
+  coolWarm: 0,
+  // which hues come off the ring; `seed` draws the lines and leaves these alone
+  paletteSeed: 3,
   hatchDir: { x: 0.35, y: 1, z: 0.25 },
   lightAngle: 0.7,
   lightHeight: 0.9,
@@ -774,22 +793,24 @@ function curvedTree(nodes: LatticeNode[], pitch: number): number[][] {
   const angle = (a: number, b: number) =>
     Math.atan2(nodes[b].y - nodes[a].y, nodes[b].x - nodes[a].x);
 
-  const wideEnough = (a: number, b: number) =>
-    ways[a].every((c) => Math.cos(angle(a, b) - angle(a, c)) < MIN_FORK);
+  const wideEnough = (a: number, b: number, fork: number) =>
+    ways[a].every((c) => Math.cos(angle(a, b) - angle(a, c)) < fork);
 
-  function link(a: number, b: number) {
+  // `room` is the least distance to another branch, in pitches; `fork` the
+  // cosine of the tightest angle at which two branches may leave a node.
+  function link(a: number, b: number, room = 0.62, fork = 0.45) {
     const ra = find(a);
     const rb = find(b);
-    if (ra === rb || !wideEnough(a, b) || !wideEnough(b, a)) return;
+    if (ra === rb || !wideEnough(a, b, fork) || !wideEnough(b, a, fork)) return;
     const p = nodes[a];
     const q = nodes[b];
     const x = (p.x + q.x) / 2;
     const y = (p.y + q.y) / 2;
-    const blocked = edgesNear.near(x, y, pitch * 2.6).some((e) => {
+    const blocked = edgesNear.near(x, y, pitch * 4).some((e) => {
       const [c, d] = edges[e];
       if (c === a || c === b || d === a || d === b) return false;
       return (
-        crosses(p, q, nodes[c], nodes[d]) || gapBetween(p, q, nodes[c], nodes[d]) < pitch * 0.62
+        crosses(p, q, nodes[c], nodes[d]) || gapBetween(p, q, nodes[c], nodes[d]) < pitch * room
       );
     });
     if (blocked) return;
@@ -821,19 +842,25 @@ function curvedTree(nodes: LatticeNode[], pitch: number): number[][] {
 
   const near = createBucket(pitch);
   nodes.forEach((n, i) => near.add(n.x, n.y, i));
-  const joins: { a: number; b: number; cost: number }[] = [];
-  const reach = pitch * 2.2;
-  nodes.forEach((p, a) => {
-    for (const b of near.near(p.x, p.y, reach)) {
-      const q = nodes[b];
-      const length = Math.hypot(q.x - p.x, q.y - p.y);
-      if (b <= a || length > reach) continue;
-      const ends = (ways[a].length < 2 ? 1 : 0) + (ways[b].length < 2 ? 1 : 0);
-      joins.push({ a, b, cost: (p.id === q.id ? 0 : 10) + (3 * length) / pitch - ends });
-    }
-  });
-  joins.sort((a, b) => a.cost - b.cost);
-  joins.forEach(({ a, b }) => link(a, b));
+  // Later passes reach further and squeeze tighter, for the last few islands
+  for (const [reach, room, fork] of [
+    [2.2, 0.62, 0.45],
+    [3.5, 0.62, 0.45],
+    [3.5, 0.45, 0.65],
+  ]) {
+    const joins: { a: number; b: number; cost: number }[] = [];
+    nodes.forEach((p, a) => {
+      for (const b of near.near(p.x, p.y, pitch * reach)) {
+        const q = nodes[b];
+        const length = Math.hypot(q.x - p.x, q.y - p.y);
+        if (b <= a || length > pitch * reach || find(a) === find(b)) continue;
+        const ends = (ways[a].length < 2 ? 1 : 0) + (ways[b].length < 2 ? 1 : 0);
+        joins.push({ a, b, cost: (p.id === q.id ? 0 : 10) + (3 * length) / pitch - ends });
+      }
+    });
+    joins.sort((a, b) => a.cost - b.cost);
+    joins.forEach(({ a, b }) => link(a, b, room, fork));
+  }
 
   const sizes = new Map<number, number>();
   nodes.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1));
@@ -843,8 +870,24 @@ function curvedTree(nodes: LatticeNode[], pitch: number): number[][] {
   );
 }
 
-// Cosine of the tightest angle at which two branches may leave a node
-const MIN_FORK = 0.45;
+/** Every segment of a closed line that crosses another, by its first point. */
+function crossings(points: Sample[], pitch: number): number[] {
+  const size = points.length;
+  const near = createBucket(pitch * 2);
+  const end = (i: number) => points[(i + 1) % size];
+  points.forEach((p, i) => near.add((p.x + end(i).x) / 2, (p.y + end(i).y) / 2, i));
+  return points.flatMap((p, i) => {
+    const q = end(i);
+    const reach = pitch * 2 + Math.hypot(q.x - p.x, q.y - p.y) / 2;
+    const hit = near
+      .near((p.x + q.x) / 2, (p.y + q.y) / 2, reach)
+      .some((j) => {
+        const apart = Math.min(Math.abs(i - j), size - Math.abs(i - j));
+        return apart > 1 && crosses(p, q, points[j], end(j));
+      });
+    return hit ? [i] : [];
+  });
+}
 
 /** The closed outline of the curved tree. */
 function oneCurvedLine(field: Field, color: string): Line {
@@ -852,7 +895,6 @@ function oneCurvedLine(field: Field, color: string): Line {
   const tree = flowLattice(field, pitch * 2);
   const ways = curvedTree(tree, pitch * 2);
   const off = pitch / 2;
-  const points: Sample[] = [];
 
   const edges = ways.flatMap((w, a) => w.filter((b) => b > a).map((b) => [tree[a], tree[b]]));
   const edgesNear = createBucket(pitch * 2);
@@ -880,36 +922,56 @@ function oneCurvedLine(field: Field, color: string): Line {
     return gap === far ? off : Math.max(off * 0.8, Math.min(off * 1.7, gap / 4));
   }
 
-  const put = (node: Sample, x: number, y: number) =>
-    points.push({ ...node, x, y, light: sample(field, x, y)?.light ?? node.light });
+  // How far the line keeps from each node, against the distance it would like
+  const slack = tree.map(() => 1);
 
   // Keep the tree on one hand: arriving at a node, leave by the next branch
   // round. Each corner is passed on its bisector, each tip by two points.
-  const from = ways.findIndex((w) => w.length === 1);
-  let a = from;
-  let b = ways[from][0];
-  do {
-    const node = tree[b];
-    const back = Math.atan2(tree[a].y - node.y, tree[a].x - node.x);
-    const c = ways[b][(ways[b].indexOf(a) + 1) % ways[b].length];
-    if (c === a) {
-      for (const turn of [0.75, 1.25]) {
-        const t = back + Math.PI * turn;
-        put(node, node.x + Math.cos(t) * off * Math.SQRT2, node.y + Math.sin(t) * off * Math.SQRT2);
+  function outline(): { points: Sample[]; around: number[] } {
+    const points: Sample[] = [];
+    const around: number[] = [];
+    const put = (n: number, t: number, distance: number) => {
+      const x = tree[n].x + Math.cos(t) * distance * slack[n];
+      const y = tree[n].y + Math.sin(t) * distance * slack[n];
+      points.push({ ...tree[n], x, y, light: sample(field, x, y)?.light ?? tree[n].light });
+      around.push(n);
+    };
+    const from = ways.findIndex((w) => w.length === 1);
+    let a = from;
+    let b = ways[from][0];
+    do {
+      const node = tree[b];
+      const back = Math.atan2(tree[a].y - node.y, tree[a].x - node.x);
+      const c = ways[b][(ways[b].indexOf(a) + 1) % ways[b].length];
+      if (c === a) {
+        put(b, back + Math.PI * 0.75, off * Math.SQRT2);
+        put(b, back + Math.PI * 1.25, off * Math.SQRT2);
+      } else {
+        const on = Math.atan2(tree[c].y - node.y, tree[c].x - node.x);
+        const sweep = (on - back + Math.PI * 2) % (Math.PI * 2);
+        const t = back + sweep / 2;
+        const straight = Math.abs(sweep - Math.PI) < 0.6;
+        const corner = Math.min(off / Math.sin(sweep / 2), off * (sweep > Math.PI ? 1.42 : 3));
+        put(b, t, straight ? offsetToward(node, t) : corner);
       }
-    } else {
-      const on = Math.atan2(tree[c].y - node.y, tree[c].x - node.x);
-      const sweep = (on - back + Math.PI * 2) % (Math.PI * 2);
-      const t = back + sweep / 2;
-      const straight = Math.abs(sweep - Math.PI) < 0.6;
-      const reach = straight
-        ? offsetToward(node, t)
-        : Math.min(off / Math.sin(sweep / 2), off * (sweep > Math.PI ? 1.42 : 3));
-      put(node, node.x + Math.cos(t) * reach, node.y + Math.sin(t) * reach);
-    }
-    a = b;
-    b = c;
-  } while (a !== from || b !== ways[from][0]);
+      a = b;
+      b = c;
+    } while (a !== from || b !== ways[from][0]);
+    return { points, around };
+  }
+
+  // Where the line would cross itself, draw it in closer to the tree. The tree
+  // never crosses itself, so close enough to it neither does the line.
+  let { points, around } = outline();
+  for (let round = 0; round < 20; round++) {
+    const tight = crossings(points, pitch);
+    if (tight.length === 0) break;
+    const tightened = new Set(
+      tight.flatMap((i) => [around[i], around[(i + 1) % around.length]])
+    );
+    tightened.forEach((n) => (slack[n] *= 0.75));
+    ({ points, around } = outline());
+  }
   points.push(points[0]);
 
   // Two stretches can squeeze past each other where objects meet: thin the line
@@ -1002,18 +1064,23 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
   let bg = '';
 
   function build() {
+    Random.setSeed(config.paletteSeed);
+    const palette = cuspPalette({
+      hue: config.hue,
+      angle: config.hueAngle,
+      count: config.inks,
+      saturation: config.saturation,
+      coolWarm: config.coolWarm,
+      ground: config.ground,
+    });
+    bg = palette.bg.css;
+    const colors = palette.tiers[config.tier].map((swatch) => swatch.css);
+    const ink = palette.tiers.high[0].css;
+
     Random.setSeed(config.seed);
-    const inks = config.lattice.startsWith('one') ? 1 : config.inks;
-    const palette = randomPalette(inks > 1 ? 3 : 7);
-    bg = palette.bg;
-    // no riso ink may clear 7:1 on this paper; fall back to black
-    const colors =
-      palette.inkColors.length > 0
-        ? Random.shuffle(palette.inkColors).slice(0, inks)
-        : ['#000000'];
     const field = fieldRenderer.render();
-    if (config.lattice === 'one line') lines = [oneLine(field, colors[0])];
-    else if (config.lattice === 'one curved line') lines = [oneCurvedLine(field, colors[0])];
+    if (config.lattice === 'one line') lines = [oneLine(field, ink)];
+    else if (config.lattice === 'one curved line') lines = [oneCurvedLine(field, ink)];
     else if (config.lattice === 'flow') lines = runWalkers(flowLattice(field), colors);
     else lines = runWalkers(gridLattice(field), colors);
   }
@@ -1064,6 +1131,19 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
     render();
   });
 
+  const colour = pane.addFolder({ title: 'Colour' });
+  colour.addBinding(config, 'ground', { options: { light: 'light', dark: 'dark' } });
+  colour.addBinding(config, 'hue', { min: 0, max: 360, step: 1 });
+  colour.addBinding(config, 'hueAngle', { label: 'hue angle', min: 1, max: 180, step: 1 });
+  colour.addBinding(config, 'inks', { min: 1, max: 6, step: 1 });
+  colour.addBinding(config, 'tier', {
+    label: 'contrast',
+    options: { high: 'high', mid: 'mid', low: 'low' },
+  });
+  colour.addBinding(config, 'saturation', { min: 0, max: 1, step: 0.01 });
+  colour.addBinding(config, 'coolWarm', { label: 'cool to warm', min: 0, max: 1, step: 0.01 });
+  colour.addBinding(config, 'paletteSeed', { label: 'colour seed', min: 1, max: 999, step: 1 });
+
   const more = pane.addFolder({ title: 'More', expanded: false });
   more.addBinding(config, 'camAngle', {
     label: 'camera around',
@@ -1073,7 +1153,6 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
   });
   more.addBinding(config.hatchDir, 'y', { label: 'hatch axis y', min: -1, max: 1, step: 0.01 });
   more.addBinding(config.hatchDir, 'z', { label: 'hatch axis z', min: -1, max: 1, step: 0.01 });
-  more.addBinding(config, 'inks', { min: 1, max: 6, step: 1 });
   more.addBinding(config, 'minWeight', { label: 'thinnest', min: 0.02, max: 0.9, step: 0.01 });
   more.addBinding(config, 'maxWeight', { label: 'thickest', min: 0.1, max: 0.95, step: 0.01 });
   more.addBinding(config, 'gamma', { min: 0.3, max: 4, step: 0.05 });
@@ -1101,6 +1180,7 @@ export const settings: SketchSettings = {
   dimensions: [1080, 1080],
   pixelRatio: window.devicePixelRatio,
   animate: false,
+  attributes: { colorSpace: 'display-p3' },
 };
 
 ssam(sketch as Sketch<'2d'>, settings);
