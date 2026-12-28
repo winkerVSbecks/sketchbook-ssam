@@ -3,31 +3,31 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { createFeed } from './feed';
-import { palettes } from './palettes';
+import { createList } from './draw-list';
 
-// Domain polygon as an infinite list. The domains are dealt like a masonry feed, and each polygon
-// starts at the exact point where the one above it ended, so nothing in the list stands alone.
-// Scrolling is the playhead: it slides the columns about and the polygons bend with them. All of
-// the list that is still to come is squeezed into the bottom of the screen.
+// window/sketch as an infinite, multi-column list. Domains are dealt into the shortest column, some
+// as windows and many as nothing but space, and polygons lie across them. Every window shows its own
+// piece, and in the open space the polygon is only an outline. Everything arrives as a ghost first, a
+// grey block in a grey window, and the block turns out to be a piece of polygon.
 //
-// Wheel or drag to scroll. R deals a new list.
+// It scrolls by itself. Wheel or drag to take over, and it carries on once you let go. R deals a
+// new list.
 
 const query = new URLSearchParams(window.location.search);
 const options = {
   seed: Number(query.get('seed')) || Random.rangeFloor(1, 100000),
   columns: 4,
-  row: 120,
-  pile: 1,
-  sway: 0.7,
-  invert: 0.3,
-  gap: 14,
-  line: 2,
+  open: 0.5,
+  row: 84,
+  gap: 24,
+  margin: 90,
+  wait: 1,
   /** Pixels a second it scrolls by itself, for recording. */
   drift: 60,
 };
 console.log(options.seed);
 
-export const sketch = ({ wrap, context, canvas, height, ...props }: SketchProps) => {
+export const sketch = ({ wrap, context, canvas, width, height, ...props }: SketchProps) => {
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
       listening.abort();
@@ -40,13 +40,16 @@ export const sketch = ({ wrap, context, canvas, height, ...props }: SketchProps)
     props.exportFrame();
   });
 
-  let feed = createFeed({ ...options, palettes });
+  const start = () => createList(createFeed(options), { ...options, width });
+  let list = start();
   let scroll = Number(query.get('scroll')) || 0;
   let speed = 0;
   let held: number | null = null;
+  /** Seconds since a hand was last on it. */
+  let idle = 10;
 
   const deal = () => {
-    feed = createFeed({ ...options, palettes });
+    list = start();
   };
   const fresh = () => {
     options.seed = Random.rangeFloor(1, 100000);
@@ -63,7 +66,7 @@ export const sketch = ({ wrap, context, canvas, height, ...props }: SketchProps)
     'wheel',
     (e) => {
       e.preventDefault();
-      speed = 0;
+      speed = idle = 0;
       scroll += e.deltaY * (e.deltaMode === 1 ? 16 : 1) * toCanvas();
     },
     { signal, passive: false },
@@ -105,22 +108,29 @@ export const sketch = ({ wrap, context, canvas, height, ...props }: SketchProps)
   pane.addButton({ title: 'new list (r)' }).on('click', fresh);
   pane.addBinding(options, 'seed', { step: 1 }).on('change', deal);
   pane.addBinding(options, 'columns', { min: 2, max: 8, step: 1 }).on('change', deal);
-  pane.addBinding(options, 'invert', { min: 0, max: 1, step: 0.05 }).on('change', deal);
-  pane.addBinding(options, 'row', { min: 40, max: 240, step: 1 });
-  pane.addBinding(options, 'pile', { min: 0, max: 1, step: 0.01 });
-  pane.addBinding(options, 'sway', { min: 0, max: 1, step: 0.01 });
-  pane.addBinding(options, 'gap', { min: 0, max: 40, step: 1 });
-  pane.addBinding(options, 'line', { min: 0, max: 8, step: 0.5 });
+  pane.addBinding(options, 'open', { min: 0, max: 0.9, step: 0.05 }).on('change', deal);
+  pane.addBinding(options, 'row', { min: 40, max: 160, step: 1 }).on('change', deal);
+  pane.addBinding(options, 'gap', { min: 0, max: 60, step: 1 }).on('change', deal);
+  pane.addBinding(options, 'margin', { min: 0, max: 200, step: 1 }).on('change', deal);
+  pane.addBinding(options, 'wait', { min: 0, max: 4, step: 0.1 }).on('change', deal);
   pane.addBinding(options, 'drift', { min: 0, max: 400, step: 1 });
 
-  wrap.render = ({ deltaTime, width, height }: SketchProps) => {
+  wrap.render = ({ deltaTime, height }: SketchProps) => {
     const dt = Math.min(deltaTime, 100) / 1000;
     if (held === null) {
-      scroll += (speed + options.drift) * dt;
+      idle += dt;
+      // Waits a second and a half, then eases back in.
+      const pull = Math.min(1, Math.max(0, idle - 1.5));
+      scroll += (speed + options.drift * pull) * dt;
       speed *= Math.exp(-dt * 2.2);
-    }
+    } else idle = 0;
     if (scroll < 0) scroll = speed = 0;
-    feed.draw(context, { ...options, width, height, scroll, ink: '#333', paper: '#fff' });
+    list.draw(context, {
+      height,
+      scroll,
+      now: performance.now(),
+      density: window.devicePixelRatio,
+    });
   };
 };
 
