@@ -23,8 +23,9 @@ export interface View {
 }
 
 interface Loading {
-  /** When it came into view, and how long it then takes to load. */
-  seen: number;
+  /** When all of it was first on the screen, or null before that. */
+  seen: number | null;
+  /** How long it then still takes to load. */
   wait: number;
   outline: { shape: Pt[]; ghost: Pt[] } | null;
   picture?: HTMLCanvasElement;
@@ -85,8 +86,8 @@ export function ghostOf(piece: Pt[]): { shape: Pt[]; ghost: Pt[] } {
  * pieces of polygon, and vertices where there is no window.
  *
  * Each window comes into view as a ghost: a grey window holding a grey block, which is all a
- * placeholder knows. A little later the real one arrives and the block turns out to be a piece of
- * polygon. `wait` is how long that takes, as a multiple of about a second and a half.
+ * placeholder knows. It stays one until all of it is on the screen. Then the real one arrives, and the
+ * block turns out to be a piece of polygon. `wait` stretches the short, uneven pause in between.
  */
 export function createList(pages: Pages, width: number, wait: number) {
   const loading = new Map<string, Loading & { index: number }>();
@@ -96,16 +97,17 @@ export function createList(pages: Pages, width: number, wait: number) {
     const key = `${index}:${item.id}`;
     const known = loading.get(key);
     if (known) return known;
-    const { kind, piece, x, y } = item;
+    const { kind, piece, x, y, h } = item;
     const local = piece?.map((p): Pt => [p[0] - x, p[1] - y]);
     const outline = local
       ? kind === 'window'
         ? ghostOf(local)
         : { shape: local, ghost: local }
       : null;
-    const entry = index * pages.height + y - view.height;
-    const seen = view.speed ? (entry / view.speed) * 1000 : view.now;
-    const fresh = { index, outline, seen, wait: wait * (500 + lateness(item.id) * 2200) };
+    // At one speed, that moment follows from the place in the list.
+    const entry = index * pages.height + y + Math.min(h, view.height) - view.height;
+    const seen = view.speed ? (entry / view.speed) * 1000 : null;
+    const fresh = { index, outline, seen, wait: wait * (100 + lateness(item.id) * 500) };
     loading.set(key, fresh);
     return fresh;
   }
@@ -191,11 +193,15 @@ export function createList(pages: Pages, width: number, wait: number) {
     item: Item,
     load: Loading,
     y: number,
-    { now, density }: View,
+    { now, density, height }: View,
     grey: CanvasGradient,
   ) {
     const { x, w, h, kind } = item;
-    const t = Math.min(1, Math.max(0, (now - load.seen - load.wait) / ARRIVE));
+    // A cell taller than the screen counts once it covers the screen from top to bottom.
+    const shown = Math.min(y + h, height) - Math.max(y, 0);
+    if (load.seen === null && shown > Math.min(h, height) - 0.5) load.seen = now;
+    const t =
+      load.seen === null ? 0 : Math.min(1, Math.max(0, (now - load.seen - load.wait) / ARRIVE));
     if (t === 1 || (kind === 'vertex' && t > 0)) {
       if (kind === 'vertex' && !item.piece) return;
       const picture = pictureOf(item, load, density);

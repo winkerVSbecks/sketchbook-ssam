@@ -35,7 +35,7 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
     toolbar: config.window.toolbar,
     loop: PAGES,
   });
-  const list = createList(pages, width, 0.6);
+  const list = createList(pages, width, 1);
   const speed = pages.height / SECONDS_A_PAGE;
 
   wrap.render = ({ playhead }: SketchProps) => {
