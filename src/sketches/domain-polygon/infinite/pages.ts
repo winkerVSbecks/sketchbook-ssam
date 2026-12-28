@@ -26,6 +26,8 @@ export interface PageOptions {
   gap: number;
   inset: number;
   toolbar: number;
+  /** Come back to the first page after this many. Left out, the pages never end. */
+  loop?: number;
 }
 
 /** The resolutions `window/config` picks from. */
@@ -42,7 +44,7 @@ const RESOLUTIONS: [number, number][] = [
  * number, so scrolling back finds the same one.
  */
 export function createPages(options: PageOptions) {
-  const { seed, width, height, margin, gap, inset, toolbar } = options;
+  const { seed, width, height, margin, gap, inset, toolbar, loop } = options;
   const pages: Item[][] = [];
 
   function fill(index: number): Item[] {
@@ -55,7 +57,10 @@ export function createPages(options: PageOptions) {
     let domains: Domain[] = [];
     let parts: ReturnType<typeof generateDomainSystem>['polygonParts'] = [];
     // The system gives up now and then and returns nothing. That page is dealt again.
-    for (let attempt = 0; attempt < 10 && !domains.length; attempt++) {
+    // A loop has few pages, so it also passes over those where the polygon misses every window.
+    const poor = () =>
+      !domains.length || (loop && !parts.some((part) => !part.island && part.area.length > 2));
+    for (let attempt = 0; attempt < 30 && poor(); attempt++) {
       Random.setSeed(`${seed}/${index}/${attempt}`);
       ({ domains, polygonParts: parts } = generateDomainSystem(
         Random.pick(RESOLUTIONS),
@@ -89,7 +94,11 @@ export function createPages(options: PageOptions) {
     });
   }
 
-  return { height, page: (index: number): Item[] => (pages[index] ??= fill(index)) };
+  const page = (index: number): Item[] => {
+    const own = loop ? index % loop : index;
+    return (pages[own] ??= fill(own));
+  };
+  return { height, page };
 }
 
 export type Pages = ReturnType<typeof createPages>;

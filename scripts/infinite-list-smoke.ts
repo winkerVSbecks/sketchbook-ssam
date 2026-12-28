@@ -42,6 +42,19 @@ for (const [width, height] of [
   );
 }
 
+console.log = () => {};
+const ring = createPages({ ...base, seed: 7, width: 1080, height: 1080, loop: 9 });
+const lap = Array.from({ length: 18 }, (_, i) => ring.page(i));
+console.log = quiet;
+for (let i = 0; i < 9; i++) {
+  assert.equal(lap[i + 9], lap[i], 'the tenth page is the first again');
+  assert(
+    lap[i].some((item) => item.kind === 'window' && item.piece),
+    'no page without a window',
+  );
+}
+console.log('  ✓ nine pages loop');
+
 function overlap(a: Item, b: Item): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }

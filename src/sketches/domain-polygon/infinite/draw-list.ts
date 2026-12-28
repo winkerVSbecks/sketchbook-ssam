@@ -13,6 +13,11 @@ export interface View {
   now: number;
   /** Real pixels per pixel. */
   density: number;
+  /**
+   * Pixels a second, when the list only ever scrolls at one speed. How far something has loaded then
+   * follows from where it is on the screen, so the same scroll position always gives the same frame.
+   */
+  speed?: number;
   /** The light that sweeps over the ghosts. */
   shimmer?: boolean;
 }
@@ -29,6 +34,14 @@ interface Loading {
 const SHADOW = 30;
 /** How long a ghost takes to turn into the real thing. */
 const ARRIVE = 700;
+
+/** 0 to 1, always the same for the same id. */
+const lateness = (id: string) => {
+  let hash = 2166136261;
+  for (const letter of id) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
+  hash = Math.imul(hash ^ (hash >>> 15), 0x2c1b3c6d);
+  return ((hash ^ (hash >>> 13)) >>> 0) / 4294967296;
+};
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
@@ -78,8 +91,10 @@ export function ghostOf(piece: Pt[]): { shape: Pt[]; ghost: Pt[] } {
 export function createList(pages: Pages, width: number, wait: number) {
   const loading = new Map<string, Loading & { index: number }>();
 
-  function loadingOf(item: Item, index: number, now: number): Loading {
-    const known = loading.get(item.id);
+  function loadingOf(item: Item, index: number, view: View): Loading {
+    // By place in the list, not by page: in a loop, a page that comes round again loads again.
+    const key = `${index}:${item.id}`;
+    const known = loading.get(key);
     if (known) return known;
     const { kind, piece, x, y } = item;
     const local = piece?.map((p): Pt => [p[0] - x, p[1] - y]);
@@ -88,8 +103,10 @@ export function createList(pages: Pages, width: number, wait: number) {
         ? ghostOf(local)
         : { shape: local, ghost: local }
       : null;
-    const fresh = { index, outline, seen: now, wait: wait * (500 + Math.random() * 2200) };
-    loading.set(item.id, fresh);
+    const entry = index * pages.height + y - view.height;
+    const seen = view.speed ? (entry / view.speed) * 1000 : view.now;
+    const fresh = { index, outline, seen, wait: wait * (500 + lateness(item.id) * 2200) };
+    loading.set(key, fresh);
     return fresh;
   }
 
@@ -161,7 +178,7 @@ export function createList(pages: Pages, width: number, wait: number) {
       for (const item of pages.page(index)) {
         const y = index * pages.height + item.y - scroll;
         if (y > height + SHADOW || y + item.h < -SHADOW) continue;
-        drawLoading(ctx, item, loadingOf(item, index, now), y, view, grey);
+        drawLoading(ctx, item, loadingOf(item, index, view), y, view, grey);
       }
 
     for (const load of loading.values())
