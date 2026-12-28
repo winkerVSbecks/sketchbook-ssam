@@ -18,7 +18,7 @@ const config = {
   lamp: [-0.5, 7.5, -7],
   /** How much of the light on the floor comes back into the room. */
   bounce: 7.5,
-  /** How uneven the air, the blocks, the walls and the film are, from 0 to 1. */
+  /** How uneven the air, the blocks and the film are, from 0 to 1. */
   rough: 0.5,
   /** How far the lamp drifts to either side in a loop. */
   drift: 3.2,

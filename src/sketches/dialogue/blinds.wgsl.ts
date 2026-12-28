@@ -221,7 +221,7 @@ fn bounced(p: vec3f, n: vec3f) -> vec3f {
   return sum * u.room.rgb * area / PI;
 }
 
-/** Uneven plaster: how a surface differs from flat paint. */
+/** How a block's surface differs from flat paint. */
 fn worn(p: vec3f) -> f32 {
   return 0.45 * noise(p * 0.9) + 0.3 * noise(p * vec3f(3.1, 1.3, 3.1)) + 0.25 * noise(p * 11.0);
 }
@@ -280,10 +280,9 @@ fn meet(rd: vec3f) -> Surface {
     var n = normal(p);
     let flat_ = n;
     let to = normalize(u.lamp.xyz - p);
-    let rough = u.rough.x;
+    // The room is flat paint. Only the blocks are worn.
     var paint = u.room.rgb;
     var shiny = 0.0;
-    var grain = p;
     if (blocks(p) < room(p)) {
       let i = nearest(p.x);
       let q = untwist(p, i);
@@ -295,12 +294,12 @@ fn meet(rd: vec3f) -> Surface {
       let ends = max(min(side.x, side.y), min(max(side.x, side.y), end));
       edge = edge || ends > -PIXEL * 1.5 * t / max(abs(dot(flat_, rd)), 0.1);
       // The marks belong to the block and turn with it.
-      grain = vec3f(q.x * 2.0 + f32(i) * 9.0, p.y * 0.6, q.y * 2.0);
+      let grain = vec3f(q.x * 2.0 + f32(i) * 9.0, p.y * 0.6, q.y * 2.0);
+      let e = vec2f(0.03, 0.0);
+      let bump = vec3f(worn(grain + e.xyy), worn(grain + e.yxy), worn(grain + e.yyx)) - worn(grain);
+      n = normalize(n - bump * 0.4 * u.rough.x);
+      paint *= mix(1.0, 0.45 + 1.1 * worn(grain + 31.0), u.rough.x);
     }
-    let e = vec2f(0.03, 0.0);
-    let bump = vec3f(worn(grain + e.xyy), worn(grain + e.yxy), worn(grain + e.yyx)) - worn(grain);
-    n = normalize(n - bump * mix(1.6, 0.4, shiny) * rough);
-    paint *= mix(1.0, 0.45 + 1.1 * worn(grain + 31.0), rough);
     var got = arriving(p + n * 0.02);
     if (shiny > 0.0) {
       let far = u.lamp.xyz - p;
