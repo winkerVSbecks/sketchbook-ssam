@@ -848,10 +848,10 @@ export const sketch = ({
 
     // raymarching and walking is the slow part, so skip it when only the look has changed
     const { seed, form, lattice, pitch, ripple, turnChance, hatchDir, spin, tilt, size: scale } = config;
-    const { lightAngle, lightHeight } = config;
+    const { lightAngle, lightHeight, maxSteps } = config;
     const now = JSON.stringify([
       [seed, form, lattice, pitch, ripple, turnChance, hatchDir],
-      [spin, tilt, scale, lightAngle, lightHeight],
+      [spin, tilt, scale, lightAngle, lightHeight, maxSteps],
     ]);
     if (now !== laid) {
       laid = now;
@@ -950,6 +950,7 @@ export const sketch = ({
   more.addBinding(config, 'maxWeight', { label: 'thickest', min: 0.1, max: 1, step: 0.01 });
   more.addBinding(config, 'gamma', { min: 0.3, max: 4, step: 0.05 });
   more.addBinding(config, 'turnChance', { label: 'turn chance', min: 0, max: 0.5, step: 0.005 });
+  more.addBinding(config, 'maxSteps', { label: 'max steps', min: 2, max: 2000, step: 1 });
   pane.addButton({ title: 'Reset' }).on('click', () => {
     const { hatchDir, ...rest } = structuredClone(START);
     Object.assign(config, rest);
