@@ -24,7 +24,7 @@ const options = {
   /** Pixels a second it scrolls by itself, for recording. */
   drift: 60,
   /** What stands in for an outline while it loads. */
-  vector: (query.get('vector') ?? 'typing') as VectorState,
+  vector: (query.get('vector') ?? 'spinner') as VectorState,
 };
 console.log(options.seed);
 

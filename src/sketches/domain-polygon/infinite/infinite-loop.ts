@@ -17,7 +17,7 @@ const query = new URLSearchParams(window.location.search);
 const options = {
   seed: Number(query.get('seed')) || Random.rangeFloor(1, 100000),
   /** What stands in for an outline while it loads. */
-  vector: (query.get('vector') ?? 'typing') as VectorState,
+  vector: (query.get('vector') ?? 'spinner') as VectorState,
   /** Stretches the uneven pause before each thing loads. */
   wait: 1,
 };

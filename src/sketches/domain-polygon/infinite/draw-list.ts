@@ -2,7 +2,7 @@ import { colors, config } from '../window/config';
 import { drawPart, drawVectorNetwork, drawWindow } from '../window/ui';
 import type { Domain } from '../types';
 import type { Item, Pages } from './pages';
-import { drawVectorLoading, settle, trace } from './vector-loading';
+import { ARRIVE, drawVectorLoading, settle, trace } from './vector-loading';
 import type { VectorState } from './vector-loading';
 
 type Pt = Point;
@@ -39,8 +39,6 @@ interface Loading {
 
 /** Shadows reach this far past a window. */
 const SHADOW = 30;
-/** How long a ghost takes to turn into the real thing. */
-const ARRIVE = 900;
 /** How long a ghost takes to come in, and how far it rises. */
 const APPEAR = 480;
 const RISE = 140;
@@ -204,7 +202,7 @@ export function createList(pages: Pages, width: number, wait: number) {
     item: Item,
     load: Loading,
     top: number,
-    { now, density, height, vector = 'typing' }: View,
+    { now, density, height, vector = 'spinner' }: View,
     grey: CanvasGradient,
   ) {
     if (now < load.appear) return;
@@ -215,8 +213,8 @@ export function createList(pages: Pages, width: number, wait: number) {
     // A cell taller than the screen counts once it covers the screen from top to bottom.
     const shown = Math.min(y + h, height) - Math.max(y, 0);
     if (load.seen === null && shown > Math.min(h, height) - 0.5) load.seen = now;
-    const t =
-      load.seen === null ? 0 : Math.min(1, Math.max(0, (now - load.seen - load.wait) / ARRIVE));
+    const began = load.seen === null ? Infinity : load.seen + load.wait;
+    const t = Math.min(1, Math.max(0, (now - began) / ARRIVE));
     if (kind === 'vertex' && !item.piece) return;
     if (t === 1) {
       const picture = pictureOf(item, load, density);
@@ -231,7 +229,7 @@ export function createList(pages: Pages, width: number, wait: number) {
     }
     if (kind === 'vertex') {
       const at = item.piece!.map((p): Pt => [p[0], p[1] - item.y + y]);
-      drawVectorLoading(ctx, vector, { at, outline: load.outline!, t, now, grey, alpha });
+      drawVectorLoading(ctx, vector, { at, outline: load.outline!, t, now, began, grey, alpha });
       return;
     }
 
