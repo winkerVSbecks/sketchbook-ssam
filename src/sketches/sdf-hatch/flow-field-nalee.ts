@@ -24,11 +24,13 @@ import { randomPalette } from '../../colors/riso';
  * twice as coarse, their paths are joined into one tree, and the line runs
  * round the outside of that tree. Each coarse cell holds four nodes, and the
  * loop round a spanning tree passes through every one exactly once.
+ * `one curved line` does the same on the bent lattice, where there are no cells:
+ * the line is the tree's outline, about half a pitch away on every side.
  */
 
 interface Config {
   seed: number;
-  lattice: 'flow' | 'grid' | 'one line';
+  lattice: 'flow' | 'grid' | 'one line' | 'one curved line';
   pitch: number;
   minWeight: number;
   maxWeight: number;
@@ -61,7 +63,7 @@ const config: Config = {
   maxSteps: 400,
   // shorter lines are left out; 1 keeps nalee's dots
   minNodes: 3,
-  // `one line` always uses one
+  // the one-line lattices always use one
   inks: 4,
   hatchDir: { x: 0.35, y: 1, z: 0.25 },
   lightAngle: 0.7,
@@ -74,6 +76,7 @@ const PRESETS: Record<Config['lattice'], Pick<Config, 'pitch' | 'gamma'>> = {
   flow: { pitch: 7, gamma: 1.4 },
   grid: { pitch: 10, gamma: 1.4 },
   'one line': { pitch: 4.5, gamma: 1 },
+  'one curved line': { pitch: 4.5, gamma: 1 },
 };
 
 const VERT = /* glsl */ `#version 300 es
@@ -251,6 +254,8 @@ interface Sample {
   fy: number;
   light: number;
   id: number;
+  /** Distance to the nearest other stretch of the line, where that is a limit. */
+  room?: number;
 }
 
 function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -418,8 +423,7 @@ function lit(field: Field, x: number, y: number): Sample | null {
  * Jobard & Lefer's evenly-spaced streamlines at one constant separation, each
  * resampled to one point per pitch. See flow-field for the tone-driven version.
  */
-function traceRows(field: Field): Sample[][] {
-  const { pitch } = config;
+function traceRows(field: Field, pitch: number): Sample[][] {
   const h = 1.5;
   const near = createBucket(pitch);
   const points: { x: number; y: number; row: number; arc: number }[] = [];
@@ -491,8 +495,7 @@ function crosses(a: Sample, b: Sample, c: Sample, d: Sample): boolean {
   return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 }
 
-function flowLattice(field: Field): LatticeNode[] {
-  const { pitch } = config;
+function flowLattice(field: Field, pitch = config.pitch): LatticeNode[] {
   const nodes: LatticeNode[] = [];
   const edges: [number, number][] = [];
   const nodesNear = createBucket(pitch);
@@ -506,7 +509,7 @@ function flowLattice(field: Field): LatticeNode[] {
   }
 
   const rowOf: number[] = [];
-  traceRows(field).forEach((row, r) => {
+  traceRows(field, pitch).forEach((row, r) => {
     row.forEach((s, i) => {
       const n = nodes.length;
       nodes.push({ ...s, ways: [], taken: false });
@@ -579,6 +582,7 @@ function gridLattice(field: Field, pitch = config.pitch, read = lit): LatticeNod
  * square grid a walker staircases along the true angle.
  */
 function walk(nodes: LatticeNode[], start: LatticeNode, heading: number): LatticeNode[] {
+  const curved = config.lattice === 'flow' || config.lattice === 'one curved line';
   const path: LatticeNode[] = [];
   let node = start;
   let driftX = 0;
@@ -599,7 +603,7 @@ function walk(nodes: LatticeNode[], start: LatticeNode, heading: number): Lattic
       });
     if (free.length === 0) break;
 
-    let onward = free.filter((f) => f.ahead > (config.lattice === 'flow' ? 0.65 : 0.05));
+    let onward = free.filter((f) => f.ahead > (curved ? 0.65 : 0.05));
     const sideways = free.filter((f) => !onward.includes(f));
     if (sideways.length > 0 && Random.chance(config.turnChance)) onward = [];
 
@@ -738,9 +742,198 @@ function oneLine(field: Field, color: string): Line {
   return { nodes, color };
 }
 
-function weight(light: number): number {
+/** Shortest distance between two segments that don't cross. */
+function gapBetween(a: Sample, b: Sample, c: Sample, d: Sample): number {
+  const toSegment = (p: Sample, q: Sample, r: Sample) => {
+    const dx = r.x - q.x;
+    const dy = r.y - q.y;
+    const t = ((p.x - q.x) * dx + (p.y - q.y) * dy) / (dx * dx + dy * dy);
+    const k = Math.max(0, Math.min(1, t));
+    return Math.hypot(p.x - q.x - dx * k, p.y - q.y - dy * k);
+  };
+  return Math.min(toSegment(a, c, d), toSegment(b, c, d), toSegment(c, a, b), toSegment(d, a, b));
+}
+
+/**
+ * The walkers' paths on the bent lattice, joined into one tree with room round
+ * every branch for the line to pass on both sides. Returns each node's
+ * neighbours, empty for the few nodes the tree can't reach.
+ */
+function curvedTree(nodes: LatticeNode[], pitch: number): number[][] {
+  const parent = nodes.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const ways: number[][] = nodes.map(() => []);
+  const edges: [number, number][] = [];
+  const edgesNear = createBucket(pitch);
+  const angle = (a: number, b: number) =>
+    Math.atan2(nodes[b].y - nodes[a].y, nodes[b].x - nodes[a].x);
+
+  const wideEnough = (a: number, b: number) =>
+    ways[a].every((c) => Math.cos(angle(a, b) - angle(a, c)) < MIN_FORK);
+
+  function link(a: number, b: number) {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb || !wideEnough(a, b) || !wideEnough(b, a)) return;
+    const p = nodes[a];
+    const q = nodes[b];
+    const x = (p.x + q.x) / 2;
+    const y = (p.y + q.y) / 2;
+    const blocked = edgesNear.near(x, y, pitch * 2.6).some((e) => {
+      const [c, d] = edges[e];
+      if (c === a || c === b || d === a || d === b) return false;
+      return (
+        crosses(p, q, nodes[c], nodes[d]) || gapBetween(p, q, nodes[c], nodes[d]) < pitch * 0.62
+      );
+    });
+    if (blocked) return;
+    parent[ra] = rb;
+    ways[a].push(b);
+    ways[b].push(a);
+    edgesNear.add(x, y, edges.length);
+    edges.push([a, b]);
+  }
+
+  // Steps along the flow go in before steps across it, which must fit round them
+  const index = new Map(nodes.map((n, i) => [n, i]));
+  const across: [number, number][] = [];
+  for (const start of Random.shuffle(nodes.slice())) {
+    if (start.taken) continue;
+    start.taken = true;
+    const ahead = walk(nodes, start, 1);
+    const path = [...walk(nodes, start, -1).reverse(), start, ...ahead];
+    for (let i = 1; i < path.length; i++) {
+      const p = path[i - 1];
+      const q = path[i];
+      const step: [number, number] = [index.get(p)!, index.get(q)!];
+      const along = Math.abs((q.x - p.x) * p.fx + (q.y - p.y) * p.fy);
+      if (along > Math.hypot(q.x - p.x, q.y - p.y) * 0.65) link(...step);
+      else across.push(step);
+    }
+  }
+  across.forEach((step) => link(...step));
+
+  const near = createBucket(pitch);
+  nodes.forEach((n, i) => near.add(n.x, n.y, i));
+  const joins: { a: number; b: number; cost: number }[] = [];
+  const reach = pitch * 2.2;
+  nodes.forEach((p, a) => {
+    for (const b of near.near(p.x, p.y, reach)) {
+      const q = nodes[b];
+      const length = Math.hypot(q.x - p.x, q.y - p.y);
+      if (b <= a || length > reach) continue;
+      const ends = (ways[a].length < 2 ? 1 : 0) + (ways[b].length < 2 ? 1 : 0);
+      joins.push({ a, b, cost: (p.id === q.id ? 0 : 10) + (3 * length) / pitch - ends });
+    }
+  });
+  joins.sort((a, b) => a.cost - b.cost);
+  joins.forEach(({ a, b }) => link(a, b));
+
+  const sizes = new Map<number, number>();
+  nodes.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1));
+  const [main] = [...sizes].reduce((a, b) => (b[1] > a[1] ? b : a));
+  return ways.map((w, i) =>
+    find(i) === main ? w.sort((b, c) => angle(i, b) - angle(i, c)) : []
+  );
+}
+
+// Cosine of the tightest angle at which two branches may leave a node
+const MIN_FORK = 0.45;
+
+/** The closed outline of the curved tree. */
+function oneCurvedLine(field: Field, color: string): Line {
+  const { pitch } = config;
+  const tree = flowLattice(field, pitch * 2);
+  const ways = curvedTree(tree, pitch * 2);
+  const off = pitch / 2;
+  const points: Sample[] = [];
+
+  const edges = ways.flatMap((w, a) => w.filter((b) => b > a).map((b) => [tree[a], tree[b]]));
+  const edgesNear = createBucket(pitch * 2);
+  edges.forEach(([p, q], i) => edgesNear.add((p.x + q.x) / 2, (p.y + q.y) / 2, i));
+
+  // Rows are not evenly spaced where the flow fans out. A quarter of the way to
+  // the next branch, seen from both, leaves the same gap inside and between.
+  function offsetToward(node: LatticeNode, t: number): number {
+    const far = pitch * 4;
+    let gap = far;
+    for (const turn of [-0.6, 0, 0.6]) {
+      const dx = Math.cos(t + turn);
+      const dy = Math.sin(t + turn);
+      const from = { ...node, x: node.x + dx * 0.01, y: node.y + dy * 0.01 };
+      const to = { ...node, x: node.x + dx * far, y: node.y + dy * far };
+      for (const e of edgesNear.near(node.x + dx * far * 0.5, node.y + dy * far * 0.5, far)) {
+        const [p, q] = edges[e];
+        if (p === node || q === node || !crosses(from, to, p, q)) continue;
+        const ex = q.x - p.x;
+        const ey = q.y - p.y;
+        const hit = ((p.x - node.x) * ey - (p.y - node.y) * ex) / (dx * ey - dy * ex);
+        gap = Math.min(gap, hit);
+      }
+    }
+    return gap === far ? off : Math.max(off * 0.8, Math.min(off * 1.7, gap / 4));
+  }
+
+  const put = (node: Sample, x: number, y: number) =>
+    points.push({ ...node, x, y, light: sample(field, x, y)?.light ?? node.light });
+
+  // Keep the tree on one hand: arriving at a node, leave by the next branch
+  // round. Each corner is passed on its bisector, each tip by two points.
+  const from = ways.findIndex((w) => w.length === 1);
+  let a = from;
+  let b = ways[from][0];
+  do {
+    const node = tree[b];
+    const back = Math.atan2(tree[a].y - node.y, tree[a].x - node.x);
+    const c = ways[b][(ways[b].indexOf(a) + 1) % ways[b].length];
+    if (c === a) {
+      for (const turn of [0.75, 1.25]) {
+        const t = back + Math.PI * turn;
+        put(node, node.x + Math.cos(t) * off * Math.SQRT2, node.y + Math.sin(t) * off * Math.SQRT2);
+      }
+    } else {
+      const on = Math.atan2(tree[c].y - node.y, tree[c].x - node.x);
+      const sweep = (on - back + Math.PI * 2) % (Math.PI * 2);
+      const t = back + sweep / 2;
+      const straight = Math.abs(sweep - Math.PI) < 0.6;
+      const reach = straight
+        ? offsetToward(node, t)
+        : Math.min(off / Math.sin(sweep / 2), off * (sweep > Math.PI ? 1.42 : 3));
+      put(node, node.x + Math.cos(t) * reach, node.y + Math.sin(t) * reach);
+    }
+    a = b;
+    b = c;
+  } while (a !== from || b !== ways[from][0]);
+  points.push(points[0]);
+
+  // Two stretches can squeeze past each other where objects meet: thin the line
+  // there so they never touch.
+  const stretches = createBucket(pitch * 2);
+  for (let i = 1; i < points.length; i++) {
+    stretches.add((points[i - 1].x + points[i].x) / 2, (points[i - 1].y + points[i].y) / 2, i);
+  }
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i - 1];
+    const q = points[i];
+    for (const j of stretches.near((p.x + q.x) / 2, (p.y + q.y) / 2, pitch * 5)) {
+      const apart = Math.min(Math.abs(i - j), points.length - 1 - Math.abs(i - j));
+      if (apart < 3) continue;
+      const room = gapBetween(p, q, points[j - 1], points[j]);
+      if (room >= pitch) continue;
+      p.room = Math.min(p.room ?? pitch, room);
+      q.room = Math.min(q.room ?? pitch, room);
+    }
+  }
+  return { nodes: points, color };
+}
+
+function weight({ light, room }: Sample): number {
   const shade = 1 - Math.pow(light, config.gamma);
-  return config.pitch * (config.minWeight + (config.maxWeight - config.minWeight) * shade);
+  const full = config.pitch * (config.minWeight + (config.maxWeight - config.minWeight) * shade);
+  return room === undefined ? full : Math.min(full, room * config.maxWeight);
 }
 
 /** A stroke through the nodes with rounded turns and the weight of each node. */
@@ -750,7 +943,7 @@ function drawLine(context: CanvasRenderingContext2D, { nodes, color }: Line) {
   if (nodes.length === 1) {
     const [n] = nodes;
     context.beginPath();
-    context.arc(n.x, n.y, weight(n.light) / 2, 0, Math.PI * 2);
+    context.arc(n.x, n.y, weight(n) / 2, 0, Math.PI * 2);
     context.fill();
     return;
   }
@@ -771,9 +964,9 @@ function drawLine(context: CanvasRenderingContext2D, { nodes, color }: Line) {
     const a = nodes[i - 1];
     const b = nodes[i];
     const c = nodes[i + 1];
-    const from = [(a.x + b.x) / 2, (a.y + b.y) / 2, (weight(a.light) + weight(b.light)) / 2];
-    const until = [(b.x + c.x) / 2, (b.y + c.y) / 2, (weight(b.light) + weight(c.light)) / 2];
-    const mid = [b.x, b.y, weight(b.light)];
+    const from = [(a.x + b.x) / 2, (a.y + b.y) / 2, (weight(a) + weight(b)) / 2];
+    const until = [(b.x + c.x) / 2, (b.y + c.y) / 2, (weight(b) + weight(c)) / 2];
+    const mid = [b.x, b.y, weight(b)];
     if (i === 1) to(from[0], from[1], from[2]);
     for (let k = 1; k <= pieces; k++) {
       const t = k / pieces;
@@ -784,7 +977,7 @@ function drawLine(context: CanvasRenderingContext2D, { nodes, color }: Line) {
     }
   }
   const end = nodes[nodes.length - 1];
-  to(end.x, end.y, weight(end.light));
+  to(end.x, end.y, weight(end));
 }
 
 export const sketch = ({ wrap, context, width, height, render, ...props }: SketchProps) => {
@@ -807,7 +1000,7 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
 
   function build() {
     Random.setSeed(config.seed);
-    const inks = config.lattice === 'one line' ? 1 : config.inks;
+    const inks = config.lattice.startsWith('one') ? 1 : config.inks;
     const palette = randomPalette(inks > 1 ? 3 : 7);
     bg = palette.bg;
     // no riso ink may clear 7:1 on this paper; fall back to black
@@ -817,6 +1010,7 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
         : ['#000000'];
     const field = fieldRenderer.render();
     if (config.lattice === 'one line') lines = [oneLine(field, colors[0])];
+    else if (config.lattice === 'one curved line') lines = [oneCurvedLine(field, colors[0])];
     else if (config.lattice === 'flow') lines = runWalkers(flowLattice(field), colors);
     else lines = runWalkers(gridLattice(field), colors);
   }
@@ -830,7 +1024,12 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
   pane.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
   pane
     .addBinding(config, 'lattice', {
-      options: { flow: 'flow', grid: 'grid', 'one line': 'one line' },
+      options: {
+        flow: 'flow',
+        grid: 'grid',
+        'one line': 'one line',
+        'one curved line': 'one curved line',
+      },
     })
     .on('change', () => {
       Object.assign(config, PRESETS[config.lattice]);
