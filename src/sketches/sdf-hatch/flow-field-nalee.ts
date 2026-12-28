@@ -69,6 +69,13 @@ const config: Config = {
   camAngle: 0.35,
 };
 
+/** Pitch and gamma that suit each lattice, set when the panel switches to it. */
+const PRESETS: Record<Config['lattice'], Pick<Config, 'pitch' | 'gamma'>> = {
+  flow: { pitch: 7, gamma: 1.4 },
+  grid: { pitch: 10, gamma: 1.4 },
+  'one line': { pitch: 4.5, gamma: 1 },
+};
+
 const VERT = /* glsl */ `#version 300 es
 in vec2 aPosition;
 void main() {
@@ -532,13 +539,25 @@ function flowLattice(field: Field): LatticeNode[] {
   return nodes;
 }
 
-function gridLattice(field: Field, pitch = config.pitch): LatticeNode[] {
+/**
+ * `lit`, but a point where two objects meet and their flows cancel out reads
+ * the field just beside it, so the one line leaves no nicks along the edges.
+ */
+function litBeside(field: Field, x: number, y: number): Sample | null {
+  for (const [dx, dy] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+    const s = sample(field, x + dx, y + dy);
+    if (s) return s.light <= config.highlight ? { ...s, x, y } : null;
+  }
+  return null;
+}
+
+function gridLattice(field: Field, pitch = config.pitch, read = lit): LatticeNode[] {
   const cols = Math.floor(field.w / pitch);
   const nodes: LatticeNode[] = [];
   const at = new Map<number, number>();
   for (let row = 0; row * pitch < field.h; row++) {
     for (let col = 0; col < cols; col++) {
-      const s = lit(field, (col + 0.5) * pitch, (row + 0.5) * pitch);
+      const s = read(field, (col + 0.5) * pitch, (row + 0.5) * pitch);
       if (!s) continue;
       const n = nodes.length;
       nodes.push({ ...s, ways: [], taken: false });
@@ -678,7 +697,7 @@ function joinPaths(blocks: LatticeNode[], pitch: number): [number, number][] {
 /** The closed line round the outside of the tree, through four nodes a block. */
 function oneLine(field: Field, color: string): Line {
   const { pitch } = config;
-  const blocks = gridLattice(field, pitch * 2);
+  const blocks = gridLattice(field, pitch * 2, litBeside);
   const tree = joinPaths(blocks, pitch * 2);
 
   // Corners of a block clockwise from top left; side k joins corners k and k+1
@@ -804,11 +823,22 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
 
   build();
 
+  // the preset's own change events must not each rebuild the drawing
+  let switching = false;
   const pane = new Pane({ title: 'Nalee Flow Field' }) as any;
   pane.containerElem_.style.zIndex = 1;
   pane.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
-  pane.addBinding(config, 'lattice', { options: { flow: 'flow', grid: 'grid', 'one line': 'one line' } });
-  pane.addBinding(config, 'pitch', { min: 5, max: 40, step: 0.5 });
+  pane
+    .addBinding(config, 'lattice', {
+      options: { flow: 'flow', grid: 'grid', 'one line': 'one line' },
+    })
+    .on('change', () => {
+      Object.assign(config, PRESETS[config.lattice]);
+      switching = true;
+      pane.refresh();
+      switching = false;
+    });
+  pane.addBinding(config, 'pitch', { min: 3, max: 40, step: 0.5 });
   pane.addBinding(config, 'minWeight', { min: 0.02, max: 0.9, step: 0.01 });
   pane.addBinding(config, 'maxWeight', { min: 0.1, max: 0.95, step: 0.01 });
   pane.addBinding(config, 'gamma', { min: 0.3, max: 4, step: 0.05 });
@@ -826,7 +856,7 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
   pane.addBinding(config, 'lightHeight', { min: 0.1, max: 3, step: 0.01 });
   pane.addBinding(config, 'camAngle', { min: -Math.PI, max: Math.PI, step: 0.01 });
   pane.on('change', (ev: { last: boolean }) => {
-    if (!ev.last) return;
+    if (!ev.last || switching) return;
     build();
     render();
   });
