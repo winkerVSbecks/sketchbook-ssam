@@ -26,18 +26,20 @@ const config = {
   target: [-0.6, 3.2, 0],
   /** Longer is closer. */
   lens: 1.75,
-  haze: 0.11,
+  haze: 0.08,
   /** How quickly the haze thins away from the window. */
   settle: 0.42,
-  exposure: 1.25,
+  /** How many times a ray stops to look at the air. Fewer is faster and grainier. */
+  steps: 56,
+  exposure: 1.38,
 };
 
 /** No colour. The two faces of a block are told apart by tone, and the room is black: it only
  * shows where the light lands. */
 const inks = {
-  front: '#5c5c5c',
+  front: '#505050',
   back: '#a8a8a8',
-  edge: '#d0d0d0',
+  edge: '#ffffff',
   light: '#ffffff',
   room: '#484848',
 };
@@ -129,7 +131,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
         ...[...rgb(inks.light), config.exposure],
         ...[...rgb(inks.room), 0],
         ...[...twists, 0],
-        ...[config.rough, 0, 0, 0],
+        ...[config.rough, config.steps, 0, 0],
         ...odd.flatMap(({ shift, lean, wide, wobble }) => [
           ...[shift, lean, wide].map((v) => v * config.rough),
           wobble,

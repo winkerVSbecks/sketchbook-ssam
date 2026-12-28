@@ -24,7 +24,7 @@ struct Uniforms {
   light: vec4f,
   room: vec4f,
   twist: array<vec4f, 2>,
-  /** x: how rough everything is, from 0 to 1. */
+  /** x: how rough everything is, from 0 to 1. y: steps through the air. */
   rough: vec4f,
   /** Each block's own faults: shift, lean, width, and where its wobble starts. */
   odd: array<vec4f, 7>,
@@ -59,7 +59,7 @@ fn untwist(p: vec3f, i: i32) -> vec2f {
 }
 
 fn block(p: vec3f, i: i32) -> f32 {
-  let d = box2(untwist(p, i), vec2f(0.5 + u.odd[i].z, ${THICK / 2}) - 0.012) - 0.012;
+  let d = box2(untwist(p, i), vec2f(0.5 + u.odd[i].z, ${THICK / 2}));
   let h = abs(p.y - TALL * 0.5) - TALL * 0.5;
   return min(max(d, h), 0.0) + length(max(vec2f(d, h), vec2f(0.0)));
 }
@@ -178,7 +178,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (t > end) { break; }
   }
   // Floor, ceiling and side walls close the room: no light comes round the blinds.
-  if (abs(at.x) > HALF || at.y < 0.0 || at.y > TALL) { reach = 0.0; open = 0.0; }
+  if (abs(at.x) > HALF + 0.04 || at.y < 0.0 || at.y > TALL) { reach = 0.0; open = 0.0; }
   look[id.y * u32(VIEW_SIZE.x) + id.x] = vec2f(reach, smoothstep(0.0, 1.0, open));
 }
 `;
@@ -238,27 +238,47 @@ fn outside(rd: vec3f) -> vec3f {
   return u.light.rgb * (0.012 + 0.5 * pow(c, 30.0) + 14.0 * pow(c, 1400.0)) + u.light.rgb * 0.05 * pow(c, 4.0);
 }
 
-@fragment
-fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
-  let uv = vec2f(at.x * 2.0 - u.size.x, u.size.y - at.y * 2.0) / u.size.y;
-  let eye = u.eye.xyz;
-  let w = normalize(u.target_.xyz - eye);
-  let r = normalize(cross(w, vec3f(0.0, 1.0, 0.0)));
-  let rd = normalize(uv.x * r + uv.y * cross(r, w) + u.target_.w * w);
+/** Whether a point on a block sees the lamp, asked directly: the lamp's own view is too coarse there. */
+fn clear(p: vec3f, to: vec3f) -> f32 {
+  var t = 0.004;
+  var open = 1.0;
+  for (var i = 0; i < 60; i++) {
+    let q = p + to * t;
+    if (q.z < -0.62) { break; }
+    let d = blocks(q);
+    if (d < 0.0004) { return 0.0; }
+    open = min(open, d * 60.0 / t);
+    t += max(d, 0.004);
+  }
+  return select(0.0, open, abs(p.x) < HALF);
+}
 
+/** How wide a pixel is, one block width away. */
+const PIXEL = 0.0011;
+
+struct Surface { colour: vec3f, far: f32, edge: bool };
+
+/** What a ray meets, and whether it passes close enough to a block's edge to need smoothing. */
+fn meet(rd: vec3f) -> Surface {
+  let eye = u.eye.xyz;
   var t = 0.0;
-  var hit = false;
-  for (var i = 0; i < 140; i++) {
+  var edge = false;
+  var before = 1e5;
+  for (var i = 0; i < 180; i++) {
     let d = map(eye + rd * t);
-    if (d < 0.0008 * t) { hit = true; break; }
+    if (d < 0.0002 * t) { break; }
+    if (d > before && before < PIXEL * 2.0 * t) { edge = true; }
+    before = d;
     t += d;
     if (t > 40.0) { break; }
   }
 
   var colour = outside(rd);
   let p = eye + rd * t;
-  if (hit && p.z > -0.6) {
+  // A ray that runs out of steps is sliding along a surface, so it counts as having met it.
+  if (p.z > -0.6) {
     var n = normal(p);
+    let flat_ = n;
     let to = normalize(u.lamp.xyz - p);
     let rough = u.rough.x;
     var paint = u.room.rgb;
@@ -270,34 +290,48 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
       let side = abs(q) - vec2f(0.5 + u.odd[i].z, ${THICK / 2});
       paint = select(select(u.back.rgb, u.front.rgb, q.y > 0.0), u.edge.rgb, side.x > side.y);
       shiny = 1.0;
+      let end = abs(p.y - TALL * 0.5) - TALL * 0.5;
+      // On a corner, two of the three distances to the faces are nothing.
+      let ends = max(min(side.x, side.y), min(max(side.x, side.y), end));
+      edge = edge || ends > -PIXEL * 1.5 * t / max(abs(dot(flat_, rd)), 0.1);
       // The marks belong to the block and turn with it.
       grain = vec3f(q.x * 2.0 + f32(i) * 9.0, p.y * 0.6, q.y * 2.0);
     }
     let e = vec2f(0.03, 0.0);
     let bump = vec3f(worn(grain + e.xyy), worn(grain + e.yxy), worn(grain + e.yyx)) - worn(grain);
-    n = normalize(n - bump * 1.6 * rough);
+    n = normalize(n - bump * mix(1.6, 0.4, shiny) * rough);
     paint *= mix(1.0, 0.45 + 1.1 * worn(grain + 31.0), rough);
-    let got = arriving(p + n * 0.02);
+    var got = arriving(p + n * 0.02);
+    if (shiny > 0.0) {
+      let far = u.lamp.xyz - p;
+      got = vec3f(0.0);
+      let faces = smoothstep(0.0, 0.12, dot(flat_, to));
+      if (faces > 0.0) { got = faces * u.light.rgb * clear(p + flat_ * 0.003, to) * 150.0 / dot(far, far); }
+    }
     let sun = got * max(dot(n, to), 0.0);
     let shine = pow(max(dot(reflect(rd, n), to), 0.0), 40.0) * 0.06 * shiny;
     colour = paint * (sun * 2.2 + bounced(p, n) * u.lamp.w) + got * shine;
   } else {
     t = min(t, 40.0);
   }
+  return Surface(colour, t, edge);
+}
 
-  // The light in the air between here and there.
-  let steps = 110;
-  let last = min(t, select(t, (-0.6 - eye.z) / rd.z, rd.z < 0.0));
+/** A surface seen through the lit air in front of it, as the film takes it. */
+fn exposed(rd: vec3f, colour: vec3f, far: f32, jitter: f32) -> vec3f {
+  let steps = i32(u.rough.y);
+  let last = min(min(far, 40.0), select(40.0, (-0.6 - u.eye.z) / rd.z, rd.z < 0.0));
   let dt = last / f32(steps);
-  let jitter = fract(52.9829189 * fract(dot(at.xy, vec2f(0.06711056, 0.00583715))));
   var seen = 1.0;
   var haze = vec3f(0.0);
   for (var i = 0; i < steps; i++) {
-    let q = eye + rd * (dt * (f32(i) + jitter));
+    let q = u.eye.xyz + rd * (dt * (f32(i) + jitter));
     // Thickest by the window, so each shaft can be told from the next.
-    let thick = air(q) * u.haze * exp(-max(q.z, 0.0) * u.eye.w);
+    var thick = u.haze * exp(-max(q.z, 0.0) * u.eye.w);
     let l = arriving(q);
-    if (l.x + l.y > 0.0) {
+    // The air's unevenness only shows where there is light to show it.
+    if (l.x > 0.0) {
+      thick *= air(q);
       let c = dot(rd, normalize(u.lamp.xyz - q));
       let forward = 0.12 + 0.5 * 0.51 / pow(1.49 - 1.4 * c, 1.5);
       haze += seen * l * thick * forward * dt;
@@ -307,9 +341,51 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   // Thin light sinks into the dark and thick light burns, as film would have it.
   let much = max(haze.r, max(haze.g, haze.b));
   haze *= much / (much + 0.3);
-  colour = colour * seen + haze;
+  return 1.0 - exp(-(colour * seen + haze) * u.light.w);
+}
 
-  colour = 1.0 - exp(-colour * u.light.w);
+fn unexposed(c: vec3f) -> vec3f { return -log(max(1.0 - c, vec3f(1e-4))) / u.light.w; }
+
+@fragment
+fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let eye = u.eye.xyz;
+  let w = normalize(u.target_.xyz - eye);
+  let r = normalize(cross(w, vec3f(0.0, 1.0, 0.0)));
+  let up = cross(r, w);
+  let uv = vec2f(at.x * 2.0 - u.size.x, u.size.y - at.y * 2.0) / u.size.y;
+  let rd = normalize(uv.x * r + uv.y * up + u.target_.w * w);
+
+  // Few steps would show as bands, so each pixel starts its own way along, differently every frame.
+  let shuffle = floor(u.time * 720.0) % 32.0 * 5.588238;
+  let jitter = fract(52.9829189 * fract(dot(at.xy + shuffle, vec2f(0.06711056, 0.00583715))) + 0.35 * hash(at.xy + shuffle));
+
+  let first = meet(rd);
+  var colour = vec3f(0.0);
+  if (first.edge) {
+    // Only the edges are drawn more than once, so they stay sharp without stair steps. What is in
+    // front and what is behind each get their own share of the air.
+    var some: array<Surface, 8>;
+    var near = 1e5;
+    var far = 0.0;
+    for (var i = 0; i < 8; i++) {
+      let o = (vec2f(f32(i) + 0.5, f32((i * 3 + 1) % 8) + 0.5) / 8.0 - 0.5) * 2.0 / u.size.y;
+      some[i] = meet(normalize((uv.x + o.x) * r + (uv.y + o.y) * up + u.target_.w * w));
+      near = min(near, some[i].far);
+      far = max(far, some[i].far);
+    }
+    let between = (near + far) * 0.5;
+    var front = vec4f(0.0);
+    var behind = vec4f(0.0);
+    for (var i = 0; i < 8; i++) {
+      // Averaged as the film would show them, or one bright sliver would whiten the whole pixel.
+      let shown = vec4f(1.0 - exp(-some[i].colour * u.light.w), 1.0);
+      if (some[i].far <= between) { front += shown; } else { behind += shown; }
+    }
+    if (front.w > 0.0) { colour += exposed(rd, unexposed(front.rgb / front.w), near, jitter) * front.w / 8.0; }
+    if (behind.w > 0.0) { colour += exposed(rd, unexposed(behind.rgb / behind.w), far, jitter) * behind.w / 8.0; }
+  } else {
+    colour = exposed(rd, first.colour, first.far, jitter);
+  }
   colour = pow(colour, vec3f(1.0 / 2.2));
   // Film grain: two sizes, strongest in the middle tones.
   let shift = floor(u.time * 288.0) * vec2f(17.3, 31.7);
