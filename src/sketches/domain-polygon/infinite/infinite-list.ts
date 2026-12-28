@@ -7,6 +7,8 @@ import { createPages } from './pages';
 import { createList } from './draw-list';
 import { vectorStates } from './vector-loading';
 import type { VectorState } from './vector-loading';
+import { windowStates } from './window-loading';
+import type { WindowState } from './window-loading';
 
 // window/sketch as an infinite scroll. Every page is its own composition, filled by the original
 // algorithm, and scrolling brings the next one. Windows arrive as ghosts first, a grey block in a
@@ -25,6 +27,8 @@ const options = {
   drift: 60,
   /** What stands in for an outline while it loads. */
   vector: (query.get('vector') ?? 'spinner') as VectorState,
+  /** How a window comes in. */
+  window: (query.get('window') ?? 'open') as WindowState,
 };
 console.log(options.seed);
 
@@ -125,6 +129,9 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
   pane.addBinding(options, 'seed', { step: 1 }).on('change', deal);
   pane.addBinding(options, 'space', { min: 0, max: 0.3, step: 0.005 }).on('change', deal);
   pane.addBinding(options, 'wait', { min: 0, max: 4, step: 0.1 }).on('change', deal);
+  pane.addBinding(options, 'window', {
+    options: Object.fromEntries(windowStates.map((state) => [state, state])),
+  });
   pane.addBinding(options, 'vector', {
     options: Object.fromEntries(vectorStates.map((state) => [state, state])),
   });
@@ -146,6 +153,7 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
       now: performance.now(),
       density: window.devicePixelRatio,
       vector: options.vector,
+      frame: options.window,
     });
   };
 };

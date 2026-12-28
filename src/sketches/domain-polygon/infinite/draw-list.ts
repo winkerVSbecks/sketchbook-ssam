@@ -2,8 +2,10 @@ import { colors, config } from '../window/config';
 import { drawPart, drawVectorNetwork, drawWindow } from '../window/ui';
 import type { Domain } from '../types';
 import type { Item, Pages } from './pages';
-import { ARRIVE, drawVectorLoading, settle, trace } from './vector-loading';
+import { ARRIVE, drawVectorLoading, lerp, settle, trace } from './vector-loading';
 import type { VectorState } from './vector-loading';
+import { drawFrame, insideOf, placeIn, windowBox } from './window-loading';
+import type { WindowState } from './window-loading';
 
 type Pt = Point;
 
@@ -22,6 +24,8 @@ export interface View {
   stop?: (page: number) => { appear: number; load: number };
   /** What stands in for an outline while it loads. */
   vector?: VectorState;
+  /** How a window comes in. */
+  frame?: WindowState;
   /** The light that sweeps over the ghosts. */
   shimmer?: boolean;
 }
@@ -50,8 +54,6 @@ const lateness = (id: string) => {
   hash = Math.imul(hash ^ (hash >>> 15), 0x2c1b3c6d);
   return ((hash ^ (hash >>> 13)) >>> 0) / 4294967296;
 };
-
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**
  * The same outline twice, point for point: a piece, and the plain block that fills its bounding box.
@@ -135,24 +137,6 @@ export function createList(pages: Pages, width: number, wait: number) {
     else drawVectorNetwork(ctx, { area: at, island: true, domain: item as unknown as Domain });
   }
 
-  function drawGhost(
-    ctx: CanvasRenderingContext2D,
-    { w, h }: Item,
-    x: number,
-    y: number,
-    grey: CanvasGradient,
-  ) {
-    ctx.fillStyle = grey;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, config.window.toolbar, [config.r, config.r, 0, 0]);
-    ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = colors.window.topbar[1];
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, config.r);
-    ctx.stroke();
-  }
-
   /** Shadows are slow to draw, so a finished item is painted once and kept while it is near. */
   function pictureOf(item: Item, load: Loading, density: number): HTMLCanvasElement {
     if (load.picture) return load.picture;
@@ -202,7 +186,7 @@ export function createList(pages: Pages, width: number, wait: number) {
     item: Item,
     load: Loading,
     top: number,
-    { now, density, height, vector = 'spinner' }: View,
+    { now, density, height, vector = 'spinner', frame = 'open' }: View,
     grey: CanvasGradient,
   ) {
     if (now < load.appear) return;
@@ -234,39 +218,33 @@ export function createList(pages: Pages, width: number, wait: number) {
     }
 
     // The window first, then what is in it.
-    const frame = Math.min(1, t / 0.45);
-    const inside = Math.max(0, (t - 0.2) / 0.8);
-    ctx.globalAlpha = alpha * (1 - frame);
-    drawGhost(ctx, item, x, y, grey);
-    if (frame > 0) {
-      ctx.globalAlpha = frame;
-      ctx.lineWidth = 1;
-      drawWindow(ctx, x, y, w, h);
-      // A half-faded window lets its own shadow through, so the inside is painted over.
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = colors.background;
-      const bar = config.window.toolbar + 1;
-      ctx.fillRect(x + 1, y + bar, w - 2, h - bar - 1);
-    }
-    ctx.globalAlpha = 1;
+    const place = { x, y, w, h };
+    const box = windowBox(frame, place, t);
+    drawFrame(ctx, frame, box, { t, now, grey, alpha });
     if (!load.outline) return;
+    const inside = insideOf(frame, t);
     const { shape, ghost } = load.outline;
     const bend = settle(inside);
-    const at = ghost.map(([gx, gy], i): Pt => [
-      x + lerp(gx, shape[i][0], bend),
-      y + lerp(gy, shape[i][1], bend),
-    ]);
+    const at = ghost.map(([gx, gy], i): Pt =>
+      placeIn(frame, place, box, [lerp(gx, shape[i][0], bend), lerp(gy, shape[i][1], bend)]),
+    );
+    ctx.save();
+    if (frame === 'unroll') {
+      // The window has only come down this far.
+      ctx.beginPath();
+      ctx.rect(box.x, box.y, box.w, box.h);
+      ctx.clip();
+    }
     ctx.globalAlpha = alpha;
     ctx.fillStyle = grey;
     trace(ctx, at);
     ctx.fill();
-    ctx.globalAlpha = 1;
     if (inside > 0) {
       ctx.globalAlpha = Math.min(1, inside * 1.6);
       ctx.lineJoin = 'round';
       drawPart(ctx, at, colorOf(item));
-      ctx.globalAlpha = 1;
     }
+    ctx.restore();
   }
 
   return { draw };

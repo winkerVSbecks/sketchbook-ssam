@@ -8,16 +8,21 @@ import { CARDS, createFeed, FEED_DURATION } from './feed';
 import { createPages } from './pages';
 import { vectorStates } from './vector-loading';
 import type { VectorState } from './vector-loading';
+import { windowStates } from './window-loading';
+import type { WindowState } from './window-loading';
 
 // infinite-list as a feed of cards, on a loop: swipe up, load, swipe up, load. Each page is a card,
 // there are nine, and the ninth runs back into the first. All of it follows from the playhead, so
-// the last frame meets the first. `?seed=` pins the cards, `?vector=` how an outline loads.
+// the last frame meets the first. `?seed=` pins the cards, `?window=` and `?vector=` how each
+// thing loads.
 
 const query = new URLSearchParams(window.location.search);
 const options = {
   seed: Number(query.get('seed')) || Random.rangeFloor(1, 100000),
   /** What stands in for an outline while it loads. */
   vector: (query.get('vector') ?? 'spinner') as VectorState,
+  /** How a window comes in. */
+  window: (query.get('window') ?? 'open') as WindowState,
   /** Stretches the uneven pause before each thing loads. */
   wait: 1,
 };
@@ -58,6 +63,9 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
 
   const pane = new Pane({ title: 'infinite-loop' }) as any;
   pane.containerElem_.style.zIndex = 1;
+  pane.addBinding(options, 'window', {
+    options: Object.fromEntries(windowStates.map((state) => [state, state])),
+  });
   pane.addBinding(options, 'vector', {
     options: Object.fromEntries(vectorStates.map((state) => [state, state])),
   });
@@ -73,6 +81,7 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
       now,
       stop: feed.stop,
       vector: options.vector,
+      frame: options.window,
       density: window.devicePixelRatio,
     });
   };
