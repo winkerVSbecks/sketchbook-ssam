@@ -123,6 +123,11 @@ Follow them instead of reconstructing the steps:
 - Source: `archive-app/src/atlas/` (pure client app, no server plugin). Never part of the deployed archive build. Data: `archive-app/atlas.json` (tracked).
 - Data pipeline: `scripts/atlas/` — per-sketch code + vision records are agent-generated (tagging contracts in `scripts/atlas/tagging/`), color metrics are computed by `visual-metrics.ts`, `color-systems.ts` reads which `src/colors` system each sketch imports (and samples swatches per system), and `assemble.ts` deterministically rebuilds `atlas.json` (similarity edges, tag counts). After archiving new sketches, refresh it with the `atlas-synthesis` skill (`npx tsx scripts/atlas/synthesis.ts status` shows what is stale); see `scripts/atlas/README.md`.
 
+## Raycast (local servers)
+
+- `raycast/*.sh` — script commands that start and stop Archive Site (:4173), Light Table (:5180) and Atlas (:5182) through `_service.sh`, which only signals process groups it recorded in `.raycast/`.
+- `raycast/extension/` — a private Raycast widget over the same scripts, with its own `node_modules` (not a workspace). `npm install && npm run dev` there loads it into Raycast; `npm run build` type-checks it. `src/services.ts` is covered by `scripts/raycast-widget-smoke.ts`; its table of ports must match the scripts.
+
 ## Canvas UI (sketch chrome)
 
 - `src/ui/` — dependency-free canvas controls in "The Flat File" aesthetic: grid rulers with world-coordinate graduations (`drawGridMarkers`), camera (`createCamera`), windows (`createWindow`), toggle groups (`createToggleGroup`), ranges (`createRange`), magnifying-glass loupe (`createLoupe`), and `createShell` which wires them all so a sketch only supplies `drawScene(ctx, cam, view)`.
