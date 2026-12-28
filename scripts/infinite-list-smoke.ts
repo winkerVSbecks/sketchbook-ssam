@@ -27,6 +27,8 @@ for (const [width, height] of [
   );
   run.forEach((page, i) => {
     assert(page.length > 0, `page ${i} is filled`);
+    // Across the page's middle three quarters, a fifth of the way is narrower than this.
+    for (const { w } of page) assert(w > width * 0.155, `page ${i} is at most 4 across`);
     page.forEach((a, k) => {
       assert(a.w > 0 && a.h > 0 && a.x >= 0 && a.x + a.w <= width && a.y + a.h <= height);
       for (const b of page.slice(k + 1)) assert(!overlap(a, b), `page ${i}: windows stay apart`);

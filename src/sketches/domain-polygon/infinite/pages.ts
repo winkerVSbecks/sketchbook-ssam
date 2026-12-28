@@ -30,18 +30,17 @@ export interface PageOptions {
   loop?: number;
 }
 
-/** The resolutions `window/config` picks from. */
+/** The resolutions `window/config` picks from, up to 4 by 4. */
 const RESOLUTIONS: [number, number][] = [
-  [5, 5],
   [4, 4],
   [3, 3],
   [2, 2],
 ];
 
 /**
- * An endless run of pages. Each is its own composition, filled exactly as `window/sketch` fills its
- * canvas: the same domain system, options and resolutions. A page depends only on the seed and its
- * number, so scrolling back finds the same one.
+ * An endless run of pages. Each is its own composition, filled as `window/sketch` fills its canvas:
+ * the same domain system and options, on a grid of 4 by 4 at most. A page depends only on the seed
+ * and its number, so scrolling back finds the same one.
  */
 export function createPages(options: PageOptions) {
   const { seed, width, height, margin, gap, inset, toolbar, loop } = options;
