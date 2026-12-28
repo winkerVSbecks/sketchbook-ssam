@@ -19,11 +19,16 @@ import { randomPalette } from '../../colors/riso';
  *    and each node is used once, so no two lines can cross.
  * 4. flow-field shades by spacing the lines. Here the spacing is even and the
  *    line's weight carries the tone; the brightest areas have no nodes.
+ *
+ * `one line` draws all of it with a single closed line. Walkers run on a grid
+ * twice as coarse, their paths are joined into one tree, and the line runs
+ * round the outside of that tree. Each coarse cell holds four nodes, and the
+ * loop round a spanning tree passes through every one exactly once.
  */
 
 interface Config {
   seed: number;
-  lattice: 'flow' | 'grid';
+  lattice: 'flow' | 'grid' | 'one line';
   pitch: number;
   minWeight: number;
   maxWeight: number;
@@ -40,10 +45,10 @@ interface Config {
 }
 
 const config: Config = {
-  seed: 7,
-  lattice: 'flow',
+  seed: 5,
+  lattice: 'grid',
   // distance between neighbouring rows, and between nodes along a row
-  pitch: 7,
+  pitch: 10,
   // line width in full light and full shade, as fractions of the pitch
   minWeight: 0.12,
   maxWeight: 0.82,
@@ -56,7 +61,8 @@ const config: Config = {
   maxSteps: 400,
   // shorter lines are left out; 1 keeps nalee's dots
   minNodes: 3,
-  inks: 1,
+  // `one line` always uses one
+  inks: 4,
   hatchDir: { x: 0.35, y: 1, z: 0.25 },
   lightAngle: 0.7,
   lightHeight: 0.9,
@@ -366,7 +372,7 @@ interface LatticeNode extends Sample {
 }
 
 interface Line {
-  nodes: LatticeNode[];
+  nodes: Sample[];
   color: string;
 }
 
@@ -526,8 +532,7 @@ function flowLattice(field: Field): LatticeNode[] {
   return nodes;
 }
 
-function gridLattice(field: Field): LatticeNode[] {
-  const { pitch } = config;
+function gridLattice(field: Field, pitch = config.pitch): LatticeNode[] {
   const cols = Math.floor(field.w / pitch);
   const nodes: LatticeNode[] = [];
   const at = new Map<number, number>();
@@ -609,9 +614,109 @@ function runWalkers(nodes: LatticeNode[], colors: string[]): Line[] {
     const ahead = walk(nodes, start, 1);
     const behind = walk(nodes, start, -1);
     const path = [...behind.reverse(), start, ...ahead];
-    if (path.length >= config.minNodes) lines.push({ nodes: path, color: Random.pick(colors) });
+    if (path.length < config.minNodes) continue;
+    lines.push({ nodes: path, color: Random.pick(colors) });
   }
   return lines;
+}
+
+/** Join the walkers' paths into one tree: Kruskal, with their steps already in. */
+function joinPaths(blocks: LatticeNode[], pitch: number): [number, number][] {
+  const parent = blocks.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const tree: [number, number][] = [];
+  const link = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    parent[ra] = rb;
+    tree.push([a, b]);
+  };
+
+  const index = new Map(blocks.map((b, i) => [b, i]));
+  const degree = blocks.map(() => 0);
+  for (const start of Random.shuffle(blocks.slice())) {
+    if (start.taken) continue;
+    start.taken = true;
+    const ahead = walk(blocks, start, 1);
+    const path = [...walk(blocks, start, -1).reverse(), start, ...ahead];
+    for (let i = 1; i < path.length; i++) {
+      const a = index.get(path[i - 1])!;
+      const b = index.get(path[i])!;
+      degree[a]++;
+      degree[b]++;
+      link(a, b);
+    }
+  }
+
+  // Joins cheapest first: the end of one path to another, then side to side,
+  // and from one object to the next only where there is no other way.
+  const near = createBucket(pitch);
+  blocks.forEach((b, i) => near.add(b.x, b.y, i));
+  const joins: { a: number; b: number; cost: number }[] = [];
+  blocks.forEach((p, a) => {
+    for (const b of near.near(p.x, p.y, pitch * 1.1)) {
+      const q = blocks[b];
+      if (b <= a || Math.hypot(q.x - p.x, q.y - p.y) > pitch * 1.1) continue;
+      const ends = (degree[a] < 2 ? 1 : 0) + (degree[b] < 2 ? 1 : 0);
+      joins.push({ a, b, cost: (p.id === q.id ? 0 : 10) - ends + Random.value() * 0.5 });
+    }
+  });
+  joins.sort((a, b) => a.cost - b.cost);
+  joins.forEach(({ a, b }) => link(a, b));
+
+  // Shade cut off by a highlight or the horizon can't be reached; keep the rest
+  const sizes = new Map<number, number>();
+  blocks.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1));
+  const [main] = [...sizes].reduce((a, b) => (b[1] > a[1] ? b : a));
+  return tree.filter(([a]) => find(a) === main);
+}
+
+/** The closed line round the outside of the tree, through four nodes a block. */
+function oneLine(field: Field, color: string): Line {
+  const { pitch } = config;
+  const blocks = gridLattice(field, pitch * 2);
+  const tree = joinPaths(blocks, pitch * 2);
+
+  // Corners of a block clockwise from top left; side k joins corners k and k+1
+  const corners = [
+    [-0.5, -0.5],
+    [0.5, -0.5],
+    [0.5, 0.5],
+    [-0.5, 0.5],
+  ];
+  const next = new Map<number, number>();
+  for (const block of new Set(tree.flat())) {
+    for (let k = 0; k < 4; k++) next.set(block * 4 + k, block * 4 + ((k + 1) % 4));
+  }
+  // Every block starts as its own clockwise loop. A tree edge opens the two
+  // sides that face each other and splices the loops into one.
+  for (const [a, b] of tree) {
+    const dx = blocks[b].x - blocks[a].x;
+    const dy = blocks[b].y - blocks[a].y;
+    const side = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 2 : 0;
+    const facing = (side + 2) % 4;
+    next.set(a * 4 + side, b * 4 + ((facing + 1) % 4));
+    next.set(b * 4 + facing, a * 4 + ((side + 1) % 4));
+  }
+
+  const start = tree[0][0] * 4;
+  const nodes: Sample[] = [];
+  let at = start;
+  do {
+    const block = blocks[Math.floor(at / 4)];
+    const [cx, cy] = corners[at % 4];
+    const x = block.x + cx * pitch;
+    const y = block.y + cy * pitch;
+    nodes.push({ ...block, x, y, light: sample(field, x, y)?.light ?? block.light });
+    at = next.get(at)!;
+  } while (at !== start);
+  if (nodes.length !== next.size) throw new Error('one line: the loop missed some nodes');
+  nodes.push(nodes[0]);
+  return { nodes, color };
 }
 
 function weight(light: number): number {
@@ -683,15 +788,18 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
 
   function build() {
     Random.setSeed(config.seed);
-    const palette = randomPalette(config.inks > 1 ? 3 : 7);
+    const inks = config.lattice === 'one line' ? 1 : config.inks;
+    const palette = randomPalette(inks > 1 ? 3 : 7);
     bg = palette.bg;
     // no riso ink may clear 7:1 on this paper; fall back to black
     const colors =
       palette.inkColors.length > 0
-        ? Random.shuffle(palette.inkColors).slice(0, config.inks)
+        ? Random.shuffle(palette.inkColors).slice(0, inks)
         : ['#000000'];
     const field = fieldRenderer.render();
-    lines = runWalkers(config.lattice === 'flow' ? flowLattice(field) : gridLattice(field), colors);
+    if (config.lattice === 'one line') lines = [oneLine(field, colors[0])];
+    else if (config.lattice === 'flow') lines = runWalkers(flowLattice(field), colors);
+    else lines = runWalkers(gridLattice(field), colors);
   }
 
   build();
@@ -699,7 +807,7 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
   const pane = new Pane({ title: 'Nalee Flow Field' }) as any;
   pane.containerElem_.style.zIndex = 1;
   pane.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
-  pane.addBinding(config, 'lattice', { options: { flow: 'flow', grid: 'grid' } });
+  pane.addBinding(config, 'lattice', { options: { flow: 'flow', grid: 'grid', 'one line': 'one line' } });
   pane.addBinding(config, 'pitch', { min: 5, max: 40, step: 0.5 });
   pane.addBinding(config, 'minWeight', { min: 0.02, max: 0.9, step: 0.01 });
   pane.addBinding(config, 'maxWeight', { min: 0.1, max: 0.95, step: 0.01 });
