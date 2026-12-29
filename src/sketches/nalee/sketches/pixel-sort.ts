@@ -11,25 +11,32 @@ import type { DomainToWorld, Walker, WalkerType } from '../types';
  * Pixel sorting along nalee.
  *
  * 1. Draw a picture, then fill the canvas with nalee walkers.
- * 2. The pixels under a walker's body are put in order, from its tail to its
- *    head. They only trade places: every body holds the same pixels as before.
+ * 2. The walkers move the pixels under their bodies, in one of two ways:
+ *    - drag: each lane across the body picks up a pixel, smears it along the
+ *      path until its grip runs out, then picks up the one it has reached.
+ *    - sort: the body puts all the pixels it has reached in order, from tail to
+ *      head. They only trade places, so it holds the same pixels as before.
  * 3. The pixels between the bodies are never touched, so the picture stays
  *    readable in the gaps.
- *
- * As a walker grows it picks up the pixels it reaches and re-sorts all it holds.
  */
 
 const config = {
   seed: 4,
+  mode: 'drag' as Mode,
   // walkers
-  cells: 45,
-  walkerCount: 4,
+  cells: 72,
+  walkerCount: 30,
   walkerType: 'mixed' as WalkerType,
   flat: true,
   // body width as a fraction of the distance between walkers
   body: 0.72,
   // walkers with fewer cells than this leave their pixels alone
   shortest: 3,
+  // dragging: the furthest a lane carries one pixel, in cells
+  reach: 24,
+  // how much sooner than that a lane may let go; 0 lets go of all lanes at once
+  fray: 0.6,
+  holds: 'anything' as Holds,
   // sorting
   sortBy: 'lightness' as SortKey,
   order: 'light head' as Order,
@@ -49,6 +56,9 @@ const config = {
 };
 const START = structuredClone(config);
 
+type Mode = 'drag' | 'sort';
+// `lightest` and `darkest` swap for a better pixel as soon as they reach one
+type Holds = 'anything' | 'lightest' | 'darkest';
 type SortKey = 'lightness' | 'hue' | 'saturation';
 type Order = 'light head' | 'dark head' | 'either';
 type Track = 'whole body' | 'lanes';
@@ -182,14 +192,15 @@ function paint(size: number, image: ImageBitmap | null): ImageData {
 
 /* ---- The bodies ---- */
 
-/** Pixels that are sorted together. */
+/** Pixels that are moved together. */
 interface Strip {
   // where its pixels are, from tail to head
   slots: Uint32Array;
   // how far along the body each slot is
   along: Float32Array;
-  // the same pixels in sorted order, as indices into `slots`
-  sorted: Uint32Array;
+  // indices into `slots`. Sorting: the same pixels in order. Dragging: the
+  // pixel that ends up in each slot.
+  from: Uint32Array;
   walker: number;
 }
 
@@ -256,7 +267,9 @@ function makeStrips(size: number, bodies: Pt[][], cell: number, picture: ImageDa
           // the round ends reach past the path; everywhere else a pixel stays on it
           const open = (t < 0 && i === 0) || (t > length && i === last);
           along[at] = i * cell + (open ? t : on);
-          lane[at] = Math.floor(px * dy - py * dx);
+          // lanes bend round the outside of a corner with the body
+          const side = px * dy - py * dx;
+          lane[at] = Math.floor(open ? side : Math.sign(side) * d);
         }
       }
     }
@@ -265,8 +278,10 @@ function makeStrips(size: number, bodies: Pt[][], cell: number, picture: ImageDa
   const groups = new Map<string, number[]>();
   for (let at = 0; at < owner.length; at++) {
     if (owner[at] < 0) continue;
-    const run = config.run ? Math.floor(Math.max(0, along[at]) / (config.run * cell)) : 0;
-    const key = `${owner[at]}/${run}/${config.track === 'lanes' ? lane[at] : 0}`;
+    const byRun = config.mode === 'sort' && config.run > 0;
+    const run = byRun ? Math.floor(Math.max(0, along[at]) / (config.run * cell)) : 0;
+    const byLane = config.mode === 'drag' || config.track === 'lanes';
+    const key = `${owner[at]}/${run}/${byLane ? lane[at] : 0}`;
     const group = groups.get(key);
     if (group) group.push(at);
     else groups.set(key, [at]);
@@ -282,37 +297,62 @@ function makeStrips(size: number, bodies: Pt[][], cell: number, picture: ImageDa
   return [...groups].map(([key, pixels]) => {
     const walker = parseInt(key);
     const slots = Uint32Array.from(pixels.sort((a, b) => along[a] - along[b] || a - b));
+    const place = { slots, along: Float32Array.from(slots, (at) => along[at]), walker };
+    if (config.mode === 'drag') return { ...place, from: drag(place, data, cell) };
+
     // key, colour and slot packed in one number, which sorts much faster than
     // a comparator: 8 + 24 + 21 bits fit a double exactly
     const packed = Float64Array.from(slots, (at, i) => {
       const [r, g, b] = [data[at * 4], data[at * 4 + 1], data[at * 4 + 2]];
-      const value = measure(r, g, b);
+      const value = measure(config.sortBy, r, g, b);
       const colour = r * 65536 + g * 256 + b;
       return ((flipped[walker] ? 255 - value : value) * 2 ** 24 + colour) * 2 ** 21 + i;
     }).sort();
-    return {
-      slots,
-      along: Float32Array.from(slots, (at) => along[at]),
-      sorted: Uint32Array.from(packed, (v) => v % 2 ** 21),
-      walker,
-    };
+    return { ...place, from: Uint32Array.from(packed, (v) => v % 2 ** 21) };
   });
 }
 
-/** What pixels are sorted by, 0 to 255. */
-function measure(r: number, g: number, b: number): number {
-  if (config.sortBy === 'lightness') return Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
+/** Which pixel one lane of a body leaves in each slot as it is dragged from tail to head. */
+function drag(
+  { slots, along }: Pick<Strip, 'slots' | 'along'>,
+  data: ImageData['data'],
+  cell: number,
+): Uint32Array {
+  const grip = () => config.reach * cell * (1 - config.fray * Random.value());
+  const value = (i: number) => {
+    const at = slots[i] * 4;
+    return measure('lightness', data[at], data[at + 1], data[at + 2]);
+  };
+  const better = (i: number, held: number) =>
+    config.holds === 'lightest'
+      ? value(i) > value(held)
+      : config.holds === 'darkest' && value(i) < value(held);
+
+  let held = 0;
+  let until = along[0] + grip();
+  return Uint32Array.from(slots, (_, i) => {
+    if (along[i] > until || better(i, held)) {
+      held = i;
+      until = along[i] + grip();
+    }
+    return held;
+  });
+}
+
+/** What pixels are compared by, 0 to 255. */
+function measure(by: SortKey, r: number, g: number, b: number): number {
+  if (by === 'lightness') return Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
   const max = Math.max(r, g, b);
   const range = max - Math.min(r, g, b);
-  if (config.sortBy === 'saturation') return max ? Math.round((range / max) * 255) : 0;
+  if (by === 'saturation') return max ? Math.round((range / max) * 255) : 0;
   if (!range) return 0;
   const sector =
     max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
   return Math.round((sector / 6) * 255);
 }
 
-/** Sorts what each body has reached: `progress` is how much of its length it has grown. */
-function sortPixels(
+/** Moves the pixels each body has reached: `progress` is how much of its length it has grown. */
+function movePixels(
   from: ImageData,
   to: ImageData,
   strips: Strip[],
@@ -323,7 +363,7 @@ function sortPixels(
   const source = new Uint32Array(from.data.buffer);
   const target = new Uint32Array(to.data.buffer);
   target.set(source);
-  for (const { slots, along, sorted, walker } of strips) {
+  for (const { slots, along, from: order, walker } of strips) {
     // the round ends reach a radius past the path on both sides
     const head =
       progress >= 1 ? Infinity : (lengths[walker] + radius * 2) * progress - radius;
@@ -336,15 +376,19 @@ function sortPixels(
         else held = middle;
       }
     }
+    if (config.mode === 'drag') {
+      for (let i = 0; i < held; i++) target[slots[i]] = source[slots[order[i]]];
+      continue;
+    }
     for (let i = 0, slot = 0; slot < held; i++) {
-      if (sorted[i] < held) target[slots[slot++]] = source[slots[sorted[i]]];
+      if (order[i] < held) target[slots[slot++]] = source[slots[order[i]]];
     }
   }
 }
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 
-/** Starts sorted, unravels, then grows back, so a recording loops. */
+/** Starts fully grown, unravels, then grows back, so a recording loops. */
 function growth(playhead: number): number {
   if (playhead < 0.15) return 1;
   if (playhead < 0.4) return 1 - ease((playhead - 0.15) / 0.25);
@@ -398,14 +442,21 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
   const pane = new Pane({ title: 'Nalee Pixel Sort' }) as any;
   pane.containerElem_.style.zIndex = 1;
 
+  pane.addBinding(config, 'mode', { options: options('drag', 'sort') });
+
   const walkers = pane.addFolder({ title: 'Walkers' });
   walkers.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
-  walkers.addBinding(config, 'cells', { min: 10, max: 72, step: 1 });
+  walkers.addBinding(config, 'cells', { min: 10, max: 90, step: 1 });
   walkers.addBinding(config, 'walkerCount', { label: 'walkers', min: 1, max: 120, step: 1 });
   walkers.addBinding(config, 'walkerType', { label: 'type', options: options('mixed', 'turning') });
   walkers.addBinding(config, 'flat', { label: 'no squiggles' });
   walkers.addBinding(config, 'body', { label: 'body width', min: 0.1, max: 1, step: 0.01 });
   walkers.addBinding(config, 'shortest', { label: 'shortest', min: 1, max: 20, step: 1 });
+
+  const dragging = pane.addFolder({ title: 'Dragging' });
+  dragging.addBinding(config, 'reach', { min: 1, max: 80, step: 1 });
+  dragging.addBinding(config, 'fray', { min: 0, max: 1, step: 0.01 });
+  dragging.addBinding(config, 'holds', { options: options('anything', 'lightest', 'darkest') });
 
   const sorting = pane.addFolder({ title: 'Sorting' });
   sorting.addBinding(config, 'sortBy', {
@@ -461,7 +512,7 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
   wrap.render = ({ playhead }: SketchProps) => {
     const progress = config.grow ? growth(playhead) : config.progress;
     if (progress !== shown) {
-      sortPixels(picture, result, strips, lengths, radius, progress);
+      movePixels(picture, result, strips, lengths, radius, progress);
       pageContext.putImageData(result, 0, 0);
       shown = progress;
     }
