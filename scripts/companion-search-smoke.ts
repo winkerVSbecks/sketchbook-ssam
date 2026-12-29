@@ -18,6 +18,7 @@ const entries = [
       sketch('sketches/nalee/weave', '2026-01-02T10:00:00Z'),
       sketch('sketches/nalee/river', '2026-02-02T10:00:00Z'),
       sketch('sketches/dots', '2026-03-02T10:00:00Z'),
+      sketch('sketches/december/one', '2026-12-01T10:00:00Z'),
     ],
     { 'a.png': label('sketches/nalee'), 'b.png': label('sketches/lost') },
   ),
@@ -52,10 +53,24 @@ assert.equal(find('riv nal')[0]?.title, 'nalee/river', 'words in any order');
 assert.equal(find('lost')[0]?.href, '/series/lost');
 
 // A day is found the way it is stamped, typed or said, and opens on its first render.
-for (const query of ['2026.05.17', '2026-05-17', 'may 17', '17 may 2026']) {
+for (const query of [
+  '2026.05.17',
+  '2026-05-17',
+  '2026/5/17',
+  'may 17',
+  'May  17, 2026',
+  '17 may 2026',
+]) {
   assert.equal(find(query)[0]?.href, '/renders#2026.05.17-10.00.00.png', query);
 }
 assert.equal(find('2026.05.17')[0]?.meta, '2 renders');
+
+// A typed date opens the day before a sketch made on it.
+for (const query of ['2026-12-01', '2026.12.01', 'dec 1', '1 december']) {
+  assert.equal(find(query)[0]?.code, 'day', query);
+}
+assert.equal(find('2026-12-01')[1]?.code, 'P0004', 'the sketch comes after');
+assert.deepEqual(find('2025-12-01'), [], 'a day of another year');
 
 assert.deepEqual(find('nothing like it'), []);
 assert.deepEqual(find('  '), []);
