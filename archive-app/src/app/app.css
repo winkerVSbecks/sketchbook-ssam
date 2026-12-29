@@ -1,0 +1,82 @@
+/* The companion's frame: a masthead band over one place. The places bring
+   their own stylesheets, written for a full window; here they get the space
+   under the band instead. */
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+}
+.companion {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+}
+
+.masthead {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  background: #030712;
+  color: #fff;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.masthead a {
+  display: block;
+  padding: 0.5rem 1.25rem;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.masthead-mark {
+  font-weight: 600;
+}
+.masthead-nav {
+  display: flex;
+}
+.masthead-nav a[aria-current] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.masthead a:is(:hover, :focus-visible) {
+  background: #fff;
+  color: #000;
+  outline: none;
+}
+
+.place {
+  flex: 1;
+  min-height: 0;
+  /* Fixed parts of a place (the Atlas drawer) sit under the band, not over it. */
+  contain: layout;
+}
+.place :is(.app, .pilot, .posts) {
+  height: 100%;
+}
+
+.placeholder {
+  height: 100%;
+  overflow-y: auto;
+  padding: 1.25rem;
+  box-sizing: border-box;
+}
+.placeholder h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .masthead {
+    flex-wrap: wrap;
+  }
+  .masthead a {
+    padding-inline: 0.75rem;
+  }
+}

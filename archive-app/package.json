@@ -6,8 +6,9 @@
   "scripts": {
     "build": "vite build && tsx src/prerender.tsx",
     "preview": "vite preview --open",
-    "review": "vite --config vite.review.config.ts",
-    "atlas": "vite --config vite.atlas.config.ts"
+    "companion": "vite --config vite.companion.config.ts --open /",
+    "review": "vite --config vite.companion.config.ts --open /renders",
+    "atlas": "vite --config vite.companion.config.ts --open /works"
   },
   "dependencies": {
     "react": "^19.0.0",
