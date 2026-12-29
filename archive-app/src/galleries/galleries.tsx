@@ -5,6 +5,9 @@ import { useGalleries } from './client.ts';
 import { GallerySection } from './gallery-section.tsx';
 import './galleries.css';
 
+/** Parser and network messages come without a full stop; more text follows them here. */
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 export function GalleriesPlace() {
   const { view, error, change, reload } = useGalleries();
   const [title, setTitle] = useState('');
@@ -25,7 +28,7 @@ export function GalleriesPlace() {
             title="The galleries cannot be shown."
             action={<Button onClick={reload}>Read it again</Button>}
           >
-            {error} The app leaves the file alone until it can read it.
+            {sentence(error)} The app leaves the file alone until it can read it.
           </EmptyState>
         )}
       </main>
