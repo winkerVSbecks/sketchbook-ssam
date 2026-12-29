@@ -1,7 +1,6 @@
 /* Works, on the companion's design system (../system). Every rule hangs off an
    `atlas-` class, so this sheet can share a page with any other place's. */
 .atlas {
-  --sys-size-numeral: clamp(4.5rem, 7vw, 7rem);
   --atlas-bar: 3rem;
   --atlas-ledger: 21rem;
   --atlas-drawer: 26rem;
@@ -39,8 +38,11 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding-right: var(--sys-axis);
+  padding-right: var(--sys-gutter);
   border-bottom: var(--sys-hairline);
+}
+.atlas-bar .sys-button {
+  padding: 0.25rem var(--sys-axis);
 }
 .atlas-bar input {
   flex: 1;
@@ -240,9 +242,6 @@
 .atlas-group-head .sys-rail {
   flex: 1;
 }
-.atlas-group-head .sys-placard {
-  text-transform: none;
-}
 
 .atlas-thumbs {
   display: grid;
@@ -428,23 +427,19 @@ button.atlas-tile {
 }
 
 /* ---------- shortcuts ---------- */
-.atlas-help {
-  padding: 0 0 1rem;
-  color: var(--sys-fg);
-  background: var(--sys-bg);
-  border: var(--sys-hairline);
+/* With nothing in it to focus, the dialog itself takes focus: no ring needed. */
+.atlas .sys-dialog {
   outline: none;
 }
-.atlas-help::backdrop {
-  background: none;
+/* The dialog's frame is the table's outline. */
+.atlas .sys-dialog .sys-table {
+  border: 0;
 }
-.atlas-help dl {
-  padding: 1rem var(--sys-axis) 0;
+.atlas .sys-dialog .sys-table :is(th, td) {
+  padding-block: 0.25rem;
 }
-.atlas-help dl > div {
-  display: grid;
-  grid-template-columns: 8rem 1fr;
-  padding: 0.25rem 0;
+.atlas .sys-dialog .sys-table :is(th, td):first-child {
+  white-space: nowrap;
 }
 
 .atlas-none {

@@ -13,13 +13,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import {
   Button,
   Code,
+  Dialog,
   EmptyState,
   KeyHint,
   Numeral,
   Placard,
   Rail,
+  Table,
   TextLink,
   ToggleGroup,
+  type Column,
   type ToggleOption,
 } from '../system/index.ts';
 import { data, INSIGHT_KIND, nodesById } from './corpus.ts';
@@ -64,7 +67,9 @@ const FIELD_LABEL: Record<TagField, string> = {
   forms: 'form',
 };
 
-const SHORTCUTS: [string[], string][] = [
+type Shortcut = [keys: string[], action: string];
+
+const SHORTCUTS: Shortcut[] = [
   [['←', '→'], 'previous / next sketch'],
   [['↑', '↓'], 'sketch above / below'],
   [['1', '…', '5'], 'group by cluster, series, month, colour system or year'],
@@ -73,6 +78,11 @@ const SHORTCUTS: [string[], string][] = [
   [['c'], 'copy the run command'],
   [['esc'], 'close the drawer, clear search, then show everything'],
   [['?'], 'shortcuts'],
+];
+
+const SHORTCUT_COLUMNS: Column<Shortcut>[] = [
+  { key: 'keys', label: 'Key', render: ([keys]) => <KeyHint keys={keys} /> },
+  { key: 'action', label: 'Does', render: ([, action]) => action },
 ];
 
 const plural = (n: number) => (n === 1 ? 'sketch' : 'sketches');
@@ -111,39 +121,6 @@ function describe(pick: LedgerPick): { title: string; kind: string | null; body:
     case 'tag':
       return { title: pick.tag, kind: FIELD_LABEL[pick.field], body: null };
   }
-}
-
-// ---------- help ----------
-
-function Help({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    else if (!open && d.open) d.close();
-  }, [open]);
-  return (
-    <dialog
-      ref={ref}
-      className="atlas-help"
-      onClose={onClose}
-      onClick={(e) => e.target === ref.current && onClose()}
-      aria-label="Keyboard shortcuts"
-    >
-      <Placard>Shortcuts</Placard>
-      <dl>
-        {SHORTCUTS.map(([keys, action]) => (
-          <div key={action}>
-            <dt>
-              <KeyHint keys={keys} />
-            </dt>
-            <dd>{action}</dd>
-          </div>
-        ))}
-      </dl>
-    </dialog>
-  );
 }
 
 // ---------- groups ----------
@@ -310,7 +287,12 @@ export function App() {
       }
       return;
     }
-    if (e.metaKey || e.ctrlKey || e.altKey || helpOpen) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (helpOpen) {
+      // The dialog closes itself on Escape; `?` closes what it opened.
+      if (e.key === '?') setHelpOpen(false);
+      return;
+    }
     const i = view.sel ? order.indexOf(view.sel) : -1;
     const step = (d: number) => {
       if (order.length === 0) return;
@@ -484,7 +466,11 @@ export function App() {
         />
       )}
 
-      <Help open={helpOpen} onClose={() => setHelpOpen(false)} />
+      {helpOpen && (
+        <Dialog title="Keys" onClose={() => setHelpOpen(false)}>
+          <Table columns={SHORTCUT_COLUMNS} rows={SHORTCUTS} rowKey={([, action]) => action} />
+        </Dialog>
+      )}
     </div>
   );
 }
