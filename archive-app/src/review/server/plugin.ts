@@ -4,7 +4,7 @@
  *
  *   GET  /api/index          — top-level media files in <repo>/output
  *   GET  /api/keepers        — starred filenames (persisted JSON)
- *   POST /api/keepers        — { name, kept } toggle
+ *   POST /api/keepers        — { name, kept } set one star, or { names, kept } several in one write
  *   GET  /api/sketches       — output file → sketch attribution (sketches.json);
  *                              ?source=pilot serves the raw pilot answers (pilot-results.json)
  *   GET  /api/pilot          — pilot labelling set (pilot.json)
@@ -37,6 +37,7 @@ import ffmpeg from '@ffmpeg-installer/ffmpeg';
 import { createWorkSource } from '../../data/server/work-source.ts';
 import type { AttributionFile } from '../attribution.ts';
 import { groupId, grouper, sessionsOf, type PostPick } from '../posts.ts';
+import { readKeepers, setKeepers } from './keepers.ts';
 import { readPilotTruth, setPilotTruth } from './pilot-truth.ts';
 import { readPostMarks, setMark, setRejected } from './post-marks.ts';
 
@@ -124,6 +125,8 @@ async function groupSizes(picks: PostPick[]): Promise<Record<string, number>> {
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((res, rej) => {
     let body = '';
+    // A name split across two chunks must not lose a character.
+    req.setEncoding('utf8');
     req.on('data', (c) => (body += c));
     req.on('end', () => res(body));
     req.on('error', rej);
@@ -318,15 +321,6 @@ export function reviewServer(): Plugin {
     );
   }
 
-  async function readKeepers(): Promise<string[]> {
-    try {
-      const parsed = JSON.parse(await readFile(keepersPath, 'utf8'));
-      return Array.isArray(parsed) ? parsed.filter((n) => typeof n === 'string') : [];
-    } catch {
-      return [];
-    }
-  }
-
   /** Send a JSON file from .review/ as-is: 404 when absent, 503 when unparseable. */
   async function sendReviewJson(res: ServerResponse, path: string): Promise<void> {
     let text: string;
@@ -375,21 +369,24 @@ export function reviewServer(): Plugin {
           }
 
           if (route === '/api/keepers' && req.method === 'GET') {
-            sendJson(res, await readKeepers());
+            sendJson(res, (await readKeepers(keepersPath)) ?? []);
             return;
           }
 
           if (route === '/api/keepers' && req.method === 'POST') {
-            const { name, kept } = JSON.parse(await readBody(req));
-            if (typeof name !== 'string' || !safeOutputPath(name)) {
+            const { name, names = [name], kept } = JSON.parse(await readBody(req));
+            const known = (n: unknown) => typeof n === 'string' && safeOutputPath(n) !== null;
+            // One bad name refuses the whole batch, so it is never half saved.
+            if (!Array.isArray(names) || names.length === 0 || !names.every(known)) {
               sendJson(res, { error: 'bad name' }, 400);
               return;
             }
-            const keepers = new Set(await readKeepers());
-            if (kept) keepers.add(name);
-            else keepers.delete(name);
-            await writeFile(keepersPath, JSON.stringify([...keepers].sort(), null, 2));
-            sendJson(res, { ok: true });
+            if (typeof kept !== 'boolean') {
+              sendJson(res, { error: 'bad kept' }, 400);
+              return;
+            }
+            if (await setKeepers(keepersPath, names, kept)) sendJson(res, { ok: true });
+            else sendJson(res, { error: 'malformed' }, 503);
             return;
           }
 
