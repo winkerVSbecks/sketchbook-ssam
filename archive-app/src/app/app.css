@@ -115,3 +115,7 @@ body {
   flex-wrap: wrap;
   gap: 0.25rem;
 }
+/* The two tables of the key sheet line up. */
+.companion .sys-dialog .sys-table th:first-child {
+  width: 8.5rem;
+}
