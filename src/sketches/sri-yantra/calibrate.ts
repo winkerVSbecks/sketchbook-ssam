@@ -443,7 +443,11 @@ function pickPalette(): Palette {
     if (nearest(gap) < 0.14 || wcagContrast(gap, page) < 1.8) continue;
     const ink = rest.reduce((a, b) => (wcagContrast(b, page) > wcagContrast(a, page) ? b : a));
     if (wcagContrast(ink, page) < 3) continue;
-    const fills = rest.filter((c) => c !== gap);
+    // two colours that look alike would run two rings together
+    const fills = rest
+      .filter((c) => c !== gap)
+      .filter((c, i, list) => list.slice(0, i).every((d) => distance(c, d) > 0.09));
+    if (fills.length < 3) continue;
     return {
       page,
       ground: formatHex(interpolate([page, ink], 'oklab')(0.07))!,
