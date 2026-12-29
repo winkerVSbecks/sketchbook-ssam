@@ -152,7 +152,7 @@ Flat. Nothing casts a shadow, and nothing is blurred or see-through. A dialog li
 
 **The Rail Rule.** A section opens with a rail: its placard, with the hairline running on to the right edge.
 
-These are desktop screens. They must hold at 1440 and 900px wide. Works puts its drawer over the set below 1240px.
+These are desktop screens. They must hold at 1440 and 900px wide. Below 1120px the masthead closes up to stay on one line. Works puts its drawer over the set below 1240px.
 
 ## 5. Components
 
@@ -161,12 +161,12 @@ Import from `archive-app/src/system/index.ts` and put `className="sys"` on the r
 - **Masthead, Nav:** the Tube Black band: wordmark, places, live counts (new renders, queued days), search and `?`. The app draws it. A place does not.
 - **Placard, Rail:** a filled black label, alone or opening a section.
 - **Frame:** one work in a window: a 17px title bar with a double rule and two boxes, the work fitted and never cropped, an optional footer.
-- **ContactSheet, Specimen:** many works in shared frames, each with a caption of code and title.
+- **ContactSheet, Specimen:** many works in shared frames, each square, with a caption of code and title. A path in a caption wraps after a slash (`Path`), never inside a name.
 - **List, Row:** ruled rows with an optional code cell on the left and a count or action on the right.
 - **Table:** a full grid of hairlines. A row with a link is one target and inverts whole.
 - **CountBar:** label, outlined bar, count. The filled part is the share that belongs to the current pick.
-- **Button, ToggleGroup, Field, Setting, TextInput:** ruled boxes. The name of a field fills while you type in it.
-- **Panel, Dialog:** a titled window of settings, in the page or over it.
+- **Button, ToggleGroup, Field, Setting, TextInput, TextArea:** ruled boxes. The name of a field fills while you type in it. A text area grows with its text.
+- **Panel, Dialog:** a titled window of settings, in the page or over it. A dialog taller than the window shows its own black scrollbar.
 - **Numeral, PlateNumber, KeyHint, Code, EmptyState:** the large count, a catalogue number, keys, a command to copy, and what a place says when it has nothing to show.
 - **LinkThrough, Wipe:** the way through to more (`See all from the first →`).
 
