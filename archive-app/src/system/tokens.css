@@ -1,0 +1,90 @@
+/* The colophon's type and ink (https://varun.ca/colophon/) as tokens.
+   Everything is scoped under .sys, so screens that have not moved over yet keep
+   their own look while they share a document with this sheet. */
+
+@font-face {
+  font-family: 'Recursive';
+  src: url('./fonts/recursive.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Departure Mono';
+  src: url('./fonts/departure-mono.woff2') format('woff2');
+  font-display: swap;
+}
+/* 121% lifts MEK Sans caps (0.6em) to the Departure Mono cap height (0.727em),
+   so both pixel faces sit level at the same font-size. */
+@font-face {
+  font-family: 'MEK Sans';
+  src: url('./fonts/mek-sans.woff2') format('woff2');
+  font-display: swap;
+  size-adjust: 121%;
+}
+
+.sys {
+  /* The three inks. No other colour belongs in the chrome. */
+  --sys-ink: #000;
+  --sys-paper: #fff;
+  --sys-tube: #030712;
+
+  --sys-text: 'Recursive', monospace;
+  --sys-label: 'Departure Mono', monospace;
+  --sys-display: 'MEK Sans', monospace;
+
+  --sys-size-label: 0.875rem;
+  --sys-size-text: 1rem;
+  --sys-size-lead: 1.125rem;
+  --sys-size-title: 1.75rem;
+  --sys-size-numeral: clamp(4.5rem, 11vw, 10rem);
+
+  /* Frames, placards and lists sit on the grid edge; text sits one axis in. */
+  --sys-axis: 0.5rem;
+  --sys-gutter: 1.5rem;
+  --sys-hairline: 1px solid currentColor;
+  --sys-motion: 160ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+/* A surface names its own pair and the pair it inverts to. Inverting swaps to
+   the second pair, so anything nested (placards, bars, hints) flips with it. */
+.sys,
+.sys-on-paper {
+  --sys-fg: var(--sys-ink);
+  --sys-bg: var(--sys-paper);
+  --sys-inverse-fg: var(--sys-paper);
+  --sys-inverse-bg: var(--sys-ink);
+}
+.sys-on-tube {
+  --sys-fg: var(--sys-paper);
+  --sys-bg: var(--sys-tube);
+  --sys-inverse-fg: var(--sys-ink);
+  --sys-inverse-bg: var(--sys-paper);
+}
+
+.sys,
+.sys-on-paper,
+.sys-on-tube {
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+}
+
+.sys {
+  font: 400 var(--sys-size-text) / 1.5 var(--sys-text);
+  font-variation-settings: 'MONO' 0.5;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+.sys *,
+.sys *::before,
+.sys *::after {
+  box-sizing: border-box;
+}
+.sys ::selection {
+  color: var(--sys-inverse-fg);
+  background: var(--sys-inverse-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sys {
+    --sys-motion: 0s;
+  }
+}

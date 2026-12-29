@@ -1,0 +1,7 @@
+MEK Sans 1.003, by Michael Alexander (MEK.txt)
+
+Released by its author under CC0 1.0 Universal (public domain dedication).
+Stated at https://mektxt.com/fonts/meksans ("MEK Sans, CC0, 2024-04"), read 2026-12-28.
+Full text: https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+The font file itself carries no licence field, so this note records the source.
