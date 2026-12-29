@@ -30,9 +30,11 @@ import {
   buildSketchTimeline,
   parseName,
   pilotAttributions,
+  groupingParam,
   pilotParam,
   seriesKeyOf,
   UNLABELLED,
+  withGrouping,
 } from '../archive-app/src/review/model.ts';
 import {
   forwardRenames,
@@ -1355,6 +1357,17 @@ test('old entries without series still group via seriesOf(sketch)', () => {
     [['sketches/gravura', 2]],
   );
   assert.equal(buildLedger(t, new Set(), files)[0]?.path, 'src/sketches/gravura/');
+});
+
+test('the address keeps the grouping, and opens by day without one', () => {
+  assert.equal(groupingParam('?by=series'), 'sketch');
+  for (const old of ['', '?pilot=0.5', '?by=', '?by=day']) {
+    assert.equal(groupingParam(old), 'day', old);
+  }
+  assert.equal(withGrouping('', 'sketch'), '?by=series');
+  assert.equal(withGrouping('?by=series', 'day'), '');
+  assert.equal(withGrouping('?pilot=0.5', 'sketch'), '?pilot=0.5&by=series');
+  assert.equal(withGrouping('?pilot=0.5&by=series', 'day'), '?pilot=0.5');
 });
 
 test('pilotParam reads a threshold in [0, 1] from the query string', () => {

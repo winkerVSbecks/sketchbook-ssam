@@ -8,7 +8,8 @@
  *
  * `v` regroups the same stream by series (labels from `/api/sketches`): the
  * Ledger lists one row per series, and each series then stands in for a day,
- * so `[`/`]`, the sheet and the loupe work unchanged inside it.
+ * so `[`/`]`, the sheet and the loupe work unchanged inside it. The address keeps the grouping
+ * (`/renders?by=series`), so coming back from a series page returns to the ledger.
  *
  * `/renders?pilot=<t>` shows the stored pilot answers instead, labelled client-side at threshold `t`
  * (marked `pilot · ≥ t` in the header); sketches.json is never read.
@@ -35,10 +36,13 @@ import {
   buildTimeline,
   parseName,
   pilotAttributions,
+  groupingParam,
   pilotParam,
   seriesKeyOf,
   UNLABELLED,
+  withGrouping,
   type Day,
+  type Grouping,
   type Item,
   type LedgerRow,
   type LedgerSort,
@@ -436,8 +440,8 @@ export function LightTable() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [broken, setBroken] = useState<Set<string>>(new Set());
-  const [mode, setMode] = useState<'day' | 'sketch'>('day');
-  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [mode, setMode] = useState<Grouping>(() => groupingParam(window.location.search));
+  const [ledgerOpen, setLedgerOpen] = useState(mode === 'sketch');
   const [sort, setSort] = useState<LedgerSort>('recent');
   const [attributions, setAttributions] = useState<Attributions>(null);
 
@@ -560,8 +564,24 @@ export function LightTable() {
       if (name && full?.items.some((i) => i.name === name)) setCursorName(name);
     };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    // Going back to another grouping changes the query too, which fires no hashchange.
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
   }, [full]);
+
+  // Back and forward between two groupings of this page.
+  useEffect(
+    () =>
+      onPopState(() => {
+        const next = groupingParam(window.location.search);
+        setMode(next);
+        setLedgerOpen(next === 'sketch');
+      }),
+    [],
+  );
 
   // Pre-decode the neighbors so stepping is an instant swap, never a blank.
   useEffect(() => {
@@ -640,6 +660,9 @@ export function LightTable() {
   };
 
   const toggleMode = () => {
+    const { pathname, search, hash } = window.location;
+    const next = withGrouping(search, mode === 'day' ? 'sketch' : 'day');
+    history.replaceState(null, '', `${pathname}${next}${hash}`);
     if (mode === 'day') {
       setMode('sketch');
       setLedgerOpen(true);

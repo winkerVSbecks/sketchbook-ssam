@@ -147,6 +147,22 @@ export function pilotParam(search: string): number | null {
   return Number.isFinite(t) && t >= 0 && t <= 1 ? t : null;
 }
 
+/** How the stream is grouped: by day, or by the series of the sketch that made each render. */
+export type Grouping = 'day' | 'sketch';
+
+/** `?by=series` on the Light Table URL. An address without it opens by day. */
+export const groupingParam = (search: string): Grouping =>
+  new URLSearchParams(search).get('by') === 'series' ? 'sketch' : 'day';
+
+/** The same query string with the grouping set; by day leaves it out. */
+export function withGrouping(search: string, grouping: Grouping): string {
+  const params = new URLSearchParams(search);
+  if (grouping === 'sketch') params.set('by', 'series');
+  else params.delete('by');
+  const text = params.toString();
+  return text && `?${text}`;
+}
+
 /**
  * The stored pilot answers (`pilot-results.json`, kept raw) labelled by the shared accept rule
  * at one threshold, client-side. Older entries without `candidatePaths` still get their series;
