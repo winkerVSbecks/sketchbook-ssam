@@ -2,7 +2,7 @@
 name: atlas-synthesis
 description: >
   Use when the Atlas data (archive-app/atlas.json) is behind the archive: after
-  `npm run archive` adds or re-renders sketches, when the Atlas shows small
+  `npm run archive` adds or re-renders sketches, when Works shows small
   placeholder clusters named after a folder, or when threads or insights feel
   stale. Also use when the user says "refresh the atlas", "regenerate insights",
   "regenerate threads", "tag the new sketches", or "update the atlas data".
@@ -13,7 +13,7 @@ description: >
 
 Bring `archive-app/atlas.json` up to date with the archive. Scripts do the mechanical work. Fresh agents do the judgment work, each from a rules file in `scripts/atlas/tagging/`.
 
-**Running `assemble.ts` before every sketch has records and a cluster is the failure this skill exists to prevent.** Any untagged id becomes its own placeholder cluster in the Atlas.
+**Running `assemble.ts` before every sketch has records and a cluster is the failure this skill exists to prevent.** Any untagged id becomes its own placeholder cluster in Works.
 
 ## Pick the scope
 
@@ -39,7 +39,7 @@ Bring `archive-app/atlas.json` up to date with the archive. Scripts do the mecha
 
 7. **Insights.** Dispatch two fresh agents in parallel, each with `scripts/atlas/tagging/insights-rules.md` and the digest path. Assign one the **curator** lens writing `scripts/atlas/data/synthesis/insights-curator.json`, and the other the **technician** lens writing `insights-technician.json`. When both report, run `npx tsx scripts/atlas/synthesis.ts check insights-curator.json insights-technician.json`. Then recompute a few of the counts each lens quotes from `archive-app/atlas.json`; correct a wrong number in place, since that is a fix, not a rewrite. Merge into `insights.json` yourself following the rules file's Merge section, and run `check` once more.
 
-8. **Assemble and verify.** Assemble again, then run `status` (exit 0) and `npm run test && npm run typecheck`. Spot-check the Atlas (`npm run atlas`, port 5182): the Threads and Insights folds list the new entries, and no cluster is named after a folder.
+8. **Assemble and verify.** Assemble again, then run `status` (exit 0) and `npm run test && npm run typecheck`. Spot-check Works in the Companion (`http://localhost:5180/works`; `npm run companion` starts it if it is not running): the Threads and Insights folds list the new entries, and no cluster is named after a folder.
 
 9. **Commit in units**, each once it verifies: records, metrics and cluster membership; then threads; then insights. `atlas.json` goes with whichever unit rebuilt it.
 
@@ -55,8 +55,8 @@ Bring `archive-app/atlas.json` up to date with the archive. Scripts do the mecha
 
 ## Common mistakes
 
-- **Assembling with gaps:** `status` exiting 1 means the Atlas will show placeholder clusters. Finish steps 2–4 first.
+- **Assembling with gaps:** `status` exiting 1 means Works will show placeholder clusters. Finish steps 2–4 first.
 - **Rewriting clusters.json with a different JSON layout:** the diff then hides the real change. Always finish with `format`.
 - **Regrouping clusters while tagging:** newcomers join existing clusters. A regroup is its own request.
 - **Trusting quoted counts:** `check` validates structure, not numbers. Lens agents get most counts right and some slightly wrong, so recompute a sample before merging.
-- **Renaming a thread's key:** Atlas URLs use it. Keep the key while the lineage is the same.
+- **Renaming a thread's key:** Works addresses use it (`/works#pick=…`). Keep the key while the lineage is the same.

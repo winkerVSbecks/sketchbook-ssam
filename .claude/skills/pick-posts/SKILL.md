@@ -9,7 +9,7 @@ description: >
 
 # pick-posts
 
-Prepare a batch of renders for Varun to mark at `/posts` on the Light Table.
+Prepare a batch of renders for Varun to mark at `/posts` in the Companion.
 
 **Never upload, create or schedule anything in Typefully as part of this skill.** Scheduling is the `queue-posts` skill, and only when Varun asks for it in the current conversation.
 
@@ -27,7 +27,7 @@ Prepare a batch of renders for Varun to mark at `/posts` on the Light Table.
 
 5. **Choose about 30**, with at most two from one group. Fewer is fine when fewer are good enough.
    - Judge the system first: is there a clear idea that the whole image follows? Then the palette.
-   - Do not use Light Table stars or how dense an image is. Neither predicted the answers so far.
+   - Do not use keeper stars or how dense an image is. Neither predicted the answers so far.
    - Leave out blank or broken renders, near-duplicates, and one-offs made for a website or talk.
    - Mix stills and videos, and older and newer work.
 
@@ -35,4 +35,4 @@ Prepare a batch of renders for Varun to mark at `/posts` on the Light Table.
 
 7. **Save.** Write a JSON list of `{ "name", "alt" }` to a temporary file and run `npm run social -- batch <file>`. It names every pick it cannot use; fix those and run it again. If it says the current batch still has unmarked renders, stop and tell Varun how many. Use `--replace` only if asked to.
 
-8. **Report.** Say how many stills and videos are ready, and that to review them, run `npm run review` and open `http://localhost:5180/posts`. Say that nothing has been posted.
+8. **Report.** Say how many stills and videos are ready, and that to review them, run `npm run companion` (unless it is already running) and open `http://localhost:5180/posts`. Say that nothing has been posted.

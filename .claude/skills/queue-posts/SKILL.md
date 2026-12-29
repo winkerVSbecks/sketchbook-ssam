@@ -1,7 +1,7 @@
 ---
 name: queue-posts
 description: >
-  Schedules the renders Varun approved on the /posts page to X, Bluesky and
+  Schedules the renders Varun approved at /posts in the Companion to X, Bluesky and
   Threads through the Typefully MCP, one a day at noon Toronto. Use only when the
   user asks to "schedule the approved posts", "queue my posts", "send the batch to
   Typefully", or similar. Publishes to public accounts, so it always asks first.
@@ -37,4 +37,4 @@ description: >
 
    If `create_draft` fails or times out, do not repeat it. Look for the title in the scheduled drafts first.
 
-7. **Check.** List the scheduled drafts with `limit: 50`, every page, and confirm one a day, on the three platforms, matching the plan. Report what was scheduled and anything skipped. Then delete `output/.review/outbox/`.
+7. **Check.** List the scheduled drafts with `limit: 50`, every page, and confirm one a day, on the three platforms, matching the plan. Report what was scheduled and anything skipped, and that the queue shows at `/posts#queue` in the Companion. Then delete `output/.review/outbox/`.

@@ -1,7 +1,8 @@
 # Atlas data pipeline
 
-`npm run atlas` serves the Atlas (archive-app/src/atlas/) from
-`archive-app/atlas.json`. That file is assembled from three inputs, all kept
+Works, the catalogue in the Companion (`npm run companion`, then `/works`; source
+in `archive-app/src/atlas/`), reads `archive-app/atlas.json`. Series pages and
+the Desk read it too. That file is assembled from three inputs, all kept
 under `scripts/atlas/data/`:
 
 1. **Per-sketch records** (`data/records/code-*.json`, `data/records/vision-*.json`)

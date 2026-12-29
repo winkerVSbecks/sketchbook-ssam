@@ -1,6 +1,7 @@
 # Raycast widget for the sketchbook servers
 
-Status: approved 2026-12-28
+Status: approved 2026-12-28; revised the same day for the Companion (see the last section, which wins
+where they differ)
 
 ## Intent
 
@@ -39,3 +40,18 @@ can only be opened, so its row does that. This replaces the two columns and `BRO
 - The servers open the browser themselves once ready. Start sets `BROWSER=none`; the left column
   does not.
 - State is polled every 2s while visible, every minute while Raycast is hidden.
+
+## Revision, 2026-12-28: one server, five doors
+
+Archive Site, Light Table and Atlas became one app, the Companion, on :5180. The widget follows it:
+
+- **One power row, five doors.** The first row starts or stops the Companion. Below it, Desk, Renders,
+  Works, Posts and Galleries each open their address, starting the server first if it is off (the
+  server opens that place when ready). While it is still starting, a door asks to try again shortly.
+- **States are unchanged.** A server started in a terminal is external: its power row opens it.
+- **Counts.** Renders shows how many are new and Posts how many days are queued, read from
+  `/api/visit` and `/api/status` every 30s while the server is up. No answer means no count, and
+  reading them never marks a visit to the Desk.
+- **Scripts.** `toggle-companion.sh` replaces the three toggles and takes the address to open.
+  `_service.sh <name> <port> --stop` can only stop, never start.
+- **Stop All** also stops a leftover Archive Site, Light Table or Atlas that the old scripts recorded.
