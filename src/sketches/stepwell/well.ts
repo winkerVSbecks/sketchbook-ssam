@@ -30,6 +30,8 @@ export interface WellShape {
   pool: number;
   /** Whether some bastions have an arched niche in the face. */
   niches: boolean;
+  /** Which places along a tier are tops. Left out, tops and Vs alternate as they do at Chand Baori. */
+  tops?: (side: Side, tier: number, j: number) => boolean;
 }
 
 export const chandBaori: WellShape = {
@@ -76,13 +78,27 @@ export const lastOf = (shape: WellShape, tier: number): number =>
 /** Whether place `j` along a tier is the top of a bastion rather than a V. */
 export const isTop = (tier: number, j: number): boolean => (tier + j) % 2 === 0;
 
+/** Whether place `j` along a tier of a side is a top, in whatever pattern the well has. */
+export const topAt = (shape: WellShape, side: Side, tier: number, j: number): boolean =>
+  shape.tops ? shape.tops(side, tier, j) : isTop(tier, j);
+
 /** Height of the stairs above their terrace, `u` along the wall from its middle. */
-export function climb(shape: WellShape, tier: number, u: number): number {
+export function climb(shape: WellShape, side: Side, tier: number, u: number): number {
   const half = halfOf(shape);
-  const at = Math.min(Math.abs(u), lastOf(shape, tier) * half);
-  // distance to the nearest top, folding the wall at every top and every V
-  const phase = (at + (isTop(tier, 0) ? 0 : half)) % (half * 2);
-  const off = Math.min(phase, half * 2 - phase) - shape.landing / 2;
+  const last = lastOf(shape, tier);
+  const at = Math.max(-last, Math.min(last, u / half));
+  const j = Math.min(last - 1, Math.floor(at));
+  const [from, to] = [topAt(shape, side, tier, j), topAt(shape, side, tier, j + 1)];
+  if (from && to) return shape.rise;
+  if (!from && !to) {
+    // bare terrace, but for the landing at the foot of a flight
+    const k = Math.round(at);
+    const foot = Math.abs(at - k) * half < shape.landing / 2 + 1e-9;
+    const met = topAt(shape, side, tier, k - 1) || topAt(shape, side, tier, k + 1);
+    return foot && met ? shape.rise / shape.steps : 0;
+  }
+  // distance from the end of the flat top, down the flight
+  const off = (from ? at - j : j + 1 - at) * half - shape.landing / 2;
   const down = off <= 1e-9 ? 0 : Math.floor(off / shape.tread + 1e-9) + 1;
   return (Math.max(1, shape.steps - down) / shape.steps) * shape.rise;
 }
@@ -122,7 +138,8 @@ export function flights(shape: WellShape, side: Side): Box[] {
       const u: [number, number] = [cuts[i - 1], cuts[i]];
       if (u[1] - u[0] < 1e-6) continue;
       const middle = (u[0] + u[1]) / 2;
-      const height = climb(shape, tier, middle);
+      const height = climb(shape, side, tier, middle);
+      if (height === 0) continue;
       const j = Math.round(middle / half);
       const free = Math.abs(j) < last && u[1] - u[0] > landing - 1e-6 && height === rise;
       if (shape.niches && free && tier % 3 === 1 && (tier + j) % 4 === 0) {

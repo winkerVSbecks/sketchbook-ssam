@@ -8,12 +8,12 @@
  * has to redo the sun's shadows, the water and the people.
  */
 import type { Oklch } from 'culori';
-import { bayerAt, clamp, clear, COS, hash, lerp, noise, R2, shadeEdges, SIN } from '../../pixel-engine';
+import { bayerAt, clamp, clear, COS, createTarget, hash, lerp, noise, R2, shadeEdges, SIN } from '../../pixel-engine';
 import type { PixelTarget } from '../../pixel-engine';
 import type { CuspPalette } from '../../colors/cusphanger';
 import { pack, shadesOf } from '../tentacle/octopus-iso';
 import type { Shades } from '../tentacle/octopus-iso';
-import { climb, clip, edgeOf, flights, halfOf, isTop, lastOf, pointOn, terraces } from './well';
+import { climb, clip, edgeOf, flights, halfOf, lastOf, pointOn, terraces, topAt } from './well';
 import type { Box, Side, Vec3, WellShape } from './well';
 
 export interface WellConfig {
@@ -72,6 +72,8 @@ const enum Face {
 
 interface Path {
   side: Side;
+  /** Whether it gets down to the water. */
+  wet: boolean;
   points: Vec3[];
   /** Distance walked at every point. */
   at: number[];
@@ -220,6 +222,22 @@ function blocked(view: View, map: Float32Array, p: Vec3, frayX = 0, frayY = 0): 
 
 export const rimOf = (shape: WellShape): number => edgeOf(shape, shape.tiers) + 1.6;
 
+/** A target whose camera fits the whole block, however many tiers it has. */
+export function frameWell(shape: WellShape, size: number): PixelTarget {
+  const rim = rimOf(shape);
+  const wide = (rim + shape.pool) * Math.SQRT2;
+  const scale = (size * 0.86) / wide;
+  // the back corner of the rim is the highest point on screen, the front of the base the lowest
+  const top = -rim * Math.SQRT2 * 0.5 - shape.tiers * shape.rise * (Math.sqrt(3) / 2);
+  const bottom = shape.pool * Math.SQRT2 * 0.5 + 2 * (Math.sqrt(3) / 2);
+  return createTarget({
+    width: size,
+    height: size,
+    scale,
+    originY: size / 2 - ((top + bottom) / 2) * scale,
+  });
+}
+
 export function createWell(
   t: PixelTarget,
   shape: WellShape,
@@ -262,12 +280,17 @@ export function createWell(
   fillPool(camera, well);
   mirrorStone(camera, well);
   bakeSky(t, well);
-  well.paths = [
-    walk(shape, '-x', -0.6, config, random),
-    walk(shape, '-y', -0.6, config, random),
-    walk(shape, '-x', 0.1, config, random),
-    walk(shape, '-y', 0.1, config, random),
-  ];
+  const starts: [Side, number][] = [['-x', -0.6], ['-y', -0.6], ['-x', 0.1], ['-y', 0.1]];
+  for (let [side, start] of starts) {
+    let path = walk(shape, side, start, config, random);
+    // where the stairs are not laid evenly a way can end short of the water: look for another
+    for (let tries = 0; !path.wet && tries < 24; tries++) {
+      side = random() < 0.5 ? '-x' : '-y';
+      start = random() * 1.3 - 0.9;
+      path = walk(shape, side, start, config, random);
+    }
+    if (path.wet) well.paths.push(path);
+  }
   return well;
 }
 
@@ -361,8 +384,9 @@ function groundDepth(t: PixelTarget, i: number, z: number): number {
 /* ---------- people ---------- */
 
 /**
- * One way down a wall from the rim to the water, from `start` along it, -1 to 1. Every V stands over
- * the top of the next bastion, so the way is a flight, a step out, and a flight again, left or right each time.
+ * One way down a wall from the rim to the water, from `start` along it, -1 to 1: along the terrace to
+ * the nearest flight, down it, a step out, and on to the next. Where every V stands over the top of a
+ * bastion there is always a flight at hand to either side. A tier without one ends the way.
  */
 function walk(shape: WellShape, side: Side, start: number, config: WellConfig, random: () => number): Path {
   const { tiers, rise, stair, ledge } = shape;
@@ -373,25 +397,43 @@ function walk(shape: WellShape, side: Side, start: number, config: WellConfig, r
   const cut = shape.pool - 0.4;
   const fits = (tier: number, j: number) =>
     Math.abs(j) <= lastOf(shape, Math.max(0, tier)) && j * half < cut;
+  /** Every flight of a tier, by the place of its top and the way down from it. */
+  const flightsOf = (tier: number) => {
+    const last = lastOf(shape, tier);
+    return Array.from({ length: last * 2 + 1 }, (_, i) => i - last)
+      .filter((top) => fits(tier, top) && topAt(shape, side, tier, top))
+      .flatMap((top) => [-1, 1].map((way) => ({ top, way })))
+      .filter(({ top, way }) => fits(tier, top + way) && !topAt(shape, side, tier, top + way));
+  };
+  let wet = true;
   let j = Math.round(lastOf(shape, tiers - 1) * start);
-  if (!isTop(tiers - 1, j)) j++;
-  points.push(pointOn(side, j * half, edgeOf(shape, tiers) + 1.2, tiers * rise));
+  if (!topAt(shape, side, tiers - 1, j)) j++;
   for (let tier = tiers - 1; tier >= dry; tier--) {
-    const on = edgeOf(shape, tier) + ledge + stair / 2;
-    const ways = [-1, 1].filter((way) => fits(tier, j + way) && fits(tier - 1, j + way));
-    const way = ways[Math.floor(random() * ways.length)] ?? -Math.sign(j);
-    for (let s = 0; s <= 24; s++) {
-      const u = (j + way * (s / 24)) * half;
-      points.push(pointOn(side, u, on, tier * rise + climb(shape, tier, u)));
+    const all = flightsOf(tier);
+    const inside = all.filter(({ top, way }) => fits(tier - 1, top + way));
+    const ways = inside.length ? inside : all;
+    if (!ways.length) {
+      wet = false;
+      break;
     }
-    j += way;
+    const near = Math.min(...ways.map(({ top }) => Math.abs(top - j)));
+    const close = ways.filter(({ top }) => Math.abs(top - j) === near);
+    const { top, way } = close[Math.floor(random() * close.length)];
+    if (tier === tiers - 1) points.push(pointOn(side, top * half, edgeOf(shape, tiers) + 1.2, tiers * rise));
+    else if (top !== j) points.push(pointOn(side, top * half, edgeOf(shape, tier + 1) + ledge / 2, (tier + 1) * rise));
+    const on = edgeOf(shape, tier) + ledge + stair / 2;
+    for (let s = 0; s <= 24; s++) {
+      const u = (top + way * (s / 24)) * half;
+      points.push(pointOn(side, u, on, tier * rise + climb(shape, side, tier, u)));
+    }
+    j = top + way;
     points.push(pointOn(side, j * half, edgeOf(shape, tier) + ledge / 2, tier * rise));
   }
   const at = [0];
   for (let i = 1; i < points.length; i++) {
     at.push(at[i - 1] + Math.hypot(...points[i].map((v, k) => v - points[i - 1][k])));
   }
-  return { side, points, at, length: at[at.length - 1] };
+  return { side, wet, points, at, length: at[at.length - 1] };
 }
 
 function along(path: Path, s: number): Vec3 {

@@ -8,6 +8,7 @@ import Random from 'canvas-sketch-util/random';
 
 import { cuspPalette } from '../src/colors/cusphanger';
 import { createTarget } from '../src/pixel-engine';
+import { automaton, next } from '../src/sketches/stepwell/automaton';
 import { meshOf, STRIDE } from '../src/sketches/stepwell/mesh';
 import {
   chandBaori,
@@ -30,7 +31,7 @@ for (let tier = 0; tier < shape.tiers; tier++) {
   assert.ok(lastOf(shape, tier) >= 1, `tier ${tier} has no flight`);
   for (let j = -lastOf(shape, tier); j <= lastOf(shape, tier); j++) {
     // a top is level with the terrace above, and a V is one step over the terrace below
-    const height = climb(shape, tier, j * half);
+    const height = climb(shape, '-x', tier, j * half);
     assert.ok(Math.abs(height - (isTop(tier, j) ? shape.rise : shape.rise / shape.steps)) < 1e-9);
     // tiers are staggered: every V stands over a top
     assert.notEqual(isTop(tier, j), isTop(tier + 1, j));
@@ -46,6 +47,37 @@ for (const side of SIDES) {
     // flights stand behind the edge of the lowest terrace and never past the rim
     const [near, far] = [min[out], max[out]].map(Math.abs).sort((a, b) => a - b);
     assert.ok(near >= shape.pool && far <= edgeOf(shape, shape.tiers) + 1e-9);
+  }
+}
+
+// rule 32 is on under 101 and nowhere else
+const cells = [0, 1, 2, 3, 4, 5, 6, 7];
+assert.deepEqual(
+  cells.filter((n) => next(32, (n & 4) > 0, (n & 2) > 0, (n & 1) > 0)),
+  [5],
+);
+// without a flaw it lays the stairs of Chand Baori
+const woven = automaton(shape, { rule: 32, start: 'flawed', density: 0 }, Random.value);
+const turned = isTop(0, 0) !== woven('-x', 0, 0);
+for (const side of SIDES) {
+  for (let tier = 0; tier < shape.tiers; tier++) {
+    for (let j = -lastOf(shape, tier); j <= lastOf(shape, tier); j++) {
+      assert.equal(woven(side, tier, j), isTop(tier, j) !== turned);
+    }
+  }
+}
+// whatever the rule, every tier has a flight, and two walls agree about the corner they share
+for (const rule of [0, 30, 32, 90, 110, 255]) {
+  Random.setSeed('4');
+  const tops = automaton(shape, { rule, start: 'random', density: 0.5 }, Random.value);
+  for (let tier = 0; tier < shape.tiers; tier++) {
+    const last = lastOf(shape, tier);
+    const row = SIDES.flatMap((side) =>
+      Array.from({ length: last * 2 + 1 }, (_, i) => tops(side, tier, i - last)),
+    );
+    assert.ok(new Set(row).size === 2, `rule ${rule}: no way down tier ${tier}`);
+    assert.equal(tops('-x', tier, -last), tops('-y', tier, -last));
+    assert.equal(tops('+x', tier, last), tops('+y', tier, last));
   }
 }
 

@@ -4,11 +4,10 @@ import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { logColors } from '../../colors';
 import { cuspPalette } from '../../colors/cusphanger';
-import { createTarget } from '../../pixel-engine';
 import type { PixelTarget } from '../../pixel-engine';
 import { chandBaori } from './well';
 import type { WellShape } from './well';
-import { createWell, drawWell, rimOf, wellColors } from './well-iso';
+import { createWell, drawWell, frameWell, wellColors } from './well-iso';
 import type { Well, WellColors } from './well-iso';
 
 /**
@@ -144,22 +143,6 @@ function buildScene(): Scene {
     // the engine's own canvas path is sRGB, so the P3 pixels are put up from here instead
     image: context.createImageData(size, size, { colorSpace: 'display-p3' }),
   };
-}
-
-/** A target whose camera fits the whole block, however many tiers it has. */
-function frameWell(shape: WellShape, size: number): PixelTarget {
-  const rim = rimOf(shape);
-  const wide = (rim + shape.pool) * Math.SQRT2;
-  const scale = (size * 0.86) / wide;
-  // the back corner of the rim is the highest point on screen, the front of the base the lowest
-  const top = -rim * Math.SQRT2 * 0.5 - shape.tiers * shape.rise * (Math.sqrt(3) / 2);
-  const bottom = shape.pool * Math.SQRT2 * 0.5 + 2 * (Math.sqrt(3) / 2);
-  return createTarget({
-    width: size,
-    height: size,
-    scale,
-    originY: size / 2 - ((top + bottom) / 2) * scale,
-  });
 }
 
 function drawScene(scene: Scene, playhead: number): void {
