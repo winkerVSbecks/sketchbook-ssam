@@ -1,0 +1,82 @@
+/* The Desk, on the companion's design system (../system). Every rule hangs off a
+   `desk-` class. */
+.desk {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sys-fg) var(--sys-bg);
+  padding: var(--sys-gutter) var(--sys-gutter) 6rem;
+  --sys-sheet-min: 10rem;
+}
+.desk > :not(.desk-spoken) ~ * {
+  margin-top: 4rem;
+}
+.desk p {
+  margin: 0;
+}
+/* Boxes sit on the grid edge; text sits one axis in. */
+.desk-section > .sys-lead,
+.desk-command > p {
+  padding-left: var(--sys-axis);
+}
+
+.desk-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sys-gutter);
+  min-width: 0;
+}
+.desk-section > :is(.sys-button, .sys-link-through) {
+  align-self: flex-start;
+}
+.desk-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4rem var(--sys-gutter);
+}
+
+.desk-command-line {
+  display: flex;
+  align-items: stretch;
+  border: var(--sys-hairline);
+}
+.desk-command-line > .sys-code {
+  flex: 1;
+  min-width: 0;
+  align-content: center;
+  padding: 0.5rem var(--sys-axis);
+  color: inherit;
+  background: none;
+}
+/* As wide as its longest word, so copying does not move the line. */
+.desk-command-line > .sys-button {
+  flex: none;
+  justify-content: center;
+  min-width: 7rem;
+  border-width: 0 0 0 1px;
+}
+.desk-command > p {
+  padding-top: 0.25rem;
+}
+
+.desk-no-thumb {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  font: var(--sys-type-label);
+}
+.desk-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .desk-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
