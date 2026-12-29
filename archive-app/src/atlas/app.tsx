@@ -27,7 +27,7 @@ import {
   type AtlasData,
   type AtlasNode,
   type GroupBy,
-  type Pick,
+  type LedgerPick,
   type TagField,
   type ViewState,
 } from './model.ts';
@@ -97,11 +97,11 @@ const SHORTCUTS: [string[], string][] = [
 ];
 
 const sameView = (a: ViewState, b: ViewState) => viewToHash(a) === viewToHash(b);
-const samePick = (a: Pick, b: Pick) =>
+const samePick = (a: LedgerPick, b: LedgerPick) =>
   viewToHash({ ...DEFAULT_VIEW, pick: a }) === viewToHash({ ...DEFAULT_VIEW, pick: b });
 
 /** Heading, count line and prose for whatever the ledger has picked. */
-function describe(pick: Pick): { title: string; kind: string | null; body: string | null } {
+function describe(pick: LedgerPick): { title: string; kind: string | null; body: string | null } {
   switch (pick.kind) {
     case 'all':
       return { title: 'All sketches', kind: null, body: null };
@@ -226,8 +226,8 @@ function Histogram({
   onPick,
 }: {
   setByMonth: Map<string, number>;
-  pick: Pick;
-  onPick: (p: Pick) => void;
+  pick: LedgerPick;
+  onPick: (p: LedgerPick) => void;
 }) {
   const showSet = pick.kind !== 'all';
   return (
@@ -273,9 +273,9 @@ function Ledger({
   setNodes,
   onPick,
 }: {
-  pick: Pick;
+  pick: LedgerPick;
   setNodes: AtlasNode[];
-  onPick: (p: Pick) => void;
+  onPick: (p: LedgerPick) => void;
 }) {
   const setByMonth = useMemo(() => countByMonth(setNodes), [setNodes]);
   // The current pick, cross-tabulated: how it spreads over clusters and
@@ -290,7 +290,7 @@ function Ledger({
     }
     return { cluster, system };
   }, [pick, setNodes]);
-  const toggle = (p: Pick) => onPick(samePick(pick, p) ? { kind: 'all' } : p);
+  const toggle = (p: LedgerPick) => onPick(samePick(pick, p) ? { kind: 'all' } : p);
   return (
     <nav className="ledger" aria-label="Catalogue">
       <LedgerRow
@@ -414,7 +414,7 @@ function Drawer({
 }: {
   node: AtlasNode;
   onSelect: (id: string) => void;
-  onPick: (p: Pick) => void;
+  onPick: (p: LedgerPick) => void;
   onClose: () => void;
 }) {
   const { copied, copy } = useCopy(node.id);
@@ -691,7 +691,7 @@ export function App() {
   const seriesCount = new Set(shown.flatMap((n) => (n.seriesLabel ? [n.seriesLabel] : []))).size;
 
   const pick = useCallback(
-    (p: Pick) => {
+    (p: LedgerPick) => {
       update({ pick: p, query: '' });
       setRef.current?.scrollTo({ top: 0 });
     },

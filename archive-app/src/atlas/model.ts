@@ -153,7 +153,7 @@ export function hasTag(n: AtlasNode, field: TagField, tag: string): boolean {
  * The one thing chosen in the ledger. Picks replace each other — there is no
  * stacking — so the set on screen always has a single, nameable reason.
  */
-export type Pick =
+export type LedgerPick =
   | { kind: 'all' }
   | { kind: 'cluster'; key: string }
   | { kind: 'system'; key: string }
@@ -173,10 +173,10 @@ const byCreated = (a: AtlasNode, b: AtlasNode) =>
   a.created.localeCompare(b.created) || a.id.localeCompare(b.id);
 
 /** Threads and insights are ordered sequences: their order is the content. */
-export const isSequence = (pick: Pick) => pick.kind === 'thread' || pick.kind === 'insight';
+export const isSequence = (pick: LedgerPick) => pick.kind === 'thread' || pick.kind === 'insight';
 
 /** The sketches a pick stands for, in display order. */
-export function nodesFor(data: AtlasData, pick: Pick): AtlasNode[] {
+export function nodesFor(data: AtlasData, pick: LedgerPick): AtlasNode[] {
   const byId = (ids: string[]) =>
     ids.map((id) => data.nodes.find((n) => n.id === id)).filter((n): n is AtlasNode => !!n);
   switch (pick.kind) {
@@ -275,7 +275,7 @@ export function sharedTags(a: AtlasNode, b: AtlasNode): string[] {
 // ---------- URL state ----------
 
 export type ViewState = {
-  pick: Pick;
+  pick: LedgerPick;
   group: GroupBy;
   plates: boolean;
   sel: string | null;
@@ -293,7 +293,7 @@ export const DEFAULT_VIEW: ViewState = {
 const GROUPS: GroupBy[] = ['cluster', 'series', 'month', 'system'];
 const TAG_FIELDS: TagField[] = ['concepts', 'techniques', 'forms'];
 
-function pickToString(p: Pick): string | null {
+function pickToString(p: LedgerPick): string | null {
   switch (p.kind) {
     case 'all':
       return null;
@@ -308,7 +308,7 @@ function pickToString(p: Pick): string | null {
   }
 }
 
-function pickFromString(s: string | null): Pick {
+function pickFromString(s: string | null): LedgerPick {
   if (!s) return { kind: 'all' };
   const [kind, ...rest] = s.split(':');
   const value = rest.join(':');
