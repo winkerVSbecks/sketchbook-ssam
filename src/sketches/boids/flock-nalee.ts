@@ -50,6 +50,12 @@ export const config = {
   /** The turn a flock takes together. */
   wander: 0.25,
 
+  /** How flocks meet. At 0 they only get out of each other's way. `catching` lets a passing flock's
+   * heading rub off; with `chase`, one flock in every `hunters` goes after its nearest neighbour. */
+  catching: 0,
+  chase: 0,
+  hunters: 3,
+
   /** Turning away from cells that are taken. */
   walls: 0.5,
   /** Preferring a cell with taken cells round it. */
@@ -96,7 +102,7 @@ function createColors(seed: number) {
 }
 
 /** Each flock starts as a loose huddle, facing one way and as far from the others as it can be. */
-function createBirds(cells: number, flocks: number, size: number, seed: number) {
+function createBirds({ cells, flocks, size, seed, hunters }: typeof config) {
   const rng = Random.createRandom(seed);
   const birds = new ArrayBuffer(flocks * size * BIRD_BYTES);
   const f32 = new Float32Array(birds);
@@ -139,6 +145,18 @@ function createBirds(cells: number, flocks: number, size: number, seed: number) 
       }
     }
   }
+
+  // each hunter goes after the nearest flock that does not hunt
+  for (let flock = 0; flock < flocks; flock += hunters) {
+    const [x, y] = middles[flock];
+    const away = (f: number) => Math.hypot(middles[f][0] - x, middles[f][1] - y);
+    const prey = middles.map((_, f) => f).filter((f) => f % hunters !== 0);
+    if (!prey.length) break;
+    const nearest = prey.reduce((a, b) => (away(b) < away(a) ? b : a));
+    for (let n = 0; n < size; n++) {
+      u32[((flock * size + n) * BIRD_BYTES) / 4 + 11] = nearest + 1;
+    }
+  }
   return { birds, lattice, heads };
 }
 
@@ -147,6 +165,8 @@ type Fill = {
   bind: GPUBindGroup;
   grid: number;
   birds: number;
+  chase: number;
+  hunters: number;
   /** How many cells had been claimed by the end of each step. */
   claimed: Uint32Array;
   /** The steps by which the page was half full and nearly full. */
@@ -157,7 +177,7 @@ type Fill = {
 const simKeys = [
   ...['seed', 'cells', 'flocks', 'size', 'directions', 'separation', 'alignment', 'cohesion'],
   ...['turning', 'reach', 'personal', 'wake', 'wakeLength', 'wander', 'walls', 'hug', 'recruit'],
-  ...['settle', 'stub'],
+  ...['settle', 'stub', 'catching', 'chase', 'hunters'],
 ] as (keyof typeof config)[];
 const simKey = () => simKeys.map((k) => config[k]).join();
 
@@ -224,7 +244,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     const grid = c.cells;
     const total = grid * grid;
     const count = c.flocks * c.size;
-    const start = createBirds(grid, c.flocks, c.size, c.seed);
+    const start = createBirds(c);
 
     const birds = buffer(count * BIRD_BYTES);
     const cells = buffer(total * 16);
@@ -246,6 +266,8 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     f32.set([c.separation, c.alignment, c.cohesion, c.turning], 8);
     f32.set([c.wake, c.wakeLength, c.walls, c.hug], 12);
     f32.set([c.wander, c.recruit, c.settle, c.personal], 16);
+    f32.set([c.catching, c.chase], 41);
+    u32.set([c.hunters, c.size], 43);
 
     let lattice = start.lattice;
     let free = total;
@@ -284,7 +306,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     );
     const drawBind = bind(drawPipe, drawUniforms, cells, inkBuffer);
     const [early, late] = [0.45, 0.9].map((share) => claimed.findIndex((n) => n >= total * share));
-    return { cells, bind: drawBind, grid, birds: count, claimed, early, late };
+    return { cells, bind: drawBind, grid, birds: count, chase: c.chase, hunters: c.hunters, claimed, early, late };
   };
 
   let fill = await simulate();
@@ -329,6 +351,8 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     f32.set([...rgba(colors.bg), ...rgba(colors.head)], 28);
     f32.set([(width - side) / 2, (height - side) / 2, fill.early, fill.late], 36);
     f32[40] = config.quiet;
+    f32[42] = fill.chase;
+    u32[43] = fill.hunters;
     device.queue.writeBuffer(drawUniforms, 0, data);
 
     const encoder = device.createCommandEncoder();
@@ -410,6 +434,11 @@ function createPanel(onChange: () => void) {
   flock.addBinding(config, 'wander', { min: 0, max: 0.6, step: 0.01 });
   flock.addBinding(config, 'wake', { min: 0, max: 3, step: 0.01 });
   flock.addBinding(config, 'wakeLength', { label: 'wake length', min: 1, max: 400, step: 1 });
+
+  const meeting = pane.addFolder({ title: 'when flocks meet' });
+  meeting.addBinding(config, 'catching', { label: 'catch headings', min: 0, max: 3, step: 0.01 });
+  meeting.addBinding(config, 'chase', { min: 0, max: 4, step: 0.01 });
+  meeting.addBinding(config, 'hunters', { label: 'one hunts in', min: 2, max: 8, step: 1 });
 
   const nalee = pane.addFolder({ title: 'nalee' });
   nalee.addBinding(config, 'walls', { min: 0, max: 2, step: 0.01 });

@@ -54,6 +54,10 @@ struct U {
   early: f32,
   late: f32,
   quiet: f32,
+  catching: f32,
+  chase: f32,
+  hunters: u32,
+  size: u32,
 };
 
 /** ink: flock + 1, or 0 while the cell is free. back: which way the line came from, 8 for a line's
@@ -65,6 +69,9 @@ const DIRS = array<vec2i, 8>(
   vec2i(-1, 0), vec2i(-1, -1), vec2i(0, -1), vec2i(1, -1),
 );
 const NONE = 0xffffffffu;
+
+/** Every so many flocks, one hunts. */
+fn hunts(flock: u32) -> bool { return u.chase > 0.0 && flock % u.hunters == 0u; }
 `;
 
 const simulation = /* wgsl */ `
@@ -80,7 +87,8 @@ struct Bird {
   line: u32,
   alive: u32,
   flipped: u32,
-  pad: u32,
+  /** The flock this bird hunts, plus one, or 0. */
+  prey: u32,
 };
 
 struct Bid { vel: vec2f, cell: u32, corner: u32, back: u32, flock: u32, kind: u32, ticket: u32 };
@@ -147,12 +155,33 @@ fn swoop(flock: u32) -> f32 {
   return mix(a, b, smoothstep(0.0, 1.0, fract(t))) * 2.0 * u.wander;
 }
 
+/** Where to fly to cut off the nearest bird of the hunted flock. Its own cells are taken, so there
+ * is no catching it from behind: a hunter aims for where it is going. */
+fn ambush(bird: Bird) -> vec2f {
+  if (bird.prey == 0u || !hunts(bird.flock)) { return vec2f(0.0); }
+  let here = vec2f(place(bird.cell));
+  var near = 1e9;
+  var wish = vec2f(0.0);
+  for (var k = 0u; k < u.size; k++) {
+    let other = birds[(bird.prey - 1u) * u.size + k];
+    if (other.alive == 0u || other.flock != bird.prey - 1u) { continue; }
+    let to = vec2f(place(other.cell)) - here;
+    let d = length(to);
+    if (d < near) {
+      near = d;
+      wish = to + other.vel * d * 0.6;
+    }
+  }
+  return wish;
+}
+
 fn flocking(bird: Bird) -> vec2f {
   let here = place(bird.cell);
   var apart = vec2f(0.0);
   var along = vec2f(0.0);
   var middle = vec2f(0.0);
   var crowd = vec2f(0.0);
+  var flee = vec2f(0.0);
   let r2 = u.reach * u.reach;
   for (var y = -u.reach; y <= u.reach; y++) {
     for (var x = -u.reach; x <= u.reach; x++) {
@@ -175,12 +204,18 @@ fn flocking(bird: Bird) -> vec2f {
         if (u32(head.z) == bird.flock + 1u) {
           along += head.xy;
           middle += v;
+        } else {
+          // a passing flock's heading rubs off
+          along += head.xy * u.catching;
+          if (hunts(u32(head.z) - 1u) && !hunts(bird.flock)) { flee -= v / (d * d); }
         }
-      } else if (cell.ink == bird.flock + 1u && cell.back < 8u) {
-        // the line a flockmate left is still a flockmate, fading as it ages
+      } else if (cell.back < 8u) {
+        // the line a flockmate left is still a flockmate, fading as it ages; another flock's line
+        // counts only as far as headings are catching
+        let kin = select(u.catching, 1.0, cell.ink == bird.flock + 1u);
         var way = -normalize(vec2f(DIRS[cell.back]));
         way *= sign(dot(way, bird.vel) + 1e-4);
-        along += way * u.wake / d * exp(-f32(u.step - cell.born) / u.wakeLength);
+        along += way * kin * u.wake / d * exp(-f32(u.step - cell.born) / u.wakeLength);
       }
     }
   }
@@ -188,7 +223,9 @@ fn flocking(bird: Bird) -> vec2f {
     + bend(apart, bird.vel) * u.separation
     + bend(along, bird.vel) * u.alignment
     + bend(middle, bird.vel) * u.cohesion
-    + bend(crowd, bird.vel) * u.walls;
+    + bend(crowd, bird.vel) * u.walls
+    + bend(ambush(bird), bird.vel) * u.chase
+    + bend(flee, bird.vel) * u.chase;
   let a = swoop(bird.flock);
   vel = vec2f(vel.x * cos(a) - vel.y * sin(a), vel.x * sin(a) + vel.y * cos(a));
   return safe(vel, bird.vel);
@@ -317,6 +354,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       heads[bird.cell] = vec4f(0.0);
       bird.length += 1u;
     } else {
+      // a bird that settles with another flock gives up the hunt
+      if (bird.flock != bid.flock) { bird.prey = 0u; }
       bird.flock = bid.flock;
       bird.tail = bid.cell;
       bird.tailVel = -bid.vel;
@@ -354,6 +393,14 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }
 
+/** Hunting flocks share the first ink, so a chase can be told from two flocks passing. */
+fn inkOf(flock: u32) -> u32 {
+  let n = u32(u.inkCount);
+  if (u.chase <= 0.0 || n < 2u) { return flock % n; }
+  if (hunts(flock)) { return 0u; }
+  return 1u + flock % (n - 1u);
+}
+
 @fragment
 fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   // one cell is one unit, with its centre on the half
@@ -388,7 +435,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       // the bird itself is the bright end of its line
       let fresh = exp(-max(grown - 1.0, 0.0) / max(u.glow, 1e-3)) * step(1e-3, u.glow);
       let late = smoothstep(u.early, max(u.late, u.early + 1.0), f32(cell.line));
-      let ink = mix(inks[(cell.ink - 1u) % u32(u.inkCount)].rgb, u.bg.rgb, late * u.quiet);
+      let ink = mix(inks[inkOf(cell.ink - 1u)].rgb, u.bg.rgb, late * u.quiet);
       color = mix(color, mix(ink, u.head.rgb, fresh), cover);
     }
   }
