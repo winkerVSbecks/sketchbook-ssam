@@ -8,6 +8,7 @@ import { usePlaceKeys, type Shortcut } from '../app/keys.ts';
 import { useCopy } from '../atlas/drawer.tsx';
 import { runCommand, thumbUrl } from '../atlas/model.ts';
 import { useRunner, type Runner } from '../atlas/runner.ts';
+import { AddToGallery } from '../galleries/add-to-gallery.tsx';
 import type { Plate, Render, SeriesSummary } from '../data/work.ts';
 import {
   Button,
@@ -97,6 +98,7 @@ function Header({ series, kept, latest, runner, clipboard }: HeaderProps) {
               >
                 {runner.busy === 'starting' ? 'Starting' : 'Play'}
               </Button>
+              <AddToGallery path={latest.id} />
               {runner.server && (
                 <Button disabled={runner.busy !== null} onClick={() => void runner.stop()}>
                   Stop the sketch server
