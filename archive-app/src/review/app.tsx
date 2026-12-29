@@ -13,7 +13,23 @@
  * `/renders?pilot=<t>` shows the stored pilot answers instead, labelled client-side at threshold `t`
  * (marked `pilot · ≥ t` in the header); sketches.json is never read.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { seriesId } from '../data/work.ts';
+import {
+  Button,
+  Code,
+  EmptyState,
+  formatCount,
+  Frame,
+  KeyHint,
+  List,
+  Mark,
+  Numeral,
+  Placard,
+  Table,
+  TextLink,
+  type Column,
+} from '../system/index.ts';
 import type { AttributionFile, FileAttribution } from './attribution.ts';
 import {
   buildLedger,
@@ -33,6 +49,7 @@ import {
 
 const fileUrl = (name: string) => `/output/${encodeURIComponent(name)}`;
 const thumbUrl = (name: string) => `/thumbs/${encodeURIComponent(name)}`;
+const seriesUrl = (key: string) => `/series/${encodeURIComponent(seriesId(key))}`;
 
 const PRELOAD_OFFSETS = [1, -1, 2, -2, 3, -3];
 const PRELOAD_CACHE_MAX = 16;
@@ -89,12 +106,15 @@ const stampDate = (ts: number) => {
   const d = new Date(ts);
   return `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
 };
-const formatCount = (n: number) => n.toLocaleString('en-US');
 
 const SORT_LABEL: Record<LedgerSort, string> = { recent: 'most recent', count: 'count' };
 
-/** [keys, action] rows for the `?` overlay. */
-const SHORTCUTS: [string[], string][] = [
+const PILOT_COMMAND = 'npm run tag:output -- --pilot 300';
+
+type Shortcut = [keys: string[], action: string];
+
+/** Rows for the `?` overlay. The keys of a row are alternatives. */
+const SHORTCUTS: Shortcut[] = [
   [['→', 'j'], 'next export'],
   [['←', 'k'], 'previous export'],
   [[']', '⇧→'], 'next day'],
@@ -112,6 +132,15 @@ const SHORTCUTS: [string[], string][] = [
   [['c'], 'copy file path'],
   [['o'], 'reveal in Finder'],
   [['?'], 'shortcuts'],
+];
+
+const SHORTCUT_COLUMNS: Column<Shortcut>[] = [
+  {
+    key: 'keys',
+    label: 'Key',
+    render: ([keys]) => keys.map((k) => <KeyHint key={k} keys={[k]} />),
+  },
+  { key: 'action', label: 'Does', render: ([, action]) => action },
 ];
 
 function StarIcon({ filled }: { filled: boolean }) {
@@ -132,19 +161,21 @@ function StarIcon({ filled }: { filled: boolean }) {
   );
 }
 
-/** Filename rendered in its voices: prefix and hash in Pencil, stamp in Ink. */
-function FileName({ item }: { item: Item }) {
-  const dot = item.name.lastIndexOf('.');
-  const base = dot === -1 ? item.name : item.name.slice(0, dot);
-  const ext = dot === -1 ? '' : item.name.slice(dot);
-  let rest = item.prefix ? base.slice(item.prefix.length).replace(/^[-\s]+/, '') : base;
-  if (item.hash) rest = rest.slice(0, -(item.hash.length + 1));
+function PlayIcon() {
   return (
-    <span className="fname" title={item.name}>
-      {item.prefix && <span className="quiet">{item.prefix} · </span>}
+    <svg viewBox="0 0 8 8" width="8" height="8" fill="currentColor" aria-hidden="true">
+      <polygon points="1 0 8 4 1 8" />
+    </svg>
+  );
+}
+
+/** The filename, with a sketch prefix set apart from the stamp. */
+function FileName({ item }: { item: Item }) {
+  const rest = item.prefix ? item.name.slice(item.prefix.length).replace(/^[-\s]+/, '') : item.name;
+  return (
+    <span className="lt-name" title={item.name}>
+      {item.prefix && `${item.prefix} · `}
       {rest}
-      {item.hash && <span className="quiet">-{item.hash}</span>}
-      {ext}
     </span>
   );
 }
@@ -158,23 +189,15 @@ function Help({ open, onClose }: { open: boolean; onClose: () => void }) {
     else if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} className="help" onClose={onClose} aria-label="Keyboard shortcuts">
-      <table>
-        <tbody>
-          {SHORTCUTS.map(([keys, action]) => (
-            <tr key={action}>
-              <th scope="row">
-                {keys.map((k, i) => (
-                  <kbd key={k} className={i > 0 ? 'kbd-alt' : undefined}>
-                    {k}
-                  </kbd>
-                ))}
-              </th>
-              <td>{action}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <dialog
+      ref={ref}
+      className="lt-help sys-on-paper"
+      onClose={onClose}
+      aria-label="Keyboard shortcuts"
+    >
+      <Frame title="Keys">
+        <Table columns={SHORTCUT_COLUMNS} rows={SHORTCUTS} rowKey={([, action]) => action} />
+      </Frame>
     </dialog>
   );
 }
@@ -193,12 +216,9 @@ function Loupe({
   onStep: (delta: number) => void;
 }) {
   return (
-    <div className="loupe">
+    <div className="lt-loupe">
       {broken ? (
-        <div className="loupe-broken">
-          <span>{item.name}</span>
-          <span className="quiet">file could not be loaded</span>
-        </div>
+        <EmptyState title={item.name}>This file could not be loaded.</EmptyState>
       ) : item.kind === 'video' ? (
         <video
           key={item.name}
@@ -225,14 +245,14 @@ function Loupe({
       )}
       <button
         type="button"
-        className="step-zone step-prev"
+        className="lt-step lt-step-prev"
         aria-label="Previous export"
         tabIndex={-1}
         onClick={() => onStep(-1)}
       />
       <button
         type="button"
-        className="step-zone step-next"
+        className="lt-step lt-step-next"
         aria-label="Next export"
         tabIndex={-1}
         onClick={() => onStep(1)}
@@ -263,7 +283,7 @@ function SheetCell({
     <button
       ref={ref}
       type="button"
-      className={`cell${selected ? ' is-selected' : ''}`}
+      className="lt-cell"
       aria-label={item.name}
       aria-current={selected || undefined}
       tabIndex={-1}
@@ -280,8 +300,21 @@ function SheetCell({
           if (attempt < 2) setTimeout(() => setAttempt(attempt + 1), 5000);
         }}
       />
-      {item.kind === 'video' && <span className="play-mark" aria-hidden="true" />}
-      {kept && <span className="kept-dot" aria-hidden="true" />}
+      {selected && (
+        <span className="lt-sign lt-sign-current">
+          <Mark on />
+        </span>
+      )}
+      {kept && (
+        <span className="lt-sign lt-sign-kept">
+          <StarIcon filled />
+        </span>
+      )}
+      {item.kind === 'video' && (
+        <span className="lt-sign lt-sign-video">
+          <PlayIcon />
+        </span>
+      )}
     </button>
   );
 }
@@ -302,9 +335,9 @@ function Sheet({
   onOpen: (name: string) => void;
 }) {
   return (
-    <div className="sheet">
+    <div className="lt-sheet">
       <div
-        className="sheet-grid"
+        className="lt-sheet-grid"
         ref={gridRef}
         role="listbox"
         aria-label={`Contact sheet · ${day.label}`}
@@ -324,6 +357,7 @@ function Sheet({
   );
 }
 
+/** A row opens its group in the contact sheet; the label on it opens the series page. */
 function LedgerEntry({
   row,
   selected,
@@ -333,42 +367,61 @@ function LedgerEntry({
   selected: boolean;
   onOpen: () => void;
 }) {
-  const ref = useRef<HTMLButtonElement>(null);
+  const ref = useRef<HTMLLIElement>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (selected) ref.current?.scrollIntoView({ block: 'nearest' });
+    if (!selected) return;
+    ref.current?.scrollIntoView({ block: 'nearest' });
+    // Only the current row's link is a tab stop. When the row moves while a link has focus, focus
+    // goes along, so Enter never follows the link of a row left behind.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLAnchorElement && focused.closest('.lt-ledger')) {
+      const link = ref.current?.querySelector('a');
+      if (link) link.focus({ preventScroll: true });
+      else focused.blur();
+    }
   }, [selected]);
   const sub = [row.path, row.deleted ? 'deleted' : null].filter(Boolean).join(' · ');
   return (
-    <button
-      ref={ref}
-      type="button"
-      className={`ledger-row${selected ? ' is-selected' : ''}${row.key === UNLABELLED ? ' is-unlabelled' : ''}`}
-      aria-current={selected || undefined}
-      tabIndex={-1}
-      onClick={onOpen}
-    >
-      <img
-        src={`${thumbUrl(row.image.name)}${attempt > 0 ? `?retry=${attempt}` : ''}`}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        onError={() => {
-          // The cache may still be building; try again shortly, twice.
-          if (attempt < 2) setTimeout(() => setAttempt(attempt + 1), 5000);
-        }}
-      />
-      <span className="ledger-name">
-        <span className="ledger-label">{row.label}</span>
-        {sub && <span className="ledger-path">{sub}</span>}
+    <li ref={ref} className="lt-entry" aria-current={selected || undefined}>
+      <Mark on={selected} />
+      <button
+        type="button"
+        className="lt-entry-open"
+        aria-label={`Open ${row.label} in the contact sheet`}
+        tabIndex={-1}
+        onClick={onOpen}
+      >
+        <img
+          src={`${thumbUrl(row.image.name)}${attempt > 0 ? `?retry=${attempt}` : ''}`}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => {
+            // The cache may still be building; try again shortly, twice.
+            if (attempt < 2) setTimeout(() => setAttempt(attempt + 1), 5000);
+          }}
+        />
+      </button>
+      <span className="lt-entry-text">
+        <span className="lt-entry-name">
+          {row.key === UNLABELLED ? (
+            row.label
+          ) : (
+            <TextLink href={seriesUrl(row.key)} tabIndex={selected ? 0 : -1}>
+              {row.label}
+            </TextLink>
+          )}
+        </span>
+        {sub && <span>{sub}</span>}
       </span>
-      <span className="ledger-count">{formatCount(row.count)}</span>
-      <span className="ledger-dates">
+      <span className="sys-row-meta lt-entry-count">{formatCount(row.count)}</span>
+      <span className="sys-row-meta lt-entry-dates">
         {row.first !== null && row.last !== null
           ? `${stampDate(row.first)} → ${stampDate(row.last)}`
           : ''}
       </span>
-    </button>
+    </li>
   );
 }
 
@@ -385,12 +438,9 @@ function Ledger({
   onOpen: (key: string) => void;
 }) {
   return (
-    <div className="ledger">
-      <div
-        className="ledger-list"
-        role="listbox"
-        aria-label={`Series · sorted by ${SORT_LABEL[sort]}`}
-      >
+    <div className="lt-ledger">
+      <Numeral value={rows.filter((r) => r.key !== UNLABELLED).length} label="Series" />
+      <List label={`Series · sorted by ${SORT_LABEL[sort]}`}>
         {rows.map((row) => (
           <LedgerEntry
             key={row.key}
@@ -399,9 +449,14 @@ function Ledger({
             onOpen={() => onOpen(row.key)}
           />
         ))}
-      </div>
+      </List>
     </div>
   );
+}
+
+/** A message in place of the work. */
+function Note({ children }: { children: ReactNode }) {
+  return <div className="sys lt-note">{children}</div>;
 }
 
 export function LightTable() {
@@ -721,6 +776,8 @@ export function LightTable() {
 
   const onKey = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Enter on a focused link follows it.
+    if (e.key === 'Enter' && e.target instanceof HTMLAnchorElement) return;
     if (helpOpen) {
       // The native dialog closes itself on Escape; `?` toggles too.
       if (e.key === '?') setHelpOpen(false);
@@ -886,17 +943,21 @@ export function LightTable() {
 
   if (loadError) {
     return (
-      <p className="empty">
-        Couldn’t read <code>output/</code> — is the review server running? ({loadError})
-      </p>
+      <Note>
+        <EmptyState title="Couldn’t read output/">
+          Is the companion still running? ({loadError})
+        </EmptyState>
+      </Note>
     );
   }
-  if (!full) return <p className="empty">Reading output/ …</p>;
+  if (!full) return <Note>Reading output/ …</Note>;
   if (full.items.length === 0) {
     return (
-      <p className="empty">
-        Nothing in <code>output/</code> yet — exports land here when you save from a sketch.
-      </p>
+      <Note>
+        <EmptyState title="Nothing in output/ yet">
+          Exports land here when you save from a sketch.
+        </EmptyState>
+      </Note>
     );
   }
 
@@ -905,56 +966,56 @@ export function LightTable() {
   const thumbsBuilding = progress && progress.total > 0 && progress.done < progress.total;
   // Ledger and the missing-labels note replace the per-file chrome.
   const listView = showLedger || sketchMissing;
-  const seriesCount = ledgerRows.filter((r) => r.key !== UNLABELLED).length;
+  const seriesLink = sketchView && day && day.key !== UNLABELLED;
   const unlabelledCount = ledgerRows.find((r) => r.key === UNLABELLED)?.count ?? 0;
 
   return (
-    <div className="app">
-      <header className="bar">
-        <div className="bar-day" aria-label={sketchView ? 'Series' : 'Day'}>
+    <div className="sys lt">
+      <header className="lt-bar">
+        <div className="lt-group" aria-label={sketchView ? 'Series' : 'Day'}>
           {listView ? (
-            'by series'
+            <span className="sys-label">by series</span>
           ) : day && !keepersEmpty ? (
             <>
-              {day.label}
-              <span className="quiet">
-                {' '}
-                · {idxInDay + 1}/{day.items.length}
+              {seriesLink ? (
+                <TextLink className="lt-name" href={seriesUrl(day.key)}>
+                  {day.label}
+                </TextLink>
+              ) : (
+                <span className="sys-label">{day.label}</span>
+              )}
+              <span className="sys-label">
+                {idxInDay + 1}/{day.items.length}
               </span>
             </>
           ) : (
-            'keepers'
+            <span className="sys-label">keepers</span>
           )}
         </div>
-        <div className="bar-file">
+        <div className="lt-file">
           {showLedger && !keepersEmpty && (
-            <span>
-              {formatCount(seriesCount)} series
-              <span className="quiet"> · sort: {SORT_LABEL[sort]}</span>
-            </span>
+            <span className="sys-label">sort: {SORT_LABEL[sort]}</span>
           )}
           {current && !keepersEmpty && !listView && (
             <>
-              <button
-                type="button"
-                className="star"
+              <Button
+                className="lt-star"
                 aria-pressed={keepers.has(current.name)}
                 aria-label={keepers.has(current.name) ? 'Un-star (s)' : 'Star as keeper (s)'}
                 onClick={() => toggleKeeper(current.name)}
               >
                 <StarIcon filled={keepers.has(current.name)} />
-              </button>
+              </Button>
               <FileName item={current} />
-              {current.ext !== 'png' && <span className="badge">{current.ext}</span>}
             </>
           )}
-          <span className="flash" role="status">
+          <span className="sys-label lt-flash" role="status">
             {flash}
           </span>
         </div>
-        <div className="bar-meta">
+        <div className="lt-meta sys-label">
           {thumbsBuilding && (
-            <span className="quiet">
+            <span>
               building thumbnails · {progress.done}/{progress.total}
             </span>
           )}
@@ -966,23 +1027,16 @@ export function LightTable() {
           )}
           {keepersOnly && <span>keepers · {kept?.items.length ?? 0}</span>}
           {pilotThreshold !== null && (
-            <span className="quiet" title="Pilot answers, not the real labels">
-              pilot · ≥ {pilotThreshold}
-            </span>
+            <span title="Pilot answers, not the real labels">pilot · ≥ {pilotThreshold}</span>
           )}
-          <button
-            type="button"
-            className="help-button"
-            aria-label="Keyboard shortcuts (?)"
-            onClick={() => setHelpOpen(true)}
-          >
+          <Button aria-label="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)}>
             ?
-          </button>
+          </Button>
         </div>
       </header>
 
       <div
-        className="scrubber"
+        className="lt-scrubber"
         aria-hidden="true"
         onClick={(e) => {
           if (!day || listView) return;
@@ -997,31 +1051,27 @@ export function LightTable() {
       >
         {day && day.items.length > 0 && !listView && (
           <span
-            className="scrubber-mark"
+            className="lt-scrubber-mark"
             style={{ left: `${((idxInDay + 0.5) / day.items.length) * 100}%` }}
           />
         )}
       </div>
 
-      <main className="stage">
+      <main className="lt-stage">
         {keepersEmpty ? (
-          <p className="empty">
-            No keepers yet — press <code>s</code> on anything worth keeping. <code>S</code> returns
-            to everything.
-          </p>
+          <Note>
+            <EmptyState title="No keepers yet">
+              Press <KeyHint keys={['s']} /> on anything worth keeping. <KeyHint keys={['S']} />{' '}
+              returns to everything.
+            </EmptyState>
+          </Note>
         ) : sketchMissing ? (
-          <p className="empty">
-            {pilotThreshold === null ? (
-              <>
-                No sketch labels yet — run <code>npm run tag:output</code>.
-              </>
-            ) : (
-              <>
-                No pilot yet — run <code>npm run tag:output -- --pilot 300</code>.
-              </>
-            )}{' '}
-            <code>v</code> returns to days.
-          </p>
+          <Note>
+            <EmptyState title={pilotThreshold === null ? 'No sketch labels yet' : 'No pilot yet'}>
+              Run <Code>{pilotThreshold === null ? 'npm run tag:output' : PILOT_COMMAND}</Code>
+              . <KeyHint keys={['v']} /> returns to days.
+            </EmptyState>
+          </Note>
         ) : showLedger ? (
           <Ledger rows={ledgerRows} sort={sort} selectedKey={day?.key ?? null} onOpen={openGroup} />
         ) : sheetOpen && day && current ? (
@@ -1058,13 +1108,11 @@ type PilotCandidate = { id: string; path: string; ref: string | null };
 type PilotFile = { name: string; candidates: PilotCandidate[] };
 type PilotState = { files: PilotFile[]; truth: Record<string, string | null> };
 
-const PILOT_NONE_NOTE = 'No pilot yet — run `npm run tag:output -- --pilot 300`.';
-
 /** An image with a placeholder when it will not load. */
 function PilotImage({ src, alt, size }: { src: string; alt: string; size: number }) {
   const [failed, setFailed] = useState(false);
   return failed ? (
-    <span className="pilot-missing" style={{ width: size, height: size }}>
+    <span className="lt-missing" style={{ width: size, height: size }}>
       no image
     </span>
   ) : (
@@ -1108,59 +1156,78 @@ export function PilotSheet() {
     );
   };
 
-  if (state === null) return <div className="pilot empty">{error ?? 'Loading…'}</div>;
-  if (state === 'missing') return <div className="pilot empty">{PILOT_NONE_NOTE}</div>;
+  if (state === null) {
+    return (
+      <Note>{error ? <EmptyState title="No pilot to show">{error}</EmptyState> : 'Loading…'}</Note>
+    );
+  }
+  if (state === 'missing') {
+    return (
+      <Note>
+        <EmptyState title="No pilot yet">
+          Run <Code>{PILOT_COMMAND}</Code>.
+        </EmptyState>
+      </Note>
+    );
+  }
 
   const { files, truth } = state;
   const done = files.filter((f) => f.name in truth).length;
   return (
-    <div className="pilot">
-      <header className="pilot-bar">
-        <span className="pilot-title">Pilot — which sketch made this?</span>
-        <span className="pilot-progress">
+    <div className="sys lt-pilot">
+      <header className="lt-pilot-bar">
+        <Placard as="h1">Pilot</Placard>
+        <span>Which sketch made this?</span>
+        <span className="sys-label">
           {done}/{files.length} labelled
         </span>
-        {error ? <span className="pilot-error">{error}</span> : null}
+        {error ? <span role="alert">{error}</span> : null}
       </header>
       {files.map((file) => {
         const picked = file.name in truth ? truth[file.name] : undefined;
         const item = parseName(file.name);
         return (
-          <section key={file.name} className="pilot-file">
-            <div className="pilot-output">
+          <section key={file.name} className="lt-pilot-file">
+            <div className="lt-pilot-output">
               <PilotImage
                 src={item.kind === 'video' ? thumbUrl(file.name) : fileUrl(file.name)}
                 alt={file.name}
                 size={320}
               />
-              <span className="fname">{file.name}</span>
+              <span className="lt-name">{file.name}</span>
             </div>
-            <div className="pilot-choices">
+            <div className="lt-pilot-choices">
               {file.candidates.map((c) => (
                 <button
                   key={c.id}
                   type="button"
-                  className={`pilot-choice${picked === c.id ? ' is-picked' : ''}`}
+                  className="lt-choice sys-invert"
                   aria-pressed={picked === c.id}
                   onClick={() => choose(file.name, c.id)}
                 >
                   {c.ref ? (
                     <PilotImage src={c.ref} alt={c.id} size={160} />
                   ) : (
-                    <span className="pilot-missing" style={{ width: 160, height: 160 }}>
+                    <span className="lt-missing" style={{ width: 160, height: 160 }}>
                       no reference
                     </span>
                   )}
-                  <span className="pilot-path">{c.path}</span>
+                  <span className="lt-choice-label">
+                    <Mark on={picked === c.id} />
+                    <span>{c.path}</span>
+                  </span>
                 </button>
               ))}
               <button
                 type="button"
-                className={`pilot-none${picked === null ? ' is-picked' : ''}`}
+                className="lt-choice sys-invert"
                 aria-pressed={picked === null}
                 onClick={() => choose(file.name, null)}
               >
-                none of these / can't tell
+                <span className="lt-choice-label">
+                  <Mark on={picked === null} />
+                  <span>none of these / can’t tell</span>
+                </span>
               </button>
             </div>
           </section>
