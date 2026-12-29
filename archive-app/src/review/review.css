@@ -22,7 +22,8 @@
 .lt-bar {
   flex: none;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  /* The sides never give way, so the middle cannot cover the counts; it shortens instead. */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
   gap: 0.25rem 2rem;
   padding: 0.5rem var(--sys-gutter);
@@ -48,6 +49,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A long series name shortens before it can push the middle aside. */
+.lt-group > .lt-name {
+  max-width: 24vw;
+}
+.lt-flash {
+  flex: none;
 }
 .lt-flash:empty {
   display: none;
@@ -370,6 +378,19 @@
 
 /* ---------- narrow viewports ---------- */
 
+/* Under 1100px the file, or what is selected, has a line of its own. It is there with or
+   without a selection, so the sheet does not move when one starts. */
+@media (max-width: 68.6875rem) {
+  .lt-bar {
+    grid-template-columns: 1fr auto;
+  }
+  .lt-file {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
 @media (max-width: 720px) {
   .lt-bar {
     /* Untracked, the day and its place in the stream fit on one line. */
@@ -382,6 +403,9 @@
   .lt-meta {
     flex-wrap: wrap;
     gap: 0.25rem 0.75rem;
+  }
+  .lt-group > .lt-name {
+    max-width: none;
   }
   .lt-file {
     order: 1;

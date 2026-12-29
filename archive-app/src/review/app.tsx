@@ -954,10 +954,13 @@ export function LightTable() {
                 <StarIcon filled={!starsNext} />
                 {starsNext ? 'Star' : 'Un-star'} {formatCount(selected.size)}
               </Button>
-              <span className="sys-label">
-                {formatCount(selected.size)} selected ·{' '}
-                {formatCount([...selected].filter((n) => keepers.has(n)).length)} starred
-              </span>
+              {/* A message takes the summary's place: the bar has no room for both. */}
+              {!flash && (
+                <span className="sys-label lt-name">
+                  {formatCount(selected.size)} selected ·{' '}
+                  {formatCount([...selected].filter((n) => keepers.has(n)).length)} starred
+                </span>
+              )}
             </>
           ) : current && !keepersEmpty && !listView ? (
             <>
