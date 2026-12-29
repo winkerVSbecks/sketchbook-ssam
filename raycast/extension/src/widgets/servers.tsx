@@ -25,11 +25,12 @@ import {
 
 const POLL_MS = 2000;
 
-const STATUS: Record<ServiceState, { icon: Icon; color: Color; label: (s: Service) => string }> = {
-  off: { icon: Icon.Circle, color: Color.SecondaryText, label: () => 'off' },
-  starting: { icon: Icon.CircleProgress50, color: Color.Yellow, label: () => 'starting' },
-  running: { icon: Icon.CircleFilled, color: Color.Green, label: (s) => `:${s.port}` },
-  external: { icon: Icon.CircleFilled, color: Color.Green, label: (s) => `:${s.port}` },
+/** `hint` says what a click on the row does. */
+const STATUS: Record<ServiceState, { icon: Icon; color: Color; hint: string; hintIcon?: Icon }> = {
+  off: { icon: Icon.Circle, color: Color.SecondaryText, hint: 'Start', hintIcon: Icon.Play },
+  starting: { icon: Icon.CircleProgress50, color: Color.Yellow, hint: 'Starting' },
+  running: { icon: Icon.CircleFilled, color: Color.Green, hint: 'Open', hintIcon: Icon.Globe },
+  external: { icon: Icon.CircleFilled, color: Color.Green, hint: 'Open', hintIcon: Icon.Globe },
 };
 
 export default function Servers() {
@@ -75,17 +76,17 @@ export default function Servers() {
     );
   }
 
-  const power = async (service: Service, to: 'on' | 'off', openWhenReady = false) => {
+  const power = async (service: Service, to: 'on' | 'off') => {
     const toast = await showToast({
       style: Toast.Style.Animated,
       title: `${to === 'on' ? 'Starting' : 'Stopping'} ${service.title}`,
     });
     try {
-      const ran = await setPower(repo, service, to, { openWhenReady });
+      const ran = await setPower(repo, service, to);
       toast.style = Toast.Style.Success;
       if (!ran) toast.title = `${service.title} had already changed`;
       else if (to === 'off') toast.title = `Stopped ${service.title}`;
-      else toast.title = `Started ${service.title}${openWhenReady ? ', opens when ready' : ''}`;
+      else toast.title = `Started ${service.title}, opens when ready`;
     } finally {
       await refresh();
     }
@@ -94,7 +95,7 @@ export default function Servers() {
   const visit = async (service: Service) => {
     // The row can be a poll behind, so decide on the state as it is now.
     const state = await readState(repo, service);
-    if (state === 'off') return power(service, 'on', true);
+    if (state === 'off') return power(service, 'on');
     if (state === 'starting') {
       await showToast({
         title: `${service.title} is still starting`,
@@ -105,56 +106,54 @@ export default function Servers() {
     await open(serviceUrl(service));
   };
 
-  const rows = SERVICES.map((service, i) => ({ service, state: states?.[i] ?? 'off' }));
+  const rows = states ? SERVICES.map((service, i) => ({ service, state: states[i] })) : [];
 
+  const visitAction = ({ service, state }: (typeof rows)[number]) => (
+    <Action
+      key={service.name}
+      title={`${state === 'off' ? 'Start' : 'Open'} ${service.title}`}
+      icon={state === 'off' ? Icon.Play : Icon.Globe}
+      onAction={() => visit(service)}
+    />
+  );
+
+  // A row has one click, so Stop lives in the card's action panel. The first action
+  // here is what Enter runs, so Stop must never lead.
   return (
-    <Widget.List isLoading={!states} layout={Widget.List.Layout.Rows}>
-      {states &&
-        rows.map(({ service, state }) => (
-          <Widget.List.Item
-            key={`${service.name}-open`}
-            id={`${service.name}-open`}
-            title={service.title}
-            icon={{ source: STATUS[state].icon, tintColor: STATUS[state].color }}
-            accessories={[{ text: STATUS[state].label(service) }]}
-            actions={
-              <ActionPanel>
+    <Widget.List
+      isLoading={!states}
+      layout={Widget.List.Layout.Rows}
+      actions={
+        <ActionPanel>
+          <ActionPanel.Section>{rows.map(visitAction)}</ActionPanel.Section>
+          <ActionPanel.Section>
+            {rows
+              .filter(({ state }) => state === 'running' || state === 'starting')
+              .map(({ service }) => (
                 <Action
-                  title={
-                    state === 'off' ? `Start and Open ${service.title}` : `Open ${service.title}`
-                  }
-                  icon={Icon.Globe}
-                  onAction={() => visit(service)}
+                  key={service.name}
+                  title={`Stop ${service.title}`}
+                  icon={Icon.Stop}
+                  onAction={() => power(service, 'off')}
                 />
-              </ActionPanel>
-            }
+              ))}
+          </ActionPanel.Section>
+        </ActionPanel>
+      }
+    >
+      {rows.map((row) => {
+        const { icon, color, hint, hintIcon } = STATUS[row.state];
+        return (
+          <Widget.List.Item
+            key={row.service.name}
+            id={row.service.name}
+            title={row.service.title}
+            icon={{ source: icon, tintColor: color }}
+            accessories={[{ text: hint, icon: hintIcon }]}
+            actions={<ActionPanel>{visitAction(row)}</ActionPanel>}
           />
-        ))}
-      {states &&
-        rows.map(({ service, state }) => {
-          const id = `${service.name}-power`;
-          if (state === 'external') {
-            return (
-              <Widget.List.Item key={id} id={id} title="Running in terminal" icon={Icon.Terminal} />
-            );
-          }
-          const to = state === 'off' ? 'on' : 'off';
-          const title = `${to === 'on' ? 'Start' : 'Stop'} ${service.title}`;
-          const icon = to === 'on' ? Icon.Play : Icon.Stop;
-          return (
-            <Widget.List.Item
-              key={id}
-              id={id}
-              title={title}
-              icon={icon}
-              actions={
-                <ActionPanel>
-                  <Action title={title} icon={icon} onAction={() => power(service, to)} />
-                </ActionPanel>
-              }
-            />
-          );
-        })}
+        );
+      })}
     </Widget.List>
   );
 }

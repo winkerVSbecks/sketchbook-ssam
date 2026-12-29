@@ -77,7 +77,6 @@ export async function setPower(
   repo: string,
   service: Service,
   power: 'on' | 'off',
-  { openWhenReady = false } = {},
 ): Promise<boolean> {
   if (inFlight.has(service.name)) return false;
   inFlight.add(service.name);
@@ -88,8 +87,7 @@ export async function setPower(
 
     // The servers open the browser themselves once ready, unless BROWSER=none.
     const env = { ...process.env };
-    if (openWhenReady) delete env.BROWSER;
-    else env.BROWSER = 'none';
+    delete env.BROWSER;
     await run(join(repo, 'raycast', service.script), [], { env });
     return true;
   } finally {

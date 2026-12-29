@@ -78,16 +78,10 @@ async function main() {
     assert.deepEqual(clicks, [true, false]);
     assert.equal(await readState(repo, service), 'starting');
     await waitFor('running');
-    assert.equal(readFileSync(join(repo, 'browser'), 'utf8'), 'none');
+    assert.equal(readFileSync(join(repo, 'browser'), 'utf8'), 'unset');
     assert.equal(await setPower(repo, service, 'on'), false, 'start must not stop');
 
     assert.equal(await setPower(repo, service, 'off'), true);
-    await waitFor('off');
-
-    await setPower(repo, service, 'on', { openWhenReady: true });
-    await waitFor('running');
-    assert.equal(readFileSync(join(repo, 'browser'), 'utf8'), 'unset');
-    await setPower(repo, service, 'off');
     await waitFor('off');
 
     const outside = await listen(port);
