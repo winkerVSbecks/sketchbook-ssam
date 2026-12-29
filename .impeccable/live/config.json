@@ -1,9 +1,7 @@
 {
   "files": [
     "index.html",
-    "gallery.html",
-    "archive-app/dist/index.html",
-    "archive-app/dist/series/index.html"
+    "gallery.html"
   ],
   "insertBefore": "</body>",
   "commentSyntax": "html",
