@@ -300,7 +300,7 @@ function findYantra(): Step[] {
       config.handover,
     );
     const last = steps[steps.length - 1];
-    if (steps.length > 40 && steps.length < 220 && isTrue(last.parts)) return steps;
+    if (steps.length < 220 && isTrue(last.parts)) return steps;
   }
   throw new Error('No start settled into a Sri Yantra');
 }
