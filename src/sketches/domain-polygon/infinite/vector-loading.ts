@@ -27,6 +27,9 @@ export const settle = (v: number, over = 1.1) => {
   return 1 + (over + 1) * u ** 3 + over * u ** 2;
 };
 
+/** How far each part of the polygon has opened. They share it, so that they all land together. */
+export const opened = (t: number) => smooth((t - 0.15) / 0.85);
+
 const TURN = Math.PI * 2;
 /** How much of its arrival an outline spends turning. */
 const TURNING = 0.7;
@@ -75,7 +78,7 @@ function pointsAt(at: Pt[], t: number, now: number, began: number): Pt[] {
 
   // Done turning before it is wide, or a long outline would swing across its neighbours.
   const turn = clamp(t / TURNING);
-  const open = smooth((t - 0.15) / 0.85);
+  const open = opened(t);
   return corners.map((_, i): Pt => {
     const corner = corners[(first + i) % n];
     const to = corner.angle + lap + (first + i >= n ? TURN : 0);

@@ -4,7 +4,7 @@ import type { Domain } from '../types';
 import { blendPaper } from './neon';
 import type { Neon } from './neon';
 import type { Item, Pages } from './pages';
-import { ARRIVE, drawVectorLoading, settle, smooth, trace } from './vector-loading';
+import { ARRIVE, drawVectorLoading, opened, settle, smooth, trace } from './vector-loading';
 
 type Pt = Point;
 
@@ -18,7 +18,7 @@ export interface View {
   density: number;
   /**
    * When a page is there at all, and when its contents start to come in. Left out, every page is
-   * always there and an item loads once all of it has been on the screen.
+   * always there and loads once all of it has been on the screen.
    */
   stop?: (page: number) => { appear: number; load: number };
   /** The light that sweeps over the ghosts. */
@@ -28,10 +28,6 @@ export interface View {
 interface Loading {
   /** When its ghost comes in. */
   appear: number;
-  /** When all of it was first on the screen, or null before that. */
-  seen: number | null;
-  /** How long it then still takes to load. */
-  wait: number;
   outline: { shape: Pt[]; ghost: Pt[] } | null;
   picture?: HTMLCanvasElement;
 }
@@ -97,8 +93,9 @@ const P3: CanvasRenderingContext2DSettings = { colorSpace: 'display-p3' };
  * pieces of polygon, and vertices where there is no window.
  *
  * Each window comes into view as a ghost: a grey window holding a grey block, which is all a
- * placeholder knows. It stays one until all of it is on screen. Then the real one arrives, and the
- * block turns out to be a piece of polygon. `wait` stretches the short, uneven pause in between.
+ * placeholder knows. It stays one until its whole page is on screen. Then the real ones arrive, and
+ * the blocks turn out to be pieces of one polygon, which all land at the same moment. `wait`
+ * stretches the short pause in between, which is uneven from page to page.
  *
  * Every page has its own colours. The paper is that of the page in the middle of the picture, and
  * runs into the next as that one takes its place.
@@ -110,6 +107,8 @@ export function createList(
   neonOf: (page: number) => Neon,
 ) {
   const loading = new Map<string, Loading & { index: number }>();
+  /** When each page began to turn into the real thing. */
+  const begun = new Map<number, number>();
   const layer = document.createElement('canvas').getContext('2d', P3)!;
 
   function loadingOf(item: Item, index: number, view: View): Loading {
@@ -128,11 +127,28 @@ export function createList(
       index,
       outline,
       appear: stop ? stop.appear + down * 280 + late * 60 : -Infinity,
-      seen: stop ? stop.load + down * 350 : null,
-      wait: wait * (100 + late * 500),
     };
     loading.set(key, fresh);
     return fresh;
+  }
+
+  function beganOf(index: number, { stop, scroll, height, now }: View): number {
+    const known = begun.get(index);
+    if (known !== undefined) return known;
+    const pause = wait * (250 + lateness(`page ${pages.own(index)}`) * 250);
+    let from = stop?.(index).load;
+    if (from === undefined) {
+      const items = pages.page(index);
+      const top = Math.min(...items.map((item) => item.y));
+      const bottom = Math.max(...items.map((item) => item.y + item.h));
+      const y = index * pages.height - scroll;
+      // A page taller than the screen counts once it covers the screen from top to bottom.
+      const shown = Math.min(y + bottom, height) - Math.max(y + top, 0);
+      if (shown < Math.min(bottom - top, height) - 0.5) return Infinity;
+      from = now;
+    }
+    begun.set(index, from + pause);
+    return from + pause;
   }
 
   const colorOf = (item: Item) => colors.parts[item.tint % colors.parts.length];
@@ -234,10 +250,11 @@ export function createList(
       const { ghost, wear } = neon(index);
       wear();
       const grey = sheen(ghost.tint, ghost.light);
+      const began = beganOf(index, view);
       for (const item of pages.page(index)) {
         const y = index * pages.height + item.y - scroll;
         if (y > height + SHADOW || y + item.h < -SHADOW) continue;
-        drawLoading(ctx, item, loadingOf(item, index, view), y, view, grey, ghost.tint);
+        drawLoading(ctx, item, loadingOf(item, index, view), y, began, view, grey, ghost.tint);
       }
     }
 
@@ -251,7 +268,8 @@ export function createList(
     item: Item,
     load: Loading,
     top: number,
-    { now, density, height }: View,
+    began: number,
+    { now, density }: View,
     grey: CanvasGradient,
     edge: string,
   ) {
@@ -260,10 +278,6 @@ export function createList(
     const alpha = Math.min(1, here * 2);
     const y = top + RISE * (1 - settle(here));
     const { x, w, h, kind } = item;
-    // A cell taller than the screen counts once it covers the screen from top to bottom.
-    const shown = Math.min(y + h, height) - Math.max(y, 0);
-    if (load.seen === null && shown > Math.min(h, height) - 0.5) load.seen = now;
-    const began = load.seen === null ? Infinity : load.seen + load.wait;
     const t = Math.min(1, Math.max(0, (now - began) / ARRIVE));
     if (kind === 'vertex' && !item.piece) return;
     if (t === 1) {
@@ -301,7 +315,7 @@ export function createList(
     ctx.globalAlpha = 1;
     if (!load.outline) return;
     const { shape, ghost: block } = load.outline;
-    const bend = settle(inside);
+    const bend = opened(t);
     const at = block.map(([gx, gy], i): Pt => [
       x + lerp(gx, shape[i][0], bend),
       y + lerp(gy, shape[i][1], bend),

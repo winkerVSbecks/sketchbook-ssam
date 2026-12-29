@@ -15,7 +15,7 @@ import { createPages } from './pages';
 const query = new URLSearchParams(window.location.search);
 const options = {
   seed: Number(query.get('seed')) || Random.rangeFloor(1, 100000),
-  /** Stretches the uneven pause before each thing loads. */
+  /** Stretches the uneven pause before each card loads. */
   wait: 1,
 };
 console.log(options.seed);
