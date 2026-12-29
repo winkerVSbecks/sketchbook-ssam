@@ -1,0 +1,55 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "sketchbook",
+  "title": "Sketchbook",
+  "description": "Shows, starts, stops and opens the sketchbook's local servers",
+  "icon": "icon.png",
+  "author": "vrn",
+  "private": true,
+  "license": "MIT",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Developer Tools"
+  ],
+  "commands": [
+    {
+      "name": "stop-all",
+      "title": "Stop All Servers",
+      "description": "Stops every sketchbook server that Raycast started",
+      "mode": "no-view"
+    }
+  ],
+  "widgets": [
+    {
+      "name": "servers",
+      "title": "Sketchbook",
+      "description": "Archive Site, Light Table and Atlas: open, start or stop each one",
+      "interval": "1m"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "repo",
+      "title": "Sketchbook Folder",
+      "description": "Path to the sketchbook-ssam checkout",
+      "type": "textfield",
+      "required": true,
+      "default": "~/Documents/projects/sketchbook-ssam"
+    }
+  ],
+  "scripts": {
+    "dev": "ray develop",
+    "build": "ray build -e dist",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@raycast/api": "^2.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.0"
+  }
+}

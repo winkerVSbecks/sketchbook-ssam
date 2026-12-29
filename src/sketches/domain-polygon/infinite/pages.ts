@@ -11,10 +11,18 @@ export interface Item {
   y: number;
   w: number;
   h: number;
+  /** The part of it that the polygon can show in: left, top, right, bottom. */
+  room: [number, number, number, number];
   /** In page pixels, like the rest. */
   piece: Point[] | null;
   /** Counts the solid pieces, so that neighbours never share a colour. */
   tint: number;
+}
+
+interface Page {
+  items: Item[];
+  /** All of it, before the domains cut it up. Convex. */
+  polygon: Point[];
 }
 
 export interface PageOptions {
@@ -30,24 +38,23 @@ export interface PageOptions {
   loop?: number;
 }
 
-/** The resolutions `window/config` picks from. */
+/** The resolutions `window/config` picks from, up to 4 by 4. */
 const RESOLUTIONS: [number, number][] = [
-  [5, 5],
   [4, 4],
   [3, 3],
   [2, 2],
 ];
 
 /**
- * An endless run of pages. Each is its own composition, filled exactly as `window/sketch` fills its
- * canvas: the same domain system, options and resolutions. A page depends only on the seed and its
- * number, so scrolling back finds the same one.
+ * An endless run of pages. Each is its own composition, filled as `window/sketch` fills its canvas:
+ * the same domain system and options, on a grid of 4 by 4 at most. A page depends only on the seed
+ * and its number, so scrolling back finds the same one.
  */
 export function createPages(options: PageOptions) {
   const { seed, width, height, margin, gap, inset, toolbar, loop } = options;
-  const pages: Item[][] = [];
+  const pages: Page[] = [];
 
-  function fill(index: number): Item[] {
+  function fill(index: number): Page {
     const grid = {
       w: width * (1 - margin[0] * 2),
       h: height * (1 - margin[1] * 2),
@@ -55,6 +62,7 @@ export function createPages(options: PageOptions) {
       y: height * margin[1],
     };
     let domains: Domain[] = [];
+    let polygon: Point[] = [];
     let parts: ReturnType<typeof generateDomainSystem>['polygonParts'] = [];
     // The system gives up now and then and returns nothing. That page is dealt again.
     // A loop has few pages, so it also passes over those where the polygon misses every window.
@@ -62,7 +70,7 @@ export function createPages(options: PageOptions) {
       !domains.length || (loop && !parts.some((part) => !part.island && part.area.length > 2));
     for (let attempt = 0; attempt < 30 && poor(); attempt++) {
       Random.setSeed(`${seed}/${index}/${attempt}`);
-      ({ domains, polygonParts: parts } = generateDomainSystem(
+      ({ domains, polygon, polygonParts: parts } = generateDomainSystem(
         Random.pick(RESOLUTIONS),
         gap,
         width,
@@ -77,7 +85,7 @@ export function createPages(options: PageOptions) {
       ));
     }
     let tint = index * 5;
-    return domains.map((d) => {
+    const items = domains.map((d): Item => {
       const area = parts.find((part) => part.domain === d)?.area ?? [];
       const piece = area.length > 2 ? area : null;
       const kind = isIsland(d) ? 'vertex' : 'window';
@@ -88,17 +96,23 @@ export function createPages(options: PageOptions) {
         y: d.y,
         w: d.width,
         h: d.height,
+        room:
+          kind === 'vertex'
+            ? [d.x, d.y, d.x + d.width, d.y + d.height]
+            : [d.x + inset, d.y + toolbar + inset, d.x + d.width - inset, d.y + d.height - inset],
         piece,
         tint: piece && kind === 'window' ? tint++ : 0,
       };
     });
+    return { items, polygon };
   }
 
-  const page = (index: number): Item[] => {
-    const own = loop ? index % loop : index;
-    return (pages[own] ??= fill(own));
-  };
-  return { height, page };
+  /** Which page stands at `index`: in a loop they come round again. */
+  const own = (index: number): number => (loop ? index % loop : index);
+  const at = (index: number): Page => (pages[own(index)] ??= fill(own(index)));
+  const page = (index: number): Item[] => at(index).items;
+  const polygon = (index: number): Point[] => at(index).polygon;
+  return { height, own, page, polygon };
 }
 
 export type Pages = ReturnType<typeof createPages>;
