@@ -127,3 +127,49 @@ export const stop = (repo: string, { name, port }: Recorded): Promise<boolean> =
     await run(join(repo, 'raycast', '_service.sh'), [name, String(port), '--stop']);
     return true;
   });
+
+/** What the Companion's masthead counts. Null when that number is not known. */
+export type Counts = {
+  /** Renders since Varun last looked at the Desk. */
+  newRenders: number | null;
+  /** Days that still have a post queued. */
+  queueDays: number | null;
+};
+
+export const NO_COUNTS: Counts = { newRenders: null, queueDays: null };
+
+/** The value at `keys` inside parsed JSON of any shape. */
+const dig = (value: unknown, ...keys: string[]): unknown =>
+  keys.reduce<unknown>(
+    (at, key) =>
+      typeof at === 'object' && at !== null ? (at as Record<string, unknown>)[key] : undefined,
+    value,
+  );
+
+const asCount = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+
+/**
+ * Reads the counts as the masthead does (`archive-app/src/desk/api.ts`), without marking a visit.
+ * They are a nicety: a server that is slow, old, broken or not the Companion just has none.
+ */
+export async function readCounts(service: Recorded, timeoutMs = 3000): Promise<Counts> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const get = async (path: string): Promise<unknown> => {
+    const res = await fetch(urlOf(service, path), { signal });
+    if (!res.ok) throw new Error(`${path} answered ${res.status}`);
+    return res.json();
+  };
+  try {
+    // Without a last visit there is nothing to count from, but the queue still has its days.
+    const since = dig(await get('/api/visit').catch(() => null), 'since');
+    const query = typeof since === 'string' ? `?since=${encodeURIComponent(since)}` : '';
+    const status = await get(`/api/status${query}`);
+    return {
+      newRenders: asCount(dig(status, 'renders', 'since', 'count')),
+      queueDays: asCount(dig(status, 'queue', 'daysLeft')),
+    };
+  } catch {
+    return NO_COUNTS;
+  }
+}

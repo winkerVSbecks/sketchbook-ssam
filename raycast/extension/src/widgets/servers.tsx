@@ -14,19 +14,23 @@ import { useCallback, useEffect, useState } from 'react';
 
 import {
   COMPANION,
+  NO_COUNTS,
   PLACES,
   expandHome,
   isSketchbook,
+  readCounts,
   readState,
   start,
   stop,
   urlOf,
+  type Counts,
   type Place,
   type PlaceId,
   type ServiceState,
 } from '../services';
 
 const POLL_MS = 2000;
+const COUNTS_POLL_MS = 30_000;
 
 /** `hint` says what a click on the power row does. */
 const POWER: Record<ServiceState, { icon: Icon; color: Color; hint: string; hintIcon: Icon }> = {
@@ -43,6 +47,14 @@ const PLACE_ICONS: Record<PlaceId, Icon> = {
   posts: Icon.Calendar,
   galleries: Icon.Layers,
 };
+
+/** What a place's row says at its end, if anything. */
+function countOf(id: PlaceId, { newRenders, queueDays }: Counts): string | undefined {
+  if (id === 'renders' && newRenders !== null) return `${newRenders} new`;
+  if (id === 'posts' && queueDays !== null) {
+    return `${queueDays} ${queueDays === 1 ? 'day' : 'days'} left`;
+  }
+}
 
 /** Runs a change under a toast that ends with what `change` answers. */
 async function withToast(title: string, change: () => Promise<string>) {
@@ -61,6 +73,8 @@ export default function Servers() {
   const repo = expandHome(getPreferenceValues<{ repo: string }>().repo);
   const found = isSketchbook(repo);
   const [state, setState] = useState<ServiceState>();
+  /** Undefined until first read. */
+  const [counts, setCounts] = useState<Counts>();
 
   const refresh = useCallback(async () => setState(await readState(repo, COMPANION)), [repo]);
 
@@ -78,6 +92,28 @@ export default function Servers() {
       clearTimeout(timer);
     };
   }, [found, refresh]);
+
+  // Apart from the state, so a slow answer never holds up the switch.
+  const isUp = state === 'running' || state === 'external';
+  useEffect(() => {
+    if (!isUp) {
+      setCounts(undefined);
+      return;
+    }
+    let timer: NodeJS.Timeout;
+    let stopped = false;
+    const poll = async () => {
+      const next = await readCounts(COMPANION);
+      if (stopped) return;
+      setCounts(next);
+      timer = setTimeout(poll, COUNTS_POLL_MS);
+    };
+    poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [isUp]);
 
   if (!found) {
     return (
@@ -146,7 +182,8 @@ export default function Servers() {
 
   return (
     <Widget.List
-      isLoading={!state}
+      // A background refresh ends at the first render that isn't loading, so wait for the counts.
+      isLoading={!state || (isUp && !counts)}
       layout={Widget.List.Layout.Rows}
       actions={<ActionPanel>{PLACES.map(visitAction)}</ActionPanel>}
     >
@@ -168,15 +205,19 @@ export default function Servers() {
         />
       )}
       {power &&
-        PLACES.map((place) => (
-          <Widget.List.Item
-            key={place.id}
-            id={place.id}
-            title={place.title}
-            icon={{ source: PLACE_ICONS[place.id], tintColor: Color.SecondaryText }}
-            actions={<ActionPanel>{visitAction(place)}</ActionPanel>}
-          />
-        ))}
+        PLACES.map((place) => {
+          const text = countOf(place.id, counts ?? NO_COUNTS);
+          return (
+            <Widget.List.Item
+              key={place.id}
+              id={place.id}
+              title={place.title}
+              icon={{ source: PLACE_ICONS[place.id], tintColor: Color.SecondaryText }}
+              accessories={text ? [{ text }] : []}
+              actions={<ActionPanel>{visitAction(place)}</ActionPanel>}
+            />
+          );
+        })}
     </Widget.List>
   );
 }

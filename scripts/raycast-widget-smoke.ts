@@ -15,17 +15,21 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { matchRoute } from '../archive-app/src/app/router';
+import type { Status } from '../archive-app/src/data/status';
 import {
   COMPANION,
+  NO_COUNTS,
   PLACES,
   RETIRED,
   expandHome,
   isSketchbook,
+  readCounts,
   readState,
   start,
   stop,
@@ -117,8 +121,86 @@ function makeRepo(port: number): string {
   return repo;
 }
 
+/** The parts of the real answer the widget reads. Tied to its type, so an editor flags a rename. */
+type StatusPart = {
+  renders: Pick<Status['renders'], 'since'>;
+  queue: Pick<NonNullable<Status['queue']>, 'daysLeft'> | null;
+};
+
+async function checkCounts() {
+  const since = '2026-12-28T10:00:00.000Z';
+  const status = (count: number | null, daysLeft: number | null): string => {
+    const part: StatusPart = {
+      renders: { since: count === null ? null : { at: since, count } },
+      queue: daysLeft === null ? null : { daysLeft },
+    };
+    return JSON.stringify(part);
+  };
+
+  /** What each address answers; null never answers. */
+  let answers: Record<string, string | null> = {};
+  let calls: string[] = [];
+  const server = createHttpServer((req, res) => {
+    calls.push(`${req.method} ${req.url}`);
+    const answer = answers[(req.url ?? '').split('?')[0]];
+    if (answer === null) return;
+    if (answer === undefined) res.statusCode = 404;
+    res.end(answer);
+  });
+  await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
+  const { port } = server.address() as AddressInfo;
+  const service = { ...COMPANION, port };
+  const read = (next: typeof answers) => {
+    answers = next;
+    calls = [];
+    return readCounts(service, 300);
+  };
+  const visit = JSON.stringify({ since });
+
+  try {
+    assert.deepEqual(await read({ '/api/visit': visit, '/api/status': status(12, 9) }), {
+      newRenders: 12,
+      queueDays: 9,
+    });
+    // Reading must not count as a visit, which only a POST records.
+    assert.deepEqual(calls, [
+      'GET /api/visit',
+      `GET /api/status?since=${encodeURIComponent(since)}`,
+    ]);
+
+    // Zero is a count; a first visit or a damaged queue is not.
+    assert.deepEqual(await read({ '/api/visit': visit, '/api/status': status(0, 0) }), {
+      newRenders: 0,
+      queueDays: 0,
+    });
+    const first = { '/api/visit': '{"since":null}', '/api/status': status(null, 9) };
+    assert.deepEqual(await read(first), { newRenders: null, queueDays: 9 });
+    assert.deepEqual(calls, ['GET /api/visit', 'GET /api/status']);
+    assert.deepEqual(await read({ '/api/status': status(null, null) }), NO_COUNTS);
+
+    // Another app's page, the wrong shape, no such address, and no answer.
+    for (const bad of [
+      '<!doctype html>',
+      '',
+      'null',
+      '[]',
+      '{"renders":7}',
+      '{"renders":{"since":{"count":"12"}},"queue":{"daysLeft":-1}}',
+    ]) {
+      assert.deepEqual(await read({ '/api/visit': bad, '/api/status': bad }), NO_COUNTS, bad);
+    }
+    assert.deepEqual(await read({}), NO_COUNTS);
+    assert.deepEqual(await read({ '/api/visit': visit, '/api/status': null }), NO_COUNTS);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.deepEqual(await readCounts(service, 300), NO_COUNTS, 'nothing listening');
+}
+
 async function main() {
   checkTables();
+  await checkCounts();
 
   const port = await freePort();
   const repo = makeRepo(port);
