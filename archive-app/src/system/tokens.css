@@ -1,5 +1,6 @@
-/* The type and ink of varun.ca as tokens. Values come from its taste canvas
-   (varun.ca-next/taste/varun-ca/index.html); fonts/README.md covers the faces.
+/* The type and ink of varun.ca as tokens. Values come from the site's own code
+   (varun.ca-next/src), then its taste canvas (taste/varun-ca/index.html);
+   fonts/README.md covers the faces.
    Everything is scoped under .sys, so screens that have not moved over yet keep
    their own look while they share a document with this sheet. */
 
@@ -97,9 +98,6 @@
     'MONO' 0.5,
     'CASL' 0;
   font-synthesis: none;
-}
-/* Light type on dark spreads; black prose on paper keeps the default. */
-.sys-on-tube {
   -webkit-font-smoothing: antialiased;
 }
 .sys *,

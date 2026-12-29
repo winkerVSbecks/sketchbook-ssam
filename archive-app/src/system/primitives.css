@@ -22,7 +22,6 @@
 .sys-numeral-label {
   font: var(--sys-type-label);
   text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
 }
 
 .sys-label,
@@ -40,7 +39,9 @@
 .sys-label,
 .sys-placard,
 .sys-button,
+.sys-toggle button,
 .sys-frame-bar,
+.sys-table th,
 .sys-numeral-label {
   letter-spacing: var(--sys-tracking);
 }
@@ -201,12 +202,9 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  height: 28px;
+  height: 17px;
   padding: 0 var(--sys-axis);
   border-bottom: var(--sys-hairline);
-}
-.sys-frame-bar:has(.sys-frame-title:empty) {
-  height: 17px;
 }
 .sys-frame-box {
   flex: none;
@@ -237,9 +235,8 @@
   object-fit: contain;
 }
 .sys-frame-footer {
-  font: var(--sys-type-caption);
-  -webkit-font-smoothing: antialiased;
-  padding: 0.25rem var(--sys-axis);
+  font: var(--sys-type-label);
+  padding: var(--sys-axis);
   border-top: var(--sys-hairline);
 }
 
@@ -280,7 +277,6 @@ button.sys-row {
 .sys-row-code,
 .sys-plate-number {
   font: var(--sys-type-code);
-  -webkit-font-smoothing: antialiased;
 }
 .sys-row-body {
   flex: 1;
@@ -343,9 +339,9 @@ button.sys-specimen {
   overflow: clip;
 }
 .sys-specimen-mat:has(> .sys-wipe) {
-  flex: 1;
   display: grid;
   place-items: center;
+  aspect-ratio: 1;
 }
 .sys-specimen-mat > :is(img, video, canvas) {
   display: block;
@@ -362,13 +358,10 @@ button.sys-specimen {
   border-top: 1px solid var(--sys-rule);
   font: var(--sys-type-caption);
   text-transform: uppercase;
-  -webkit-font-smoothing: antialiased;
 }
 .sys-specimen-code {
   flex: none;
-  min-width: 2rem;
-  padding: 4px var(--sys-axis) 4px 0;
-  border-right: var(--sys-hairline);
+  padding: 4px 1rem 4px 0;
   font-size: 0.75rem;
 }
 .sys-specimen-code .sys-plate-number {
@@ -380,6 +373,9 @@ button.sys-specimen {
   padding: 4px 0 4px var(--sys-axis);
   overflow-wrap: anywhere;
   text-align: right;
+}
+.sys-specimen-code + .sys-specimen-title {
+  border-left: var(--sys-hairline);
 }
 :is(a, button).sys-specimen:is(:hover, :focus-visible) > .sys-specimen-caption {
   --sys-hairline: 1px solid currentColor;
@@ -408,10 +404,13 @@ button.sys-specimen {
   font: var(--sys-type-row);
 }
 .sys-table :is(th, td) {
-  padding: 0.5rem var(--sys-axis);
-  border-bottom: var(--sys-hairline);
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--sys-rule);
   text-align: left;
   vertical-align: baseline;
+}
+.sys-table :is(th, td) + :is(th, td) {
+  border-left: var(--sys-hairline);
 }
 .sys-table tbody tr:last-child td {
   border-bottom: 0;
@@ -421,7 +420,6 @@ button.sys-specimen {
 }
 .sys-table td.sys-numeric {
   font: var(--sys-type-label);
-  -webkit-font-smoothing: antialiased;
 }
 /* One link per row, stretched over it: the whole row is the target and the
    whole row inverts, with a single tab stop. */
@@ -514,12 +512,12 @@ button.sys-count-bar {
 }
 .sys-toggle button {
   margin: 0;
-  padding: 0.5rem var(--sys-axis);
+  padding: 0.5rem 0.75rem;
   color: var(--sys-fg);
   background: var(--sys-bg);
   border: 0;
   font: inherit;
-  text-align: left;
+  text-align: center;
   text-transform: inherit;
   cursor: pointer;
 }
@@ -560,7 +558,6 @@ button.sys-count-bar {
   font: var(--sys-type-label);
   letter-spacing: var(--sys-tracking);
   text-transform: uppercase;
-  -webkit-font-smoothing: antialiased;
 }
 .sys-wipe > span {
   display: block;
@@ -588,7 +585,6 @@ button.sys-count-bar {
   font: var(--sys-type-label);
   letter-spacing: var(--sys-tracking);
   text-transform: uppercase;
-  -webkit-font-smoothing: antialiased;
 }
 .sys-input {
   width: 100%;
@@ -631,6 +627,9 @@ button.sys-count-bar {
   background: var(--sys-bg);
   border: var(--sys-hairline);
 }
+.sys-panel > .sys-frame-bar {
+  height: 28px;
+}
 .sys-panel .sys-frame-title {
   margin: 0;
   font: inherit;
@@ -665,7 +664,6 @@ button.sys-count-bar {
   padding: 0 var(--sys-axis);
   border-right: var(--sys-hairline);
   font: var(--sys-type-code);
-  -webkit-font-smoothing: antialiased;
 }
 .sys-setting > .sys-field-name:first-child {
   grid-column: span 2;
@@ -676,6 +674,11 @@ button.sys-count-bar {
 .sys-setting .sys-toggle {
   display: grid;
   border: 0;
+}
+.sys-setting .sys-toggle button {
+  padding-inline: var(--sys-axis);
+  letter-spacing: 0;
+  text-align: left;
 }
 .sys-setting .sys-input {
   line-height: 1.25rem;
@@ -752,16 +755,24 @@ button.sys-count-bar {
 .sys-empty-action {
   margin-top: 1.5rem;
 }
-/* Kept whole, so a command never breaks inside a flag. */
+/* The site lets a chip break across lines. Here most chips are commands to copy,
+   and a break inside `--dry-run` misreads, so a chip moves down whole. */
 .sys-code {
   display: inline-block;
   max-width: 100%;
-  overflow-wrap: anywhere;
   padding: 2px 6px;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
   color: var(--sys-bg);
   background: var(--sys-fg);
-  font: 400 0.875em / 1.2 var(--sys-text);
+  font-family: var(--sys-text);
+  font-size: 0.875em;
   font-variation-settings:
     'MONO' 1,
     'CASL' 0;
+}
+/* On a fill, the page's own selection colours would vanish into it. */
+:is(.sys-code, .sys-placard)::selection {
+  color: var(--sys-fg);
+  background: var(--sys-bg);
 }
