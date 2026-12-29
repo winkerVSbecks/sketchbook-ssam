@@ -4,7 +4,7 @@
  * or given up.
  */
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
-import { Button, Setting, TextInput } from '../system/index.ts';
+import { Button, Setting, TextArea, TextInput } from '../system/index.ts';
 
 type Draft = { value: string; was: string; refused?: string };
 
@@ -77,7 +77,7 @@ export function SavedText(props: SavedTextProps) {
   return (
     <Setting label={label} htmlFor={id}>
       {kind === 'lines' ? (
-        <textarea className="sys-input gal-lines" rows={3} {...field} />
+        <TextArea {...field} />
       ) : (
         <TextInput type={kind === 'date' ? 'date' : 'text'} {...field} />
       )}

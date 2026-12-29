@@ -5,6 +5,7 @@ import type {
   InputHTMLAttributes,
   MouseEvent,
   ReactNode,
+  TextareaHTMLAttributes,
 } from 'react';
 import { catalogueNumber, formatCount } from './format.ts';
 
@@ -477,6 +478,11 @@ export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputE
   return <input type="text" className={cx('sys-input', className)} {...rest} />;
 }
 
+/** `TextInput` for text of several lines. It grows with what is typed. */
+export function TextArea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea rows={3} className={cx('sys-input sys-text-area', className)} {...rest} />;
+}
+
 export type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
   label: string;
   /** Usually a submit `Button`, set flush at the end of the row. */
@@ -505,7 +511,7 @@ export type SettingProps = {
   children: ReactNode;
 };
 
-/** A row of a `Panel`: code, name, then a `ToggleGroup` or `TextInput`. */
+/** A row of a `Panel`: code, name, then a `ToggleGroup`, `TextInput` or `TextArea`. */
 export function Setting({ code, label, htmlFor, children }: SettingProps) {
   const Name = htmlFor === undefined ? 'span' : 'label';
   return (

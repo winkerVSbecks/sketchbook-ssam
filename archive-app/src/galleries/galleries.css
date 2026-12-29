@@ -71,11 +71,6 @@
 
 /* ---------- editing ---------- */
 
-.gal-lines {
-  display: block;
-  resize: vertical;
-  field-sizing: content;
-}
 .gal-see {
   padding: var(--sys-axis);
 }

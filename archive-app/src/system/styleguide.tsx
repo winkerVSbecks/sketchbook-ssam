@@ -23,6 +23,7 @@ import {
   Setting,
   Specimen,
   Table,
+  TextArea,
   TextInput,
   TextLink,
   ToggleGroup,
@@ -151,6 +152,9 @@ function PlotSettings({ id }: { id: string }) {
       </Setting>
       <Setting code="S02" label="Seed" htmlFor={id}>
         <TextInput id={id} defaultValue="40417" autoComplete="off" />
+      </Setting>
+      <Setting code="S03" label="Note" htmlFor={`${id}-note`}>
+        <TextArea id={`${id}-note`} defaultValue={'Black pen first.\nThen the blue.'} />
       </Setting>
     </>
   );

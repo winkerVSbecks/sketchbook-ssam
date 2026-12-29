@@ -62,10 +62,6 @@ body {
 
 /* ---------- search ---------- */
 
-/* The key sheet has nothing to focus but itself, and it needs no ring to be seen. */
-.companion .sys-dialog {
-  outline: none;
-}
 .companion .sys-dialog .sys-field {
   border-width: 0;
 }

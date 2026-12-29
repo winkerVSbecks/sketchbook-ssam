@@ -426,22 +426,6 @@ button.atlas-tile {
   }
 }
 
-/* ---------- shortcuts ---------- */
-/* With nothing in it to focus, the dialog itself takes focus: no ring needed. */
-.atlas .sys-dialog {
-  outline: none;
-}
-/* The dialog's frame is the table's outline. */
-.atlas .sys-dialog .sys-table {
-  border: 0;
-}
-.atlas .sys-dialog .sys-table :is(th, td) {
-  padding-block: 0.25rem;
-}
-.atlas .sys-dialog .sys-table :is(th, td):first-child {
-  white-space: nowrap;
-}
-
 .atlas-none {
   height: 100%;
   padding: var(--sys-gutter);

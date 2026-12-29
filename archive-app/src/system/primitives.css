@@ -606,6 +606,12 @@ button.sys-count-bar {
   color: inherit;
   opacity: 1;
 }
+.sys-text-area {
+  display: block;
+  resize: vertical;
+  field-sizing: content;
+  min-height: calc(3lh + 2 * var(--sys-axis));
+}
 /* Inside a named row the name shows the focus, so the input needs no ring. */
 :is(.sys-field, .sys-setting:has(> label)) .sys-input {
   outline: none;
@@ -702,6 +708,9 @@ button.sys-count-bar {
   color: var(--sys-fg);
   background: var(--sys-bg);
   border: 0;
+  /* With nothing in it to focus the dialog takes focus itself, and it needs no
+     ring to be seen. */
+  outline: none;
 }
 /* No scrim: the page behind keeps its black and white. */
 .sys-dialog::backdrop {
