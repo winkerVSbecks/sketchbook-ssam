@@ -38,6 +38,8 @@ interface Loading {
 
 /** Shadows reach this far past a window. */
 const SHADOW = 30;
+/** The widest stroke of `drawPart`. A ghost's block has it too, so that both end at the same line. */
+const EDGE = 6;
 /** How long a ghost takes to come in, and how far it rises. */
 const APPEAR = 480;
 const RISE = 140;
@@ -108,6 +110,7 @@ export function createList(
   neonOf: (page: number) => Neon,
 ) {
   const loading = new Map<string, Loading & { index: number }>();
+  const layer = document.createElement('canvas').getContext('2d', P3)!;
 
   function loadingOf(item: Item, index: number, view: View): Loading {
     // By place in the list, not by page: in a loop, a page that comes round again loads again.
@@ -178,6 +181,31 @@ export function createList(
     ctx.scale(density, density);
     drawItem(ctx, item, SHADOW, SHADOW);
     return (load.picture = canvas);
+  }
+
+  /**
+   * Fades what `paint` draws around an item as one thing. A piece hides the inner half of its strokes
+   * under its fill: see-through, they would show and look thick. So it is painted solid, on a layer.
+   */
+  function faded(
+    ctx: CanvasRenderingContext2D,
+    { x, w, h }: Item,
+    y: number,
+    alpha: number,
+    density: number,
+    paint: (ctx: CanvasRenderingContext2D) => void,
+  ) {
+    if (alpha === 1) return paint(ctx);
+    // Giving it a size also wipes it.
+    layer.canvas.width = Math.ceil((w + SHADOW * 2) * density);
+    layer.canvas.height = Math.ceil((h + SHADOW * 2) * density);
+    layer.scale(density, density);
+    layer.translate(SHADOW - x, SHADOW - y);
+    paint(layer);
+    const { width, height } = layer.canvas;
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(layer.canvas, x - SHADOW, y - SHADOW, width / density, height / density);
+    ctx.globalAlpha = 1;
   }
 
   /** Expects the context to be scaled already, so that one unit is one layout pixel. */
@@ -278,17 +306,19 @@ export function createList(
       x + lerp(gx, shape[i][0], bend),
       y + lerp(gy, shape[i][1], bend),
     ]);
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = grey;
-    trace(ctx, at);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    if (inside > 0) {
-      ctx.globalAlpha = Math.min(1, inside * 1.6);
+    faded(ctx, item, y, alpha, density, (ctx) => {
+      ctx.fillStyle = ctx.strokeStyle = grey;
       ctx.lineJoin = 'round';
-      drawPart(ctx, at, colorOf(item));
-      ctx.globalAlpha = 1;
-    }
+      ctx.lineWidth = EDGE;
+      trace(ctx, at);
+      ctx.fill();
+      ctx.stroke();
+    });
+    if (inside > 0)
+      faded(ctx, item, y, Math.min(1, inside * 1.6), density, (ctx) => {
+        ctx.lineJoin = 'round';
+        drawPart(ctx, at, colorOf(item));
+      });
   }
 
   return { draw };
