@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { CARDS, createFeed, FEED_DURATION } from '../src/sketches/domain-polygon/infinite/feed';
 import { createPages, type Item } from '../src/sketches/domain-polygon/infinite/pages';
+import { cut, slideBy } from '../src/sketches/domain-polygon/infinite/slide';
 
 const quiet = console.log;
 const base = { margin: [0.125, 0.125] as [number, number], gap: 0.02, inset: 10, toolbar: 20 };
@@ -58,6 +59,23 @@ for (let i = 0; i < 9; i++) {
 }
 console.log('  ✓ nine pages loop');
 
+for (let i = 0; i < 9; i++)
+  for (const across of [true, false]) {
+    const at = (t: number, item: Item) => {
+      const [dx, dy] = slideBy(lap[i], ring.polygon(i), across, t);
+      return cut(
+        ring.polygon(i).map(([x, y]): Point => [x + dx, y + dy]),
+        item.room,
+      );
+    };
+    for (const item of lap[i]) {
+      assert(Math.abs(areaOf(at(0, item))) < 0.01, `page ${i}: the polygon starts out of sight`);
+      const off = Math.abs(areaOf(at(1, item))) - Math.abs(areaOf(item.piece ?? []));
+      assert(Math.abs(off) < 0.5, `page ${i}: it ends up where the loop has it`);
+    }
+  }
+console.log('  ✓ a polygon slides in from outside to its place');
+
 const feed = createFeed(1080, 1350);
 for (let t = 0; t <= 1; t += 1 / 500) {
   const now = (1 + t) * FEED_DURATION;
@@ -73,6 +91,13 @@ for (let card = 1; card <= CARDS * 2; card++) {
   assert(Math.abs(card * 1080 - 135 - feed.scroll(load)) < 40, `card ${card} loads in the middle`);
 }
 console.log(`  ✓ the feed loops, ${FEED_DURATION / 1000} s a lap`);
+
+function areaOf(points: Point[]): number {
+  return points.reduce((sum, [x, y], i) => {
+    const [u, v] = points[(i + 1) % points.length];
+    return sum + (x * v - u * y) / 2;
+  }, 0);
+}
 
 function overlap(a: Item, b: Item): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

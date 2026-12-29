@@ -4,6 +4,8 @@ import { toCss } from 'nutelch';
 import { cuspPalette } from '../../../colors/cusphanger';
 import { colors } from '../window/config';
 import { applyCuspChrome, neonPartOf } from '../window/cusp-colors';
+import type { Pages } from './pages';
+import { smooth } from './vector-loading';
 
 /** The colours of one page. */
 export interface Neon {
@@ -49,6 +51,20 @@ export function createNeons(seed: number, step: number): (page: number) => Neon 
   return (page) => (neons[page] ??= mix(page));
 }
 
-/** From one paper to another, by way of a paler one rather than round the wheel. */
-export const blendPaper = (a: string, b: string, t: number): string =>
-  t <= 0 ? a : t >= 1 ? b : formatCss(interpolate([a, b], 'oklab')(t));
+/**
+ * The paper of the page in the middle of the picture. As the next takes its place it runs into that
+ * one's, by way of a paler tint rather than round the wheel.
+ */
+export function paperAt(
+  pages: Pages,
+  neonOf: (page: number) => Neon,
+  scroll: number,
+  height: number,
+): string {
+  const middle = Math.max(0, (scroll + height / 2) / pages.height - 0.5);
+  const near = Math.floor(middle);
+  const over = smooth((middle - near - 0.15) / 0.7);
+  const [from, to] = [near, near + 1].map((index) => neonOf(pages.own(index)).paper);
+  if (over <= 0 || over >= 1) return over <= 0 ? from : to;
+  return formatCss(interpolate([from, to], 'oklab')(over));
+}

@@ -1,10 +1,10 @@
 import { colors, config } from '../window/config';
 import { drawPart, drawVectorNetwork, drawWindow } from '../window/ui';
 import type { Domain } from '../types';
-import { blendPaper } from './neon';
+import { paperAt } from './neon';
 import type { Neon } from './neon';
 import type { Item, Pages } from './pages';
-import { ARRIVE, drawVectorLoading, opened, settle, smooth, trace } from './vector-loading';
+import { ARRIVE, drawVectorLoading, opened, settle, trace } from './vector-loading';
 
 type Pt = Point;
 
@@ -231,10 +231,7 @@ export function createList(
     const last = Math.floor((scroll + height + SHADOW) / pages.height);
 
     const neon = (index: number) => neonOf(pages.own(index));
-    const middle = Math.max(0, (scroll + height / 2) / pages.height - 0.5);
-    const near = Math.floor(middle);
-    const over = smooth((middle - near - 0.15) / 0.7);
-    ctx.fillStyle = blendPaper(neon(near).paper, neon(near + 1).paper, over);
+    ctx.fillStyle = paperAt(pages, neonOf, scroll, height);
     ctx.fillRect(0, 0, width, height);
 
     const sweep = shimmer ? lerp(-0.6, 1.6, (now / 1800) % 1) * width : -width;
