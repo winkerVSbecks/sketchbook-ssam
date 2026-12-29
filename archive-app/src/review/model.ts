@@ -138,6 +138,24 @@ export function seriesKeyOf(entry: Pick<FileAttribution, 'series' | 'sketch'>): 
   return entry.series || (entry.sketch ? seriesOf(entry.sketch) : null);
 }
 
+/** A series key without the folder every key starts with. */
+const seriesLabel = (key: string) => key.replace(/^sketches\//, '');
+
+export type RenderSeries = { key: string; label: string };
+
+/**
+ * The series one render is labelled with, or null when it has none. An answer below the threshold
+ * is stored without a series, so it reads the same as no answer.
+ */
+export function seriesOfRender(
+  files: AttributionFile['files'] | null,
+  name: string,
+): RenderSeries | null {
+  const entry = files?.[name];
+  const key = entry ? seriesKeyOf(entry) : null;
+  return key === null ? null : { key, label: seriesLabel(key) };
+}
+
 /**
  * `?pilot=<t>` on the Light Table URL: view the stored pilot labelled at threshold `t`.
  * Null when absent or not a number in [0, 1].
@@ -200,14 +218,12 @@ export function buildSketchTimeline(
     groups.set(key, list);
   }
 
-  const labelOf = (key: string) =>
-    key === UNLABELLED ? UNLABELLED : key.replace(/^sketches\//, '');
   const newest = (list: Parsed[]) =>
     list.reduce<number | null>((m, p) => (p.ts === null ? m : Math.max(m ?? p.ts, p.ts)), null);
 
   const entries = [...groups.entries()].map(([key, list]) => ({
     key,
-    label: labelOf(key),
+    label: seriesLabel(key),
     list: list.sort(byTime),
     newest: newest(list),
   }));

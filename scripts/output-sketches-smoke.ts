@@ -33,6 +33,7 @@ import {
   groupingParam,
   pilotParam,
   seriesKeyOf,
+  seriesOfRender,
   UNLABELLED,
   withGrouping,
 } from '../archive-app/src/review/model.ts';
@@ -1411,6 +1412,29 @@ test('pilotAttributions applies the accept rule at one threshold, by series', ()
 test('seriesKeyOf falls back past an empty-string series', () => {
   assert.equal(seriesKeyOf({ series: '', sketch: 'sketches/g/a' }), 'sketches/g');
   assert.equal(seriesKeyOf({ series: null, sketch: null }), null);
+});
+
+test('a render shows its series only when it has an accepted label', () => {
+  const name = '2025.06.10-12.00.00.png';
+  const files = {
+    [name]: entry(undefined, { series: 'sketches/nalee-hulls', sketch: 'sketches/nalee-hulls/d' }),
+    'none.png': entry(undefined, { reason: 'none' }),
+  };
+  const shown = { key: 'sketches/nalee-hulls', label: 'nalee-hulls' };
+  assert.deepEqual(seriesOfRender(files, name), shown);
+  assert.equal(seriesOfRender(files, 'none.png'), null);
+  assert.equal(seriesOfRender(files, 'never-tagged.png'), null);
+  // No labels read, or not yet.
+  assert.equal(seriesOfRender(null, name), null);
+
+  // The stored pilot answer gives series g 0.75: shown at 0.5, below the threshold at 0.8.
+  const pilot = {
+    ...emptyAttributionFile('jev-1.14.0'),
+    files: { [name]: entry(siblings, { reason: 'pending' }) },
+  };
+  const at = (t: number) => seriesOfRender(pilotAttributions(pilot, t).files, name);
+  assert.deepEqual(at(0.5), { key: 'sketches/g', label: 'g' });
+  assert.equal(at(0.8), null);
 });
 
 const fileStamp = (d: Date) =>

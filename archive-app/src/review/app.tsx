@@ -40,6 +40,7 @@ import {
   groupingParam,
   pilotParam,
   seriesKeyOf,
+  seriesOfRender,
   thumbUrl,
   UNLABELLED,
   withGrouping,
@@ -145,6 +146,7 @@ const SHORTCUTS: Shortcut[] = [
   [['s'], 'star as keeper · or star / un-star the selection'],
   [['S'], 'keepers only'],
   [['v'], 'group by day / by series'],
+  [['e'], 'open the series page of the current export'],
   [['u'], 'back to the ledger, from a series'],
   [['n'], 'sort ledger: recent / count'],
   [['c'], 'copy file path'],
@@ -347,6 +349,7 @@ export function LightTable() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const barRef = useRef<HTMLElement | null>(null);
   const run = useRef<Run | null>(null);
   const starQueue = useRef<Promise<void>>(Promise.resolve());
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -849,6 +852,11 @@ export function LightTable() {
         if (selected.size > 0) setPicked(NONE);
         else toggleSheet(!sheetOpen);
         break;
+      case 'e':
+        handled();
+        // The bar's one link is the current render's series, there only when it has one.
+        barRef.current?.querySelector('a')?.click();
+        break;
       case 'u':
         if (sketchView) {
           // From the sheet or the loupe, up to the ledger on this group.
@@ -921,11 +929,14 @@ export function LightTable() {
   const listView = showLedger || sketchMissing;
   const starsNext = shouldStar(selected, keepers);
   const seriesLink = sketchView && day && day.key !== UNLABELLED;
+  // By series the bar already opens with it.
+  const currentSeries =
+    mode === 'day' && current && !keepersEmpty ? seriesOfRender(files, current.name) : null;
   const unlabelledCount = ledgerRows.find((r) => r.key === UNLABELLED)?.count ?? 0;
 
   return (
     <div className="sys lt">
-      <header className="lt-bar">
+      <header className="lt-bar" ref={barRef}>
         <div className="lt-group" aria-label={sketchView ? 'Series' : 'Day'}>
           {listView ? (
             <span className="sys-label">by series</span>
@@ -977,6 +988,16 @@ export function LightTable() {
               <FileName item={current} />
             </>
           ) : null}
+          {/* The batch button takes its place in the bar; hidden, it still answers `e`. */}
+          {currentSeries && (
+            <TextLink
+              className="lt-name"
+              href={seriesUrl(currentSeries.key)}
+              hidden={selected.size > 0}
+            >
+              {currentSeries.label}
+            </TextLink>
+          )}
           <span className="sys-label lt-flash" role="status">
             {flash}
           </span>
