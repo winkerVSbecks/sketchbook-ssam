@@ -27,6 +27,8 @@ import {
  * scrubber and an export always agree.
  */
 
+type Meeting = 'calm' | 'chase' | 'catching' | 'both';
+
 export const config = {
   seed: 3,
   /** Cells along one side. */
@@ -50,10 +52,12 @@ export const config = {
   /** The turn a flock takes together. */
   wander: 0.25,
 
-  /** How flocks meet. At 0 they only get out of each other's way. `catching` lets a passing flock's
-   * heading rub off; with `chase`, one flock in every `hunters` goes after its nearest neighbour. */
-  catching: 0,
-  chase: 0,
+  /** How flocks meet. When calm they only get out of each other's way. `catching` is how much a
+   * passing flock's heading rubs off, and `chase` how hard one flock in every `hunters` goes after
+   * its nearest neighbour; each counts only in the versions that use it. */
+  meeting: 'calm' as Meeting,
+  catching: 2,
+  chase: 2,
   hunters: 3,
 
   /** Turning away from cells that are taken. */
@@ -74,6 +78,9 @@ export const config = {
   margin: 0.04,
   paletteSeed: 30,
 };
+
+const chases = () => config.meeting === 'chase' || config.meeting === 'both';
+const catches = () => config.meeting === 'catching' || config.meeting === 'both';
 
 /** Share of the loop spent filling, then holding the full page. The rest clears it. */
 const FILL = 0.74;
@@ -177,7 +184,7 @@ type Fill = {
 const simKeys = [
   ...['seed', 'cells', 'flocks', 'size', 'directions', 'separation', 'alignment', 'cohesion'],
   ...['turning', 'reach', 'personal', 'wake', 'wakeLength', 'wander', 'walls', 'hug', 'recruit'],
-  ...['settle', 'stub', 'catching', 'chase', 'hunters'],
+  ...['settle', 'stub', 'meeting', 'catching', 'chase', 'hunters'],
 ] as (keyof typeof config)[];
 const simKey = () => simKeys.map((k) => config[k]).join();
 
@@ -239,7 +246,11 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
 
   /** Flies the flock until no cell is free. */
   const simulate = async (): Promise<Fill> => {
-    const c = { ...config };
+    const c = {
+      ...config,
+      chase: chases() ? config.chase : 0,
+      catching: catches() ? config.catching : 0,
+    };
     const began = performance.now();
     const grid = c.cells;
     const total = grid * grid;
@@ -412,6 +423,25 @@ function createPanel(onChange: () => void) {
   const pane = new Pane({ title: 'Flocking meets nalee' }) as any;
   pane.containerElem_.style.zIndex = 1;
 
+  const meeting = pane.addFolder({ title: 'when flocks meet' });
+  meeting.addBinding(config, 'meeting', {
+    label: 'version',
+    options: { calm: 'calm', chase: 'chase', 'catch headings': 'catching', both: 'both' },
+  });
+  const chase = [
+    meeting.addBinding(config, 'chase', { min: 0, max: 4, step: 0.01 }),
+    meeting.addBinding(config, 'hunters', { label: 'one hunts in', min: 2, max: 8, step: 1 }),
+  ];
+  const catching = [
+    meeting.addBinding(config, 'catching', { label: 'catch headings', min: 0, max: 3, step: 0.01 }),
+  ];
+  // only the sliders the chosen version uses are live
+  const showUsed = () => {
+    for (const b of chase) b.disabled = !chases();
+    for (const b of catching) b.disabled = !catches();
+  };
+  showUsed();
+
   const page = pane.addFolder({ title: 'page' });
   page.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
   page.addBinding(config, 'cells', { min: 40, max: 480, step: 1 });
@@ -435,11 +465,6 @@ function createPanel(onChange: () => void) {
   flock.addBinding(config, 'wake', { min: 0, max: 3, step: 0.01 });
   flock.addBinding(config, 'wakeLength', { label: 'wake length', min: 1, max: 400, step: 1 });
 
-  const meeting = pane.addFolder({ title: 'when flocks meet' });
-  meeting.addBinding(config, 'catching', { label: 'catch headings', min: 0, max: 3, step: 0.01 });
-  meeting.addBinding(config, 'chase', { min: 0, max: 4, step: 0.01 });
-  meeting.addBinding(config, 'hunters', { label: 'one hunts in', min: 2, max: 8, step: 1 });
-
   const nalee = pane.addFolder({ title: 'nalee' });
   nalee.addBinding(config, 'walls', { min: 0, max: 2, step: 0.01 });
   nalee.addBinding(config, 'hug', { min: 0, max: 2, step: 0.01 });
@@ -455,7 +480,10 @@ function createPanel(onChange: () => void) {
   reroll('New flocks', 'seed', 9999);
   reroll('New colours', 'paletteSeed', 999);
 
-  pane.on('change', onChange);
+  pane.on('change', () => {
+    showUsed();
+    onChange();
+  });
   return pane;
 }
 
