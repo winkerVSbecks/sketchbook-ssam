@@ -32,11 +32,12 @@ export const seriesHref = (id: string): string =>
 
 const trimSlash = (pathname: string) => pathname.replace(/\/+$/, '') || '/';
 
-function safeDecode(text: string): string {
+/** Null for an address that is not valid encoding, so it leads nowhere. */
+function safeDecode(text: string): string | null {
   try {
     return decodeURIComponent(text);
   } catch {
-    return text;
+    return null;
   }
 }
 
@@ -45,7 +46,8 @@ export function matchRoute(pathname: string): Route | null {
   const path = trimSlash(pathname);
   if (Object.hasOwn(PATHS, path)) return { key: PATHS[path]! };
   const series = path.match(/^\/series\/(.+)$/);
-  return series ? { key: 'series', id: safeDecode(series[1]!) } : null;
+  const id = series && safeDecode(series[1]!);
+  return id ? { key: 'series', id } : null;
 }
 
 /** An Atlas view hash (`viewToHash` in ../atlas/model.ts) opens with one of its keys. */

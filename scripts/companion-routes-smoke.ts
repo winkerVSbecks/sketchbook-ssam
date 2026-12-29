@@ -23,7 +23,7 @@ assert.deepEqual(matchRoute('/styleguide'), { key: 'styleguide' });
 assert.deepEqual(matchRoute('/series/nalee'), { key: 'series', id: 'nalee' });
 assert.deepEqual(matchRoute('/series/sketches/nalee'), { key: 'series', id: 'sketches/nalee' });
 assert.deepEqual(matchRoute('/series/a%20b'), { key: 'series', id: 'a b' });
-assert.deepEqual(matchRoute('/series/%E0%A4%A'), { key: 'series', id: '%E0%A4%A' });
+assert.equal(matchRoute('/series/%E0%A4%A'), null, 'an address that cannot be decoded');
 for (const path of ['/series', '/nope', '/constructor', '/renders/nope']) {
   assert.equal(matchRoute(path), null, path);
 }
