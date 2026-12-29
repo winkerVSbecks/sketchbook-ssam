@@ -1,0 +1,186 @@
+/* Layout of the Posts place. Type, ink and controls come from the design system
+   (../system); every class here is prefixed `po-`. */
+.po {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.po-views,
+.po-bar {
+  flex: none;
+  padding: 0.5rem var(--sys-gutter);
+}
+.po-views {
+  border-bottom: var(--sys-hairline);
+}
+.po-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 2rem;
+}
+.po-bar > [role='alert'] {
+  margin-left: auto;
+}
+.po-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sys-gutter);
+}
+.po-text {
+  max-width: 58ch;
+  margin: 1rem 0 1.5rem;
+  padding-left: var(--sys-axis);
+}
+.po-section {
+  margin-top: 4rem;
+}
+.po-section > .sys-rail {
+  margin-bottom: 1.5rem;
+}
+
+/* ---------- batch ---------- */
+
+.po-figure {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--sys-gutter);
+}
+.po-work {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* The hairline shows where a blank or white export ends. A video needs a layer
+   of its own, or Chrome rounds its picture apart from its border. */
+.po-work > * {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border: var(--sys-hairline);
+}
+.po-work > video {
+  will-change: transform;
+}
+.po-figure figcaption {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  padding-top: 0.75rem;
+  text-align: center;
+}
+.po-figure figcaption > * {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.po-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.75rem var(--sys-gutter) 1rem;
+}
+.po-actions > .sys-field {
+  width: 18rem;
+}
+
+/* ---------- thumbnails ---------- */
+
+.po-missing {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  text-align: center;
+}
+
+/* ---------- calendar ---------- */
+
+.po-weekdays,
+.po-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.po-weekdays > * {
+  padding: 0.25rem var(--sys-axis);
+}
+.po-calendar {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: var(--sys-hairline);
+  border-left: var(--sys-hairline);
+}
+.po-day {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-right: var(--sys-hairline);
+  border-bottom: var(--sys-hairline);
+}
+.po-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 0.5rem;
+  padding: 0.25rem var(--sys-axis);
+}
+.po-day-head,
+.po-weekdays {
+  letter-spacing: 0;
+}
+.po-today {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.po-day-post {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--sys-axis) var(--sys-axis) 0;
+  color: var(--sys-fg);
+  text-decoration: none;
+}
+.po-day-post img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.po-day-title {
+  padding: 0.25rem 0;
+  font: var(--sys-type-caption);
+  overflow-wrap: anywhere;
+}
+a.po-day-post > .po-day-title {
+  text-decoration: underline;
+}
+
+/* One day to a row, and only the days with something in them. */
+@media (max-width: 720px) {
+  .po-weekdays,
+  .po-day[data-empty='true'] {
+    display: none;
+  }
+  .po-calendar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .po-views,
+  .po-bar,
+  .po-page,
+  .po-figure,
+  .po-actions {
+    padding-inline: 1rem;
+  }
+  .po .sys-sheet {
+    --sys-sheet-min: 9rem;
+  }
+}

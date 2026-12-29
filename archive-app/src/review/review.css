@@ -1,6 +1,5 @@
 /* Layout of the Light Table and the pilot sheet. Type, ink and controls come
    from the design system (../system); every class here is prefixed `lt-`. */
-@import './posts.css';
 
 /* ---------- frame ---------- */
 

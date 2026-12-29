@@ -1,17 +1,25 @@
 /**
- * `/posts`: decide which picked renders get posted. One render at a time, keyboard first:
+ * The current batch on `/posts`: decide which picked renders get posted. One render at a time, keyboard first:
  * `P` post, `N` no, `X` reject the whole sketch (or undo), arrows move. After the last render
  * comes an overview of the batch. Answers save as they are made.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { parseName } from './model.ts';
-import { groupId, type PostMarks, type PostPick } from './posts.ts';
+import { parseName } from '../review/model.ts';
+import { groupId, type PostMarks, type PostPick } from '../review/posts.ts';
+import {
+  Button,
+  ContactSheet,
+  EmptyState,
+  Field,
+  Mark,
+  Specimen,
+  TextLink,
+  ToggleGroup,
+} from '../system/index.ts';
+import { fileUrl, seriesUrl, Thumb } from './parts.tsx';
 
-type Batch = { picks: PostPick[]; marks: PostMarks; groupSizes: Record<string, number> };
+type BatchData = { picks: PostPick[]; marks: PostMarks; groupSizes: Record<string, number> };
 type Verdict = 'post' | 'no';
-
-const fileUrl = (name: string) => `/output/${encodeURIComponent(name)}`;
-const thumbUrl = (name: string) => `/thumbs/${encodeURIComponent(name)}`;
 
 const groupName = ({ group }: PostPick) =>
   group.kind === 'series' ? group.key.replace(/^sketches\//, '') : 'this session';
@@ -27,8 +35,8 @@ async function post(url: string, body: unknown): Promise<void> {
   if (!res.ok) throw new Error(`${url} answered ${res.status}`);
 }
 
-export function PostsSheet() {
-  const [batch, setBatch] = useState<Batch | 'missing' | null>(null);
+export function Batch() {
+  const [batch, setBatch] = useState<BatchData | 'missing' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [at, setAt] = useState(0);
   const [note, setNote] = useState('');
@@ -38,12 +46,12 @@ export function PostsSheet() {
     const res = await fetch('/api/posts');
     if (res.status === 404) return setBatch('missing');
     if (!res.ok) throw new Error('Could not read the batch or its answers.');
-    const next = (await res.json()) as Batch;
+    const next = (await res.json()) as BatchData;
     setBatch(next);
     return next;
   }, []);
 
-  const moveTo = useCallback((index: number, from: Batch) => {
+  const moveTo = useCallback((index: number, from: BatchData) => {
     const next = Math.max(0, Math.min(from.picks.length, index));
     setAt(next);
     const name = from.picks[next]?.name;
@@ -75,7 +83,7 @@ export function PostsSheet() {
       if (next && step) moveTo(at + step, next);
       setError(null);
     } catch {
-      setError('That was not saved. Is the Light Table still running?');
+      setError('That was not saved. Is the companion still running?');
     } finally {
       saving.current = false;
     }
@@ -98,6 +106,8 @@ export function PostsSheet() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!ready || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      // A dialog over the page has the keys: a letter typed there must not mark a render.
+      if (document.querySelector('dialog[open]')) return;
       if (e.target instanceof HTMLInputElement) {
         if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
         return;
@@ -115,44 +125,52 @@ export function PostsSheet() {
 
   if (batch === 'missing') {
     return (
-      <div className="posts empty">No batch yet. Ask Claude to pick some renders to post.</div>
+      <div className="po-page">
+        <EmptyState title="No batch yet">Ask Claude to pick some renders to post.</EmptyState>
+      </div>
     );
   }
-  if (!ready) return <div className="posts empty">{error ?? 'Loading…'}</div>;
+  if (!ready) {
+    return (
+      <div className="po-page">
+        {error ? <EmptyState title="No batch to show">{error}</EmptyState> : 'Loading…'}
+      </div>
+    );
+  }
 
   const { picks, marks, groupSizes } = ready;
   const count = (v: Verdict) => picks.filter((p) => marks.marks[p.name]?.verdict === v).length;
   const left = picks.filter((p) => !(p.name in marks.marks) && !isRejected(p)).length;
 
   const header = (title: string) => (
-    <header className="posts-bar">
-      <span className="posts-title">{title}</span>
+    <header className="po-bar sys-label">
+      <span>{title}</span>
       <span>
         {count('post')} post · {count('no')} no · {left} left
       </span>
-      {error ? (
-        <span className="posts-error" role="alert">
-          {error}
-        </span>
-      ) : null}
+      {error ? <span role="alert">{error}</span> : null}
     </header>
   );
 
   if (!pick) {
     return (
-      <div className="posts">
+      <>
         {header(left ? `${plural(left, 'render')} still to mark` : 'All marked')}
-        <div className="posts-grid">
-          {picks.map((p, i) => (
-            <button key={p.name} type="button" onClick={() => moveTo(i, ready)}>
-              <img src={thumbUrl(p.name)} alt={p.alt} loading="lazy" />
-              <span>
-                {isRejected(p) ? 'sketch rejected' : (marks.marks[p.name]?.verdict ?? 'unmarked')}
-              </span>
-            </button>
-          ))}
+        <div className="po-page">
+          <ContactSheet label="Batch">
+            {picks.map((p, i) => (
+              <Specimen
+                key={p.name}
+                code={isRejected(p) ? 'sketch rejected' : (marks.marks[p.name]?.verdict ?? '–')}
+                title={`${i + 1}/${picks.length}`}
+                onClick={() => moveTo(i, ready)}
+              >
+                <Thumb name={p.name} alt={p.alt} />
+              </Specimen>
+            ))}
+          </ContactSheet>
         </div>
-      </div>
+      </>
     );
   }
 
@@ -160,52 +178,65 @@ export function PostsSheet() {
   const rejected = isRejected(pick);
   const size = groupSizes[groupId(pick.group)] ?? 0;
   return (
-    <div className="posts">
+    <>
       {header(`${at + 1} / ${picks.length}`)}
-      <figure className="posts-figure">
-        {parseName(pick.name).kind === 'video' ? (
-          <video
-            key={pick.name}
-            src={fileUrl(pick.name)}
-            aria-label={pick.alt}
-            autoPlay
-            loop
-            muted
-            playsInline
-          />
-        ) : (
-          <img key={pick.name} src={fileUrl(pick.name)} alt={pick.alt} />
-        )}
+      <figure className="po-figure">
+        <div className="po-work">
+          {parseName(pick.name).kind === 'video' ? (
+            <video
+              key={pick.name}
+              src={fileUrl(pick.name)}
+              aria-label={pick.alt}
+              autoPlay
+              loop
+              muted
+              playsInline
+            />
+          ) : (
+            <img key={pick.name} src={fileUrl(pick.name)} alt={pick.alt} />
+          )}
+        </div>
         <figcaption>
-          <span className="fname">{pick.name}</span> {pick.alt}
+          <span className="sys-label">
+            {pick.name}
+            {pick.group.kind === 'series' && (
+              <>
+                {' · '}
+                <TextLink href={seriesUrl(pick.group.key)}>{groupName(pick)}</TextLink>
+              </>
+            )}
+          </span>
+          <span>{pick.alt}</span>
         </figcaption>
       </figure>
-      <div className="posts-actions">
-        <button type="button" onClick={() => moveTo(at - 1, ready)} disabled={at === 0}>
+      <div className="po-actions">
+        <Button onClick={() => moveTo(at - 1, ready)} disabled={at === 0}>
           ← Back
-        </button>
-        <button type="button" aria-pressed={verdict === 'no'} onClick={() => mark(pick, 'no')}>
-          No (N)
-        </button>
-        <button type="button" aria-pressed={verdict === 'post'} onClick={() => mark(pick, 'post')}>
-          Post (P)
-        </button>
-        <button type="button" onClick={() => moveTo(at + 1, ready)}>
-          Skip →
-        </button>
-        <input
+        </Button>
+        <ToggleGroup<Verdict | 'none'>
+          label="Answer"
+          options={[
+            { value: 'no', label: 'No (N)' },
+            { value: 'post', label: 'Post (P)' },
+          ]}
+          value={verdict ?? 'none'}
+          onChange={(v) => v !== 'none' && void mark(pick, v)}
+        />
+        <Button onClick={() => moveTo(at + 1, ready)}>Skip →</Button>
+        <Field
+          label="Why?"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           maxLength={500}
-          placeholder="Why? (optional)"
-          aria-label="Reason (optional)"
+          placeholder="optional"
         />
-        <button type="button" aria-pressed={rejected} onClick={() => toggleReject(pick)}>
+        <Button aria-pressed={rejected} onClick={() => void toggleReject(pick)}>
+          <Mark on={rejected} />
           {rejected
             ? `Undo: ${groupName(pick)} is rejected (X)`
             : `Reject all of ${groupName(pick)} (${plural(size, 'render')}) (X)`}
-        </button>
+        </Button>
       </div>
-    </div>
+    </>
   );
 }

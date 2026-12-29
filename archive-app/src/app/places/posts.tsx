@@ -1,6 +1,3 @@
-import { PostsSheet } from '../../review/posts-sheet.tsx';
-import '../../review/review.css';
+import { Posts } from '../../posts/posts.tsx';
 
-export default function Posts() {
-  return <PostsSheet />;
-}
+export default Posts;
