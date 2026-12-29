@@ -13,7 +13,7 @@
  * `/renders?pilot=<t>` shows the stored pilot answers instead, labelled client-side at threshold `t`
  * (marked `pilot · ≥ t` in the header); sketches.json is never read.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AttributionFile, FileAttribution } from './attribution.ts';
 import {
   buildLedger,
@@ -42,8 +42,17 @@ type Progress = { done: number; total: number };
 /** `null` while loading; `'missing'` when there is no usable sketches.json. */
 type Attributions = AttributionFile | null | 'missing';
 
-/** `?pilot=<t>`: the threshold the stored pilot is viewed at, or null for the real labels. */
-const PILOT_THRESHOLD = pilotParam(window.location.search);
+const onPopState = (changed: () => void) => {
+  window.addEventListener('popstate', changed);
+  return () => window.removeEventListener('popstate', changed);
+};
+
+/**
+ * `?pilot=<t>`: the threshold the stored pilot is viewed at, or null for the real labels.
+ * Read again on every render, so it follows a router that changes the address without a reload.
+ */
+const usePilotThreshold = () =>
+  useSyncExternalStore(onPopState, () => pilotParam(window.location.search));
 
 const isStringOrNull = (v: unknown) => v === null || typeof v === 'string';
 
@@ -396,6 +405,7 @@ function Ledger({
 }
 
 export function LightTable() {
+  const pilotThreshold = usePilotThreshold();
   const [names, setNames] = useState<string[] | null>(null);
   const [root, setRoot] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -422,15 +432,18 @@ export function LightTable() {
 
   useEffect(() => {
     let cancelled = false;
+    // Back to loading, so one source's labels never show under the other's name.
+    setNames(null);
+    setLoadError(null);
     Promise.all([
       fetch('/api/index').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`)))),
       fetch('/api/keepers').then((r) => (r.ok ? r.json() : [])),
       // 404 (no file yet) and 503 (malformed) both read as missing; never fatal.
-      fetch(PILOT_THRESHOLD === null ? '/api/sketches' : '/api/sketches?source=pilot')
+      fetch(pilotThreshold === null ? '/api/sketches' : '/api/sketches?source=pilot')
         .then((r) => (r.ok ? r.json() : 'missing'))
         .then(asAttributions)
         .then((a) =>
-          a === 'missing' || PILOT_THRESHOLD === null ? a : pilotAttributions(a, PILOT_THRESHOLD),
+          a === 'missing' || pilotThreshold === null ? a : pilotAttributions(a, pilotThreshold),
         )
         .catch(() => 'missing' as const),
     ])
@@ -451,7 +464,7 @@ export function LightTable() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pilotThreshold]);
 
   const full = useMemo(() => (names ? buildTimeline(names) : null), [names]);
   const keptNames = useMemo(
@@ -952,9 +965,9 @@ export function LightTable() {
             </span>
           )}
           {keepersOnly && <span>keepers · {kept?.items.length ?? 0}</span>}
-          {PILOT_THRESHOLD !== null && (
+          {pilotThreshold !== null && (
             <span className="quiet" title="Pilot answers, not the real labels">
-              pilot · ≥ {PILOT_THRESHOLD}
+              pilot · ≥ {pilotThreshold}
             </span>
           )}
           <button
@@ -998,7 +1011,7 @@ export function LightTable() {
           </p>
         ) : sketchMissing ? (
           <p className="empty">
-            {PILOT_THRESHOLD === null ? (
+            {pilotThreshold === null ? (
               <>
                 No sketch labels yet — run <code>npm run tag:output</code>.
               </>
