@@ -13,6 +13,8 @@
  *   GET  /api/posts          — current post batch, answers and group sizes
  *   POST /api/post-marks     — { name, verdict: 'post' | 'no' | null, note } set one answer
  *   POST /api/post-rejects   — { group, rejected } reject a whole sketch, or undo it
+ *   GET  /api/status         — what is new or stale; ?since=<ISO time or ms> counts renders after it
+ *   GET  /api/series/<id>    — one series joined across archive, Atlas, renders and posts
  *   POST /api/reveal         — { name } → reveal the file in Finder
  *   GET  /api/progress       — thumbnail cache progress { done, total }
  *   GET  /output/<name>      — original file, with Range support for video
@@ -32,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
 import ffmpeg from '@ffmpeg-installer/ffmpeg';
+import { createWorkSource } from '../../data/server/work-source.ts';
 import type { AttributionFile } from '../attribution.ts';
 import { groupId, grouper, sessionsOf, type PostPick } from '../posts.ts';
 import { readPilotTruth, setPilotTruth } from './pilot-truth.ts';
@@ -217,6 +220,7 @@ export function reviewServer(): Plugin {
   const inFlight = new Map<string, Promise<void>>();
   const failed = new Set<string>();
   const progress = { done: 0, total: 0 };
+  const work = createWorkSource({ repoRoot, listRenders: listMedia });
 
   // Corrupt exports (truncated recordings, etc.) fail thumbnailing every
   // time; remember them by mtime in failed.json so restarts don't re-decode
@@ -470,6 +474,26 @@ export function reviewServer(): Plugin {
             if (await setRejected(postMarksPath, known.group, rejected))
               sendJson(res, { ok: true });
             else sendJson(res, { error: 'malformed' }, 503);
+            return;
+          }
+
+          if (route === '/api/status' && req.method === 'GET') {
+            const raw = url.searchParams.get('since');
+            const since = raw === null ? null : new Date(/^\d+$/.test(raw) ? Number(raw) : raw);
+            if (since && Number.isNaN(since.getTime())) {
+              sendJson(res, { error: 'bad since' }, 400);
+              return;
+            }
+            sendJson(res, await work.status(since));
+            return;
+          }
+
+          if (route.startsWith('/api/series/') && req.method === 'GET') {
+            const series = await work.series(
+              decodeURIComponent(route.slice('/api/series/'.length)),
+            );
+            if (series) sendJson(res, series);
+            else sendJson(res, { error: 'unknown series' }, 404);
             return;
           }
 
