@@ -7,13 +7,9 @@
  * Both answer 409 with a plain `error` when the file cannot be used or the change was refused.
  */
 import type { IncomingMessage } from 'node:http';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { ChangeError, parseChange } from '../model.ts';
 import { createGalleriesStore } from './store.ts';
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -22,8 +18,9 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function galleriesServer(): Plugin {
-  const store = createGalleriesStore(repoRoot);
+/** `root` is the folder that holds `galleries.json`, `src/sketches` and the standalone pages. */
+export function galleriesServer(root: string): Plugin {
+  const store = createGalleriesStore(root);
   return {
     name: 'galleries-server',
     configureServer(server) {
