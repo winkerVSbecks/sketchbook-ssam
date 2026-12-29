@@ -71,7 +71,6 @@ function Histogram({ nodes, pick, onPick }: HistogramProps) {
             <button
               key={month}
               type="button"
-              className="sys-invert"
               title={`${month.replace('-', '.')} · ${all} sketch${all === 1 ? '' : 'es'}`}
               aria-label={`${month}, ${all} sketches`}
               aria-pressed={active}

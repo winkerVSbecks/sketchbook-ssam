@@ -97,6 +97,7 @@
 .atlas-hist-bars {
   display: flex;
   height: 5rem;
+  margin-top: 1rem; /* room for the pointer above the tallest bar */
   border-bottom: var(--sys-hairline);
 }
 .atlas-hist-bars button {
@@ -107,10 +108,23 @@
   color: inherit;
   background: none;
   border: 0;
+  outline: none;
   cursor: pointer;
 }
 .atlas-hist-bars button:disabled {
   cursor: default;
+}
+/* Fill is data here, so a bar never inverts: an arrow above the chart points at
+   the month under the mouse or the keyboard. It is a border, not a background,
+   so it survives high contrast. */
+.atlas-hist-bars button:is(:hover, :focus-visible):not(:disabled)::before {
+  content: '';
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: calc(50% - 6px);
+  border: 6px solid transparent;
+  border-top: 8px solid var(--sys-ink);
+  border-bottom: 0;
 }
 .atlas-hist-all,
 .atlas-hist-part {
