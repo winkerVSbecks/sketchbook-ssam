@@ -283,11 +283,3 @@ export function buildLedger(
     };
   });
 }
-
-/** Time-of-day label for the header, from the filename stamp. */
-export function timeLabel(item: Item): string | null {
-  if (item.ts === null) return null;
-  const d = new Date(item.ts);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`;
-}
