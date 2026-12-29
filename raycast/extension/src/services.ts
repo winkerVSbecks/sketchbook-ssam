@@ -1,5 +1,5 @@
 /**
- * State and control of the sketchbook servers, through the script commands in
+ * State and control of the sketchbook server, through the script commands in
  * `raycast/`. No Raycast imports, so `scripts/raycast-widget-smoke.ts` can run it.
  */
 import { execFile } from 'node:child_process';
@@ -11,11 +11,16 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-export type Service = {
+/** A server `_service.sh` may have recorded. */
+export type Recorded = {
   /** Name of the pid file `_service.sh` writes. */
   name: string;
   title: string;
   port: number;
+};
+
+/** One that can be started too. */
+export type Service = Recorded & {
   /** The toggle script beside `_service.sh`. */
   script: string;
 };
@@ -23,13 +28,34 @@ export type Service = {
 /** `external` is a server someone started elsewhere: it can be opened, not stopped. */
 export type ServiceState = 'off' | 'starting' | 'running' | 'external';
 
-export const SERVICES: Service[] = [
-  { name: 'archive', title: 'Archive Site', port: 4173, script: 'toggle-archive-site.sh' },
-  { name: 'review', title: 'Light Table', port: 5180, script: 'toggle-light-table.sh' },
-  { name: 'atlas', title: 'Atlas', port: 5182, script: 'toggle-atlas.sh' },
+export const COMPANION: Service = {
+  name: 'companion',
+  title: 'Companion',
+  port: 5180,
+  script: 'toggle-companion.sh',
+};
+
+/** The apps the Companion replaced. Nothing starts them now, but one may still be running. */
+export const RETIRED: Recorded[] = [
+  { name: 'archive', title: 'Archive Site', port: 4173 },
+  { name: 'review', title: 'Light Table', port: 5180 },
+  { name: 'atlas', title: 'Atlas', port: 5182 },
 ];
 
-export const serviceUrl = ({ port }: Service) => `http://localhost:${port}/`;
+export type PlaceId = 'desk' | 'renders' | 'works' | 'posts' | 'galleries';
+
+export type Place = { id: PlaceId; title: string; path: string };
+
+/** The Companion's masthead, in its order (`archive-app/src/app/routes.tsx`). */
+export const PLACES: Place[] = [
+  { id: 'desk', title: 'Desk', path: '/' },
+  { id: 'renders', title: 'Renders', path: '/renders' },
+  { id: 'works', title: 'Works', path: '/works' },
+  { id: 'posts', title: 'Posts', path: '/posts' },
+  { id: 'galleries', title: 'Galleries', path: '/galleries' },
+];
+
+export const urlOf = ({ port }: Recorded, path = '/') => `http://localhost:${port}${path}`;
 
 export const expandHome = (path: string) => path.trim().replace(/^~(?=\/|$)/, homedir());
 
@@ -60,7 +86,7 @@ function isOurs(repo: string, name: string): boolean {
   }
 }
 
-export async function readState(repo: string, service: Service): Promise<ServiceState> {
+export async function readState(repo: string, service: Recorded): Promise<ServiceState> {
   const listening = await isListening(service.port);
   if (isOurs(repo, service.name)) return listening ? 'running' : 'starting';
   return listening ? 'external' : 'off';
@@ -68,29 +94,36 @@ export async function readState(repo: string, service: Service): Promise<Service
 
 const inFlight = new Set<string>();
 
-/**
- * Starts or stops a service. The scripts are toggles, so a click on an outdated
- * row would do the opposite of its label: read the state again first, and never
- * run two at once. Returns whether anything was run.
- */
-export async function setPower(
-  repo: string,
-  service: Service,
-  power: 'on' | 'off',
-): Promise<boolean> {
-  if (inFlight.has(service.name)) return false;
-  inFlight.add(service.name);
+/** Runs `change` unless one is already under way for this server. Returns whether it ran anything. */
+async function exclusively(name: string, change: () => Promise<boolean>): Promise<boolean> {
+  if (inFlight.has(name)) return false;
+  inFlight.add(name);
   try {
-    const state = await readState(repo, service);
-    const applies = power === 'on' ? state === 'off' : state === 'running' || state === 'starting';
-    if (!applies) return false;
-
-    // The servers open the browser themselves once ready, unless BROWSER=none.
-    const env = { ...process.env };
-    delete env.BROWSER;
-    await run(join(repo, 'raycast', service.script), [], { env });
-    return true;
+    return await change();
   } finally {
-    inFlight.delete(service.name);
+    inFlight.delete(name);
   }
 }
+
+/**
+ * Starts a server that is off. The script is a toggle, so on an outdated row it would do the
+ * opposite of its label: the state is read again first. The server opens `path` itself once ready.
+ * Returns whether it was started.
+ */
+export const start = (repo: string, service: Service, path = '/'): Promise<boolean> =>
+  exclusively(service.name, async () => {
+    if ((await readState(repo, service)) !== 'off') return false;
+    // BROWSER=none would keep the page from opening.
+    const env = { ...process.env };
+    delete env.BROWSER;
+    await run(join(repo, 'raycast', service.script), [path], { env });
+    return true;
+  });
+
+/** Stops a server `_service.sh` recorded, and no other. Returns whether there was one. */
+export const stop = (repo: string, { name, port }: Recorded): Promise<boolean> =>
+  exclusively(name, async () => {
+    if (!isOurs(repo, name)) return false;
+    await run(join(repo, 'raycast', '_service.sh'), [name, String(port), '--stop']);
+    return true;
+  });

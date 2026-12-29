@@ -1,20 +1,36 @@
 /**
- * Node smoke test for `raycast/extension/src/services.ts`: runs the real
- * `_service.sh` in a throwaway repo, on a free port, with a stand-in server.
+ * Node smoke test for `raycast/`: runs the real `_service.sh` and `toggle-companion.sh` in a
+ * throwaway repo, on a free port, with a stand-in server. Never touches :5180 or `.raycast/`.
  * Run: `npx tsx scripts/raycast-widget-smoke.ts`
  */
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { matchRoute } from '../archive-app/src/app/router';
 import {
-  SERVICES,
+  COMPANION,
+  PLACES,
+  RETIRED,
   expandHome,
   isSketchbook,
   readState,
-  setPower,
+  start,
+  stop,
+  urlOf,
+  type Recorded,
   type Service,
   type ServiceState,
 } from '../raycast/extension/src/services';
@@ -24,21 +40,91 @@ const listen = (port = 0) =>
     const server = createServer().listen(port, 'localhost', () => resolve(server));
   });
 
-async function main() {
-  // The widget's table must match the scripts it runs.
-  for (const { name, port, script } of SERVICES) {
-    const text = readFileSync(join('raycast', script), 'utf8');
-    assert.match(text, new RegExp(`_service\\.sh" ${name} ${port} `), script);
-  }
-  assert.equal(expandHome('~/a'), join(homedir(), 'a'));
-  assert.equal(expandHome('/a/~b'), '/a/~b');
-
+async function freePort(): Promise<number> {
   const probe = await listen();
   const { port } = probe.address() as AddressInfo;
   await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
 
+const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
+
+function checkTables() {
+  // The widget's port must match the script it runs, the status line and the server itself.
+  const { name, port, script } = COMPANION;
+  assert.match(
+    readFileSync(join('raycast', script), 'utf8'),
+    new RegExp(`_service\\.sh" ${name} ${port} ${name} `),
+  );
+  assert.match(
+    readFileSync('raycast/sketchbook-status.sh', 'utf8'),
+    new RegExp(`^status '.+' ${name} ${port}$`, 'm'),
+  );
+  assert.match(
+    readFileSync('archive-app/vite.companion.config.ts', 'utf8'),
+    new RegExp(`\\bport: ${port},`),
+  );
+  const toggles = readdirSync('raycast').filter((file) => file.startsWith('toggle-'));
+  assert.deepEqual(toggles, [script]);
+
+  for (const { id, path } of PLACES) assert.equal(matchRoute(path)?.key, id, path);
+  assert.equal(urlOf(COMPANION), 'http://localhost:5180/');
+  assert.equal(urlOf(COMPANION, '/posts'), 'http://localhost:5180/posts');
+
+  // Without a command the widget does not show in Raycast's Manage Widgets.
+  assert.ok(readJson('raycast/extension/package.json').commands.length > 0);
+
+  assert.equal(expandHome('~/a'), join(homedir(), 'a'));
+  assert.equal(expandHome('/a/~b'), '/a/~b');
+}
+
+/** A repo with the real scripts and npm chain, moved to `port`, and a server that notes its call. */
+function makeRepo(port: number): string {
   const repo = mkdtempSync(join(tmpdir(), 'raycast-widget-'));
-  const service: Service = { name: 'fake', title: 'Fake', port, script: 'toggle-fake.sh' };
+  assert.equal(isSketchbook(repo), false);
+  mkdirSync(join(repo, 'raycast'));
+  mkdirSync(join(repo, 'archive-app'));
+  copyFileSync('raycast/_service.sh', join(repo, 'raycast/_service.sh'));
+  assert.equal(isSketchbook(repo), true);
+
+  const toggle = readFileSync(join('raycast', COMPANION.script), 'utf8');
+  const moved = toggle.replace(` ${COMPANION.port} `, ` ${port} `);
+  assert.ok(!moved.includes(` ${COMPANION.port} `), 'the copy must not know the real port');
+  writeFileSync(join(repo, 'raycast', COMPANION.script), moved, { mode: 0o755 });
+
+  const { scripts } = readJson('package.json');
+  writeFileSync(
+    join(repo, 'package.json'),
+    JSON.stringify({ workspaces: ['archive-app'], scripts: { companion: scripts.companion } }),
+  );
+  const app = readJson('archive-app/package.json');
+  const command: string = app.scripts.companion;
+  assert.match(command, /^vite /);
+  writeFileSync(
+    join(repo, 'archive-app/package.json'),
+    JSON.stringify({
+      name: app.name,
+      version: app.version,
+      scripts: { companion: command.replace(/^vite /, 'node server.js ') },
+    }),
+  );
+  writeFileSync(
+    join(repo, 'archive-app/server.js'),
+    `const { BROWSER = 'unset' } = process.env;
+     require('fs').writeFileSync('call.json', JSON.stringify({ BROWSER, args: process.argv.slice(2) }));
+     setTimeout(() => require('http').createServer().listen(${port}, 'localhost'), 1500);`,
+  );
+  return repo;
+}
+
+async function main() {
+  checkTables();
+
+  const port = await freePort();
+  const repo = makeRepo(port);
+  const service: Service = { ...COMPANION, port };
+  const old: Recorded = { ...RETIRED[2], port: await freePort() };
+
   const waitFor = async (want: ServiceState) => {
     for (let i = 0; i < 100; i++) {
       if ((await readState(repo, service)) === want) return;
@@ -48,49 +134,51 @@ async function main() {
   };
 
   try {
-    assert.equal(isSketchbook(repo), false);
-    mkdirSync(join(repo, 'raycast'));
-    copyFileSync('raycast/_service.sh', join(repo, 'raycast/_service.sh'));
-    writeFileSync(
-      join(repo, 'raycast/toggle-fake.sh'),
-      `#!/bin/bash\nexec "$(dirname "$0")/_service.sh" fake ${port} serve\n`,
-      { mode: 0o755 },
-    );
-    writeFileSync(
-      join(repo, 'server.js'),
-      `require('fs').writeFileSync('browser', process.env.BROWSER ?? 'unset');
-       setTimeout(() => require('http').createServer().listen(${port}, 'localhost'), 1500);`,
-    );
-    writeFileSync(
-      join(repo, 'package.json'),
-      JSON.stringify({ scripts: { serve: 'node server.js' } }),
-    );
-    assert.equal(isSketchbook(repo), true);
-
     assert.equal(await readState(repo, service), 'off');
-    assert.equal(await setPower(repo, service, 'off'), false, 'stop must not start');
+    assert.equal(await stop(repo, service), false, 'stop must not start');
 
     // Two clicks at once start it once.
     const clicks = await Promise.all([
-      setPower(repo, service, 'on'),
-      setPower(repo, service, 'on'),
+      start(repo, service, '/posts'),
+      start(repo, service, '/works'),
     ]);
     assert.deepEqual(clicks, [true, false]);
     assert.equal(await readState(repo, service), 'starting');
     await waitFor('running');
-    assert.equal(readFileSync(join(repo, 'browser'), 'utf8'), 'unset');
-    assert.equal(await setPower(repo, service, 'on'), false, 'start must not stop');
 
-    assert.equal(await setPower(repo, service, 'off'), true);
+    // The route survives both npm scripts. Vite takes the last of a repeated option.
+    const call = readJson(join(repo, 'archive-app/call.json'));
+    assert.equal(call.BROWSER, 'unset');
+    assert.equal(call.args[call.args.lastIndexOf('--open') + 1], '/posts');
+    assert.equal(await start(repo, service), false, 'start must not stop');
+
+    assert.equal(await stop(repo, service), true);
     await waitFor('off');
 
     const outside = await listen(port);
     assert.equal(await readState(repo, service), 'external');
-    assert.equal(await setPower(repo, service, 'off'), false, 'must not touch an outside server');
-    outside.close();
+    assert.equal(await stop(repo, service), false, 'must not touch an outside server');
+    assert.equal(outside.listening, true);
+    await new Promise((resolve) => outside.close(resolve));
+
+    // A server left by one of the old scripts can still be stopped, though nothing can start it.
+    const left = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    const gone = new Promise((resolve) => left.once('exit', (_, signal) => resolve(signal)));
+    const pidFile = join(repo, '.raycast', `${old.name}.pid`);
+    writeFileSync(pidFile, `${left.pid}\n`);
+    assert.equal(await stop(repo, old), true);
+    assert.equal(await gone, 'SIGTERM');
+    assert.equal(existsSync(pidFile), false);
+    assert.equal(await stop(repo, old), false);
+
+    // A pid file whose group is gone neither stops nor starts anything.
+    writeFileSync(pidFile, `${left.pid}\n`);
+    assert.equal(await stop(repo, old), false);
+    assert.equal(await readState(repo, old), 'off');
     console.log('raycast widget: all passed');
   } finally {
-    await setPower(repo, service, 'off');
+    await stop(repo, service);
+    await stop(repo, old);
     rmSync(repo, { recursive: true, force: true });
   }
 }

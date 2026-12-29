@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "sketchbook",
   "title": "Sketchbook",
-  "description": "Shows, starts, stops and opens the sketchbook's local servers",
+  "description": "Starts, stops and opens the Sketchbook Companion",
   "icon": "icon.png",
   "author": "vrn",
   "private": true,
@@ -17,7 +17,7 @@
     {
       "name": "stop-all",
       "title": "Stop All Servers",
-      "description": "Stops every sketchbook server that Raycast started",
+      "description": "Stops the Companion, and any older sketchbook server, that Raycast started",
       "mode": "no-view"
     }
   ],
@@ -25,7 +25,7 @@
     {
       "name": "servers",
       "title": "Sketchbook",
-      "description": "Archive Site, Light Table and Atlas: open, start or stop each one",
+      "description": "The Companion: start or stop it, and open Desk, Renders, Works, Posts or Galleries",
       "interval": "1m"
     }
   ],

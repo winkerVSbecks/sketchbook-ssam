@@ -1,6 +1,9 @@
 #!/bin/bash
 # Shared start/stop toggle for the Raycast script commands beside this file.
 # Usage: _service.sh <name> <port> <npm script> [args for the script…]
+#        _service.sh <name> <port> --stop
+#
+# With --stop it only ever stops, for callers that must not start anything.
 #
 # Any arguments after the script are passed on to it (`npm run <script> --
 # <args>`), e.g. to override the port the script's own config would use.
@@ -42,6 +45,11 @@ if [[ -f "$pidfile" ]]; then
     exit 0
   fi
   rm -f "$pidfile"
+fi
+
+if [[ $script == --stop ]]; then
+  echo "$name was not started here"
+  exit 0
 fi
 
 if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then

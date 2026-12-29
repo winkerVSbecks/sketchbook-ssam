@@ -13,34 +13,56 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 
 import {
-  SERVICES,
+  COMPANION,
+  PLACES,
   expandHome,
   isSketchbook,
   readState,
-  serviceUrl,
-  setPower,
-  type Service,
+  start,
+  stop,
+  urlOf,
+  type Place,
+  type PlaceId,
   type ServiceState,
 } from '../services';
 
 const POLL_MS = 2000;
 
-/** `hint` says what a click on the row does. */
-const STATUS: Record<ServiceState, { icon: Icon; color: Color; hint: string; hintIcon?: Icon }> = {
+/** `hint` says what a click on the power row does. */
+const POWER: Record<ServiceState, { icon: Icon; color: Color; hint: string; hintIcon: Icon }> = {
   off: { icon: Icon.Circle, color: Color.SecondaryText, hint: 'Start', hintIcon: Icon.Play },
   starting: { icon: Icon.CircleProgress50, color: Color.Yellow, hint: 'Stop', hintIcon: Icon.Stop },
   running: { icon: Icon.CircleFilled, color: Color.Green, hint: 'Stop', hintIcon: Icon.Stop },
   external: { icon: Icon.CircleFilled, color: Color.Green, hint: 'Open', hintIcon: Icon.Globe },
 };
 
+const PLACE_ICONS: Record<PlaceId, Icon> = {
+  desk: Icon.House,
+  renders: Icon.Image,
+  works: Icon.AppWindowGrid2x2,
+  posts: Icon.Calendar,
+  galleries: Icon.Layers,
+};
+
+/** Runs a change under a toast that ends with what `change` answers. */
+async function withToast(title: string, change: () => Promise<string>) {
+  const toast = await showToast({ style: Toast.Style.Animated, title });
+  try {
+    toast.title = await change();
+    toast.style = Toast.Style.Success;
+  } catch (error) {
+    toast.style = Toast.Style.Failure;
+    toast.title = `${title} failed`;
+    toast.message = error instanceof Error ? error.message : String(error);
+  }
+}
+
 export default function Servers() {
   const repo = expandHome(getPreferenceValues<{ repo: string }>().repo);
   const found = isSketchbook(repo);
-  const [states, setStates] = useState<ServiceState[]>();
+  const [state, setState] = useState<ServiceState>();
 
-  const refresh = useCallback(async () => {
-    setStates(await Promise.all(SERVICES.map((service) => readState(repo, service))));
-  }, [repo]);
+  const refresh = useCallback(async () => setState(await readState(repo, COMPANION)), [repo]);
 
   useEffect(() => {
     if (!found) return;
@@ -76,80 +98,85 @@ export default function Servers() {
     );
   }
 
-  const power = async (service: Service, to: 'on' | 'off') => {
-    const toast = await showToast({
-      style: Toast.Style.Animated,
-      title: `${to === 'on' ? 'Starting' : 'Stopping'} ${service.title}`,
-    });
-    try {
-      const ran = await setPower(repo, service, to);
-      toast.style = Toast.Style.Success;
-      if (!ran) toast.title = `${service.title} had already changed`;
-      else if (to === 'off') toast.title = `Stopped ${service.title}`;
-      else toast.title = `Started ${service.title}, opens when ready`;
-    } finally {
-      await refresh();
-    }
+  const turnOff = async () => {
+    await withToast(`Stopping ${COMPANION.title}`, async () =>
+      (await stop(repo, COMPANION))
+        ? `Stopped ${COMPANION.title}`
+        : `${COMPANION.title} had already stopped`,
+    );
+    await refresh();
   };
 
-  const visit = async (service: Service) => {
+  /** Opens a place, starting the server first if it is off. */
+  const visit = async ({ title, path }: Place) => {
     // The row can be a poll behind, so decide on the state as it is now.
-    const state = await readState(repo, service);
-    if (state === 'off') return power(service, 'on');
-    if (state === 'starting') {
+    const now = await readState(repo, COMPANION);
+    if (now === 'running' || now === 'external') {
+      await open(urlOf(COMPANION, path));
+      return;
+    }
+    if (now === 'starting') {
       await showToast({
-        title: `${service.title} is still starting`,
+        title: `${COMPANION.title} is still starting`,
         message: 'Try again shortly',
       });
       return;
     }
-    await open(serviceUrl(service));
+    await withToast(`Starting ${COMPANION.title}`, async () =>
+      (await start(repo, COMPANION, path))
+        ? `Started ${COMPANION.title}, ${title} opens when ready`
+        : `${COMPANION.title} had already changed`,
+    );
+    await refresh();
   };
 
-  const rows = states ? SERVICES.map((service, i) => ({ service, state: states[i] })) : [];
-
-  const visitAction = ({ service, state }: (typeof rows)[number]) => (
+  const visitAction = (place: Place) => (
     <Action
-      key={service.name}
-      title={`${state === 'off' ? 'Start' : 'Open'} ${service.title}`}
-      icon={state === 'off' ? Icon.Play : Icon.Globe}
-      onAction={() => visit(service)}
+      key={place.id}
+      title={`Open ${place.title}`}
+      icon={PLACE_ICONS[place.id]}
+      onAction={() => visit(place)}
     />
   );
 
-  // A row has one click: the switch. A server started in a terminal can't be stopped
-  // from here, so its row opens it instead. Opening the others is in the action panel.
-  const rowAction = (row: (typeof rows)[number]) => {
-    const { service, state } = row;
-    if (state === 'off' || state === 'external') return visitAction(row);
-    return (
-      <Action
-        title={`Stop ${service.title}`}
-        icon={Icon.Stop}
-        onAction={() => power(service, 'off')}
-      />
-    );
-  };
+  const [desk] = PLACES;
+  const power = state && POWER[state];
+  // A server started in a terminal can't be stopped from here, so its row opens it instead.
+  const canStop = state === 'running' || state === 'starting';
 
   return (
     <Widget.List
-      isLoading={!states}
+      isLoading={!state}
       layout={Widget.List.Layout.Rows}
-      actions={<ActionPanel>{rows.map(visitAction)}</ActionPanel>}
+      actions={<ActionPanel>{PLACES.map(visitAction)}</ActionPanel>}
     >
-      {rows.map((row) => {
-        const { icon, color, hint, hintIcon } = STATUS[row.state];
-        return (
+      {power && (
+        <Widget.List.Item
+          id={COMPANION.name}
+          title={COMPANION.title}
+          icon={{ source: power.icon, tintColor: power.color }}
+          accessories={[{ text: power.hint, icon: power.hintIcon }]}
+          actions={
+            <ActionPanel>
+              <Action
+                title={`${power.hint} ${COMPANION.title}`}
+                icon={power.hintIcon}
+                onAction={canStop ? turnOff : () => visit(desk)}
+              />
+            </ActionPanel>
+          }
+        />
+      )}
+      {power &&
+        PLACES.map((place) => (
           <Widget.List.Item
-            key={row.service.name}
-            id={row.service.name}
-            title={row.service.title}
-            icon={{ source: icon, tintColor: color }}
-            accessories={[{ text: hint, icon: hintIcon }]}
-            actions={<ActionPanel>{rowAction(row)}</ActionPanel>}
+            key={place.id}
+            id={place.id}
+            title={place.title}
+            icon={{ source: PLACE_ICONS[place.id], tintColor: Color.SecondaryText }}
+            actions={<ActionPanel>{visitAction(place)}</ActionPanel>}
           />
-        );
-      })}
+        ))}
     </Widget.List>
   );
 }

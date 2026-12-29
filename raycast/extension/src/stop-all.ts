@@ -1,6 +1,6 @@
 import { getPreferenceValues, showHUD } from '@raycast/api';
 
-import { SERVICES, expandHome, isSketchbook, setPower } from './services';
+import { COMPANION, RETIRED, expandHome, isSketchbook, stop } from './services';
 
 export default async function StopAll() {
   const repo = expandHome(getPreferenceValues<{ repo: string }>().repo);
@@ -8,7 +8,8 @@ export default async function StopAll() {
     await showHUD('Sketchbook not found: set its folder in preferences');
     return;
   }
-  const stopped = await Promise.all(SERVICES.map((service) => setPower(repo, service, 'off')));
-  const titles = SERVICES.filter((_, i) => stopped[i]).map(({ title }) => title);
+  const servers = [COMPANION, ...RETIRED];
+  const stopped = await Promise.all(servers.map((server) => stop(repo, server)));
+  const titles = servers.filter((_, i) => stopped[i]).map(({ title }) => title);
   await showHUD(titles.length ? `Stopped ${titles.join(', ')}` : 'Nothing to stop');
 }

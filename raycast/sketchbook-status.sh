@@ -9,7 +9,7 @@
 
 # Optional parameters:
 # @raycast.icon images/icon.png
-# @raycast.description Which of Archive Site, Light Table and Atlas are running
+# @raycast.description Whether the Sketchbook Companion is running
 
 # Read-only: never starts or stops anything, so it is safe on a refresh timer.
 state="$(cd "$(dirname "$0")/.." && pwd)/.raycast"
@@ -28,11 +28,12 @@ status() {
   fi
   pgid=$(cat "$state/$name.pid" 2>/dev/null)
   if [[ -n $pgid ]] && kill -0 -- "-$pgid" 2>/dev/null; then
-    # Started but not listening yet (archive site is still building).
+    # Started but not listening yet.
     echo -n "${yellow}◐ $label${reset}"
   else
     echo -n "${dim}○ $label${reset}"
   fi
 }
 
-echo "$(status 'Archive' archive 4173)   $(status 'Light Table' review 5180)   $(status 'Atlas' atlas 5182)"
+status 'Companion' companion 5180
+echo
