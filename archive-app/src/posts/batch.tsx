@@ -4,6 +4,7 @@
  * comes an overview of the batch. Answers save as they are made.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePlaceKeys, type Shortcut } from '../app/keys.ts';
 import { parseName } from '../review/model.ts';
 import { groupId, type PostMarks, type PostPick } from '../review/posts.ts';
 import {
@@ -21,6 +22,14 @@ import { fileUrl, seriesUrl, Thumb } from './parts.tsx';
 type BatchData = { picks: PostPick[]; marks: PostMarks; groupSizes: Record<string, number> };
 type Verdict = 'post' | 'no';
 
+/** Rows for the app's `?` sheet. */
+const SHORTCUTS: Shortcut[] = [
+  [['←', '→'], 'previous / next render'],
+  [['p'], 'post it'],
+  [['n'], 'do not post it'],
+  [['x'], 'reject the whole sketch, or undo'],
+];
+
 const groupName = ({ group }: PostPick) =>
   group.kind === 'series' ? group.key.replace(/^sketches\//, '') : 'this session';
 
@@ -36,6 +45,7 @@ async function post(url: string, body: unknown): Promise<void> {
 }
 
 export function Batch() {
+  usePlaceKeys(SHORTCUTS);
   const [batch, setBatch] = useState<BatchData | 'missing' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [at, setAt] = useState(0);
