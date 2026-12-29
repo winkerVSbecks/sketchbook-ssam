@@ -1,9 +1,10 @@
 import { colors, config } from '../window/config';
 import { drawPart, drawVectorNetwork, drawWindow } from '../window/ui';
 import type { Domain } from '../types';
-import type { Ghost } from './neon';
+import { blendPaper } from './neon';
+import type { Neon } from './neon';
 import type { Item, Pages } from './pages';
-import { ARRIVE, drawVectorLoading, settle, trace } from './vector-loading';
+import { ARRIVE, drawVectorLoading, settle, smooth, trace } from './vector-loading';
 
 type Pt = Point;
 
@@ -96,8 +97,16 @@ const P3: CanvasRenderingContext2DSettings = { colorSpace: 'display-p3' };
  * Each window comes into view as a ghost: a grey window holding a grey block, which is all a
  * placeholder knows. It stays one until all of it is on screen. Then the real one arrives, and the
  * block turns out to be a piece of polygon. `wait` stretches the short, uneven pause in between.
+ *
+ * Every page has its own colours. The paper is that of the page in the middle of the picture, and
+ * runs into the next as that one takes its place.
  */
-export function createList(pages: Pages, width: number, wait: number, ghost: Ghost) {
+export function createList(
+  pages: Pages,
+  width: number,
+  wait: number,
+  neonOf: (page: number) => Neon,
+) {
   const loading = new Map<string, Loading & { index: number }>();
 
   function loadingOf(item: Item, index: number, view: View): Loading {
@@ -142,6 +151,7 @@ export function createList(pages: Pages, width: number, wait: number, ghost: Gho
     x: number,
     y: number,
     grey: CanvasGradient,
+    edge: string,
   ) {
     ctx.fillStyle = colors.window.background;
     ctx.beginPath();
@@ -152,7 +162,7 @@ export function createList(pages: Pages, width: number, wait: number, ghost: Gho
     ctx.roundRect(x, y, w, config.window.toolbar, [config.r, config.r, 0, 0]);
     ctx.fill();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = ghost.tint;
+    ctx.strokeStyle = edge;
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, config.r);
     ctx.stroke();
@@ -176,7 +186,11 @@ export function createList(pages: Pages, width: number, wait: number, ghost: Gho
     const first = Math.max(0, Math.floor((scroll - SHADOW) / pages.height));
     const last = Math.floor((scroll + height + SHADOW) / pages.height);
 
-    ctx.fillStyle = colors.background;
+    const neon = (index: number) => neonOf(pages.own(index));
+    const middle = Math.max(0, (scroll + height / 2) / pages.height - 0.5);
+    const near = Math.floor(middle);
+    const over = smooth((middle - near - 0.15) / 0.7);
+    ctx.fillStyle = blendPaper(neon(near).paper, neon(near + 1).paper, over);
     ctx.fillRect(0, 0, width, height);
 
     const sweep = shimmer ? lerp(-0.6, 1.6, (now / 1800) % 1) * width : -width;
@@ -187,14 +201,17 @@ export function createList(pages: Pages, width: number, wait: number, ghost: Gho
       gradient.addColorStop(1, dark);
       return gradient;
     };
-    const grey = sheen(ghost.tint, ghost.light);
 
-    for (let index = first; index <= last; index++)
+    for (let index = first; index <= last; index++) {
+      const { ghost, wear } = neon(index);
+      wear();
+      const grey = sheen(ghost.tint, ghost.light);
       for (const item of pages.page(index)) {
         const y = index * pages.height + item.y - scroll;
         if (y > height + SHADOW || y + item.h < -SHADOW) continue;
-        drawLoading(ctx, item, loadingOf(item, index, view), y, view, grey);
+        drawLoading(ctx, item, loadingOf(item, index, view), y, view, grey, ghost.tint);
       }
+    }
 
     for (const load of loading.values())
       if (load.picture && (load.index < first - 1 || load.index > last + 1))
@@ -208,6 +225,7 @@ export function createList(pages: Pages, width: number, wait: number, ghost: Gho
     top: number,
     { now, density, height }: View,
     grey: CanvasGradient,
+    edge: string,
   ) {
     if (now < load.appear) return;
     const here = Math.min(1, (now - load.appear) / APPEAR);
@@ -241,7 +259,7 @@ export function createList(pages: Pages, width: number, wait: number, ghost: Gho
     const frame = Math.min(1, t / 0.45);
     const inside = Math.max(0, (t - 0.2) / 0.8);
     ctx.globalAlpha = alpha * (1 - frame);
-    drawGhost(ctx, item, x, y, grey);
+    drawGhost(ctx, item, x, y, grey, edge);
     if (frame > 0) {
       ctx.globalAlpha = frame;
       ctx.lineWidth = 1;

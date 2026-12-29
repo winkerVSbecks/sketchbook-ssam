@@ -3,7 +3,7 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { config } from '../window/config';
-import { useNeon } from './neon';
+import { createNeons } from './neon';
 import { createPages } from './pages';
 import { createList } from './draw-list';
 
@@ -52,7 +52,8 @@ export const sketch = ({ wrap, context, canvas, width, height, ...props }: Sketc
       }),
       width,
       options.wait,
-      useNeon(options.seed),
+      // The golden angle: it never repeats a hue, and neighbours are far apart.
+      createNeons(options.seed, 0.381966),
     );
   let list = start();
   let scroll = Number(query.get('scroll')) || 0;

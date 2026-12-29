@@ -5,12 +5,12 @@ import { Pane } from 'tweakpane';
 import { config } from '../window/config';
 import { createList } from './draw-list';
 import { CARDS, createFeed, FEED_DURATION } from './feed';
-import { useNeon } from './neon';
+import { createNeons } from './neon';
 import { createPages } from './pages';
 
 // infinite-list as a feed of cards, on a loop: swipe up, load, swipe up, load. Each page is a card,
 // there are nine, and the ninth runs back into the first. All of it follows from the playhead, so
-// the last frame meets the first. `?seed=` pins the cards.
+// the last frame meets the first. Every card has its own neon. `?seed=` pins the cards.
 
 const query = new URLSearchParams(window.location.search);
 const options = {
@@ -47,7 +47,8 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
       }),
       width,
       options.wait,
-      useNeon(options.seed),
+      // Nine hues, evenly round the wheel, and neighbours nearly opposite: the last and first too.
+      createNeons(options.seed, 4 / CARDS),
     );
   let list = start();
   const deal = () => {

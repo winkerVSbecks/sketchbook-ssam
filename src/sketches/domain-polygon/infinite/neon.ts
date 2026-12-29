@@ -1,31 +1,54 @@
 import Random from 'canvas-sketch-util/random';
+import { formatCss, interpolate } from 'culori';
 import { toCss } from 'nutelch';
 import { cuspPalette } from '../../../colors/cusphanger';
 import { colors } from '../window/config';
 import { applyCuspChrome, neonPartOf } from '../window/cusp-colors';
 
-/** What the ghosts are painted with, and the light that sweeps over them. */
-export interface Ghost {
-  tint: string;
-  light: string;
+/** The colours of one page. */
+export interface Neon {
+  paper: string;
+  /** What its ghosts are painted with, and the light that sweeps over them. */
+  ghost: { tint: string; light: string };
+  /** Puts them in the shared `colors`, which the drawing reads as it goes. */
+  wear: () => void;
 }
 
 /**
- * The neon monochrome of `window/sketch-distort-cusp`: tinted paper, windows in the same hue, and
- * every piece in that hue's most vivid P3 colour. Writes the shared `colors`, which the drawing
- * reads as it goes, and returns what the ghosts need. The seed decides the hue.
+ * The neon monochrome of `window/sketch-distort-cusp`, in another hue for every page: tinted paper,
+ * windows in the same hue, and every piece in that hue's most vivid P3 colour. The seed decides the
+ * first hue, and each page is `step` of the way round the wheel from the one before.
  */
-export function useNeon(seed: number): Ghost {
+export function createNeons(seed: number, step: number): (page: number) => Neon {
   Random.setSeed(`${seed}/colours`);
-  const palette = cuspPalette({ ground: 'light', count: 4 });
-  colors.background = palette.bg.css;
-  colors.parts = [neonPartOf(palette)];
-  applyCuspChrome(palette);
-  // Between the paper and the title bars, so that a ghost is quieter than what it turns into.
-  const { l, c } = palette.bg.color;
-  const { h } = palette.tiers.low[Math.max(0, palette.baseIndex)].color;
-  return {
-    tint: toCss({ mode: 'oklch', l: l - 0.055, c: c * 1.6 + 0.008, h }),
-    light: toCss({ mode: 'oklch', l: l - 0.015, c: c + 0.004, h }),
-  };
+  const start = Random.range(0, 360);
+  const neons: Neon[] = [];
+
+  function mix(page: number): Neon {
+    Random.setSeed(`${seed}/colours/${page}`);
+    const hue = (start + page * step * 360) % 360;
+    // Unshuffled, so that the hue asked for is always the one the windows and pieces take.
+    const palette = cuspPalette({ hue, ground: 'light', count: 4, shuffle: false });
+    const part = neonPartOf(palette);
+    const { l, c, h } = palette.bg.color;
+    return {
+      paper: palette.bg.css,
+      // Between the paper and the title bars, so that a ghost is quieter than what it turns into.
+      ghost: {
+        tint: toCss({ mode: 'oklch', l: l - 0.055, c: c * 1.6 + 0.008, h }),
+        light: toCss({ mode: 'oklch', l: l - 0.015, c: c + 0.004, h }),
+      },
+      wear() {
+        colors.background = palette.bg.css;
+        colors.parts = [part];
+        applyCuspChrome(palette);
+      },
+    };
+  }
+
+  return (page) => (neons[page] ??= mix(page));
 }
+
+/** From one paper to another, by way of a paler one rather than round the wheel. */
+export const blendPaper = (a: string, b: string, t: number): string =>
+  t <= 0 ? a : t >= 1 ? b : formatCss(interpolate([a, b], 'oklab')(t));

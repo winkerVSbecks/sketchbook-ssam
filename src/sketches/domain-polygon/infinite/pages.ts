@@ -93,11 +93,10 @@ export function createPages(options: PageOptions) {
     });
   }
 
-  const page = (index: number): Item[] => {
-    const own = loop ? index % loop : index;
-    return (pages[own] ??= fill(own));
-  };
-  return { height, page };
+  /** Which page stands at `index`: in a loop they come round again. */
+  const own = (index: number): number => (loop ? index % loop : index);
+  const page = (index: number): Item[] => (pages[own(index)] ??= fill(own(index)));
+  return { height, own, page };
 }
 
 export type Pages = ReturnType<typeof createPages>;

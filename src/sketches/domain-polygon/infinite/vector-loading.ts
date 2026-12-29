@@ -20,7 +20,7 @@ export interface VectorLoading {
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
-const smooth = (v: number) => clamp(v) ** 2 * (3 - 2 * clamp(v));
+export const smooth = (v: number) => clamp(v) ** 2 * (3 - 2 * clamp(v));
 /** Goes a little too far, and comes back. */
 export const settle = (v: number, over = 1.1) => {
   const u = clamp(v) - 1;
