@@ -1,6 +1,8 @@
 import { defineConfig, type Plugin } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { postsServer } from './src/posts/server.ts';
+import { deskServer } from './src/desk/server/plugin.ts';
 import { reviewServer } from './src/review/server/plugin.ts';
 import { runnerServer } from './src/runner/plugin.ts';
 
@@ -32,7 +34,7 @@ export default defineConfig({
   root: resolve(here, 'src/app'),
   // Not the default, which the static archive build shares.
   cacheDir: resolve(here, 'node_modules/.vite-companion'),
-  plugins: [reviewServer(), runnerOnDevServer()],
+  plugins: [reviewServer(), postsServer(resolve(here, '..')), runnerOnDevServer(), deskServer()],
   server: {
     // 5173 = sketch runner, 5181 = Intent daemon. Strict, so a second start
     // fails loudly instead of leaving two companions on two ports.
