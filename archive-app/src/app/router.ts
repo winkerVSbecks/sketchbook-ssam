@@ -3,7 +3,7 @@
  * Light Table and Atlas addresses now live. Pure, so it can be tested in Node.
  */
 export type RouteKey =
-  'desk' | 'renders' | 'pilot' | 'works' | 'series' | 'posts' | 'styleguide';
+  'desk' | 'renders' | 'pilot' | 'works' | 'series' | 'posts' | 'galleries' | 'styleguide';
 
 export type Route = {
   key: RouteKey;
@@ -19,6 +19,7 @@ const PATHS: Record<string, RouteKey> = {
   '/renders/pilot': 'pilot',
   '/works': 'works',
   '/posts': 'posts',
+  '/galleries': 'galleries',
   '/styleguide': 'styleguide',
 };
 

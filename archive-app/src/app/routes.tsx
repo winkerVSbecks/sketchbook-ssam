@@ -23,6 +23,7 @@ export const PLACES: Record<RouteKey, PlaceEntry> = {
   works: { title: 'Works', jump: 'w', Place: lazy(() => import('./places/works.tsx')) },
   series: { title: 'Series', within: 'works', Place: lazy(() => import('./places/series.tsx')) },
   posts: { title: 'Posts', jump: 'p', Place: lazy(() => import('./places/posts.tsx')) },
+  galleries: { title: 'Galleries', jump: 'l', Place: lazy(() => import('./places/galleries.tsx')) },
   styleguide: { title: 'Style guide', Place: lazy(() => import('./places/styleguide.tsx')) },
 };
 
