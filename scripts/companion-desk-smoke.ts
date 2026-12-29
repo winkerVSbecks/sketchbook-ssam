@@ -120,10 +120,13 @@ const approved: Status = { ...fresh, queue: { ...fresh.queue!, approved: 3 } };
 assert.deepEqual(texts(approved, queueItem), ['claude "/queue-posts"']);
 const empty: Status = {
   ...fresh,
-  queue: { daysLeft: 0, lastAt: null, upcoming: [], approved: null },
+  queue: { daysLeft: 0, lastAt: null, upcoming: [], approved: 0 },
 };
 assert.equal(queueItem(empty).says, 'Nothing is queued.');
 assert.equal(queueItem(empty).stale, true);
+const badMarks: Status = { ...fresh, queue: { ...fresh.queue!, approved: null } };
+assert.match(queueItem(badMarks).says, /days? of posts left.* post-marks\.json could not be read/);
+assert.deepEqual(queueItem(badMarks).commands, []);
 
 // ---------- renders ----------
 

@@ -127,6 +127,13 @@ export function queueItem({ queue }: Status): Item {
   const left = lastAt
     ? `${plural(daysLeft, 'day')} of posts left, the last on ${postDay(lastAt)}.`
     : 'Nothing is queued.';
+  if (approved === null) {
+    return {
+      says: `${left} post-marks.json could not be read, so approved renders cannot be counted.`,
+      stale: true,
+      commands: [],
+    };
+  }
   if (approved) {
     return {
       says: `${left} ${plural(approved, 'approved render')} not queued yet.`,
