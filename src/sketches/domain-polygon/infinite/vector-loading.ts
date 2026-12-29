@@ -3,7 +3,7 @@ import { colors } from '../window/config';
 type Pt = Point;
 
 /** How long a placeholder takes to turn into the real thing, in milliseconds. */
-export const ARRIVE = 900;
+export const ARRIVE = 420;
 
 export interface VectorLoading {
   /** The outline, where it is on the screen. */
@@ -69,9 +69,9 @@ function pointsAt(at: Pt[], t: number, now: number, began: number): Pt[] {
   // On the ring they all look alike, so any can go to any corner as long as they keep their order.
   // The first takes the corner that lets the ring run on for a bit and no more.
   const from = spin(0, n, began);
-  const ahead = (angle: number) => mod(angle - from - 2, TURN);
+  const ahead = (angle: number) => mod(angle - from - 1, TURN);
   const first = corners.reduce((k, c, i) => (ahead(c.angle) < ahead(corners[k].angle) ? i : k), 0);
-  const lap = from + 2 + ahead(corners[first].angle) - corners[first].angle;
+  const lap = from + 1 + ahead(corners[first].angle) - corners[first].angle;
 
   // Done turning before it is wide, or a long outline would swing across its neighbours.
   const turn = clamp(t / TURNING);
