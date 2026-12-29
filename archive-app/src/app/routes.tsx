@@ -12,7 +12,7 @@ type PlaceEntry = { title: string; load: () => Promise<{ default: ComponentType<
 export const PLACES: Record<RouteKey, PlaceEntry> = {
   desk: { title: 'Desk', load: () => import('./places/desk.tsx') },
   renders: { title: 'Renders', load: () => import('./places/renders.tsx') },
-  pilot: { title: 'Pilot', load: () => import('./places/renders.tsx') },
+  pilot: { title: 'Pilot', load: () => import('./places/pilot.tsx') },
   works: { title: 'Works', load: () => import('./places/works.tsx') },
   series: { title: 'Series', load: () => import('./places/series.tsx') },
   posts: { title: 'Posts', load: () => import('./places/posts.tsx') },

@@ -10,7 +10,7 @@
  * Ledger lists one row per series, and each series then stands in for a day,
  * so `[`/`]`, the sheet and the loupe work unchanged inside it.
  *
- * `/?pilot=<t>` shows the stored pilot answers instead, labelled client-side at threshold `t`
+ * `/renders?pilot=<t>` shows the stored pilot answers instead, labelled client-side at threshold `t`
  * (marked `pilot · ≥ t` in the header); sketches.json is never read.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -30,7 +30,6 @@ import {
   type LedgerSort,
   type Timeline,
 } from './model.ts';
-import { PostsSheet } from './posts-sheet.tsx';
 
 const fileUrl = (name: string) => `/output/${encodeURIComponent(name)}`;
 const thumbUrl = (name: string) => `/thumbs/${encodeURIComponent(name)}`;
@@ -396,7 +395,7 @@ function Ledger({
   );
 }
 
-function LightTable() {
+export function LightTable() {
   const [names, setNames] = useState<string[] | null>(null);
   const [root, setRoot] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1040,7 +1039,7 @@ function LightTable() {
   );
 }
 
-/* ---------- /pilot: hand-label files so the attribution pilot has known answers ---------- */
+/* ---------- /renders/pilot: hand-label files so the attribution pilot has known answers ---------- */
 
 type PilotCandidate = { id: string; path: string; ref: string | null };
 type PilotFile = { name: string; candidates: PilotCandidate[] };
@@ -1060,7 +1059,7 @@ function PilotImage({ src, alt, size }: { src: string; alt: string; size: number
   );
 }
 
-function PilotSheet() {
+export function PilotSheet() {
   const [state, setState] = useState<PilotState | 'missing' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1156,10 +1155,4 @@ function PilotSheet() {
       })}
     </div>
   );
-}
-
-export function App() {
-  if (window.location.pathname === '/pilot') return <PilotSheet />;
-  if (window.location.pathname === '/posts') return <PostsSheet />;
-  return <LightTable />;
 }
