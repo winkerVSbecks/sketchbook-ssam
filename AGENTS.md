@@ -126,7 +126,7 @@ Follow them instead of reconstructing the steps:
 ## Raycast (local servers)
 
 - `raycast/*.sh` — script commands that start and stop Archive Site (:4173), Light Table (:5180) and Atlas (:5182) through `_service.sh`, which only signals process groups it recorded in `.raycast/`.
-- `raycast/extension/` — a private Raycast widget over the same scripts, with its own `node_modules` (not a workspace). `npm install && npm run dev` there loads it into Raycast; `npm run build` type-checks it. `src/services.ts` is covered by `scripts/raycast-widget-smoke.ts`; its table of ports must match the scripts.
+- `raycast/extension/` — a private Raycast widget over the same scripts, with its own `node_modules` (not a workspace). `npm install && npm run dev` there loads it into Raycast; `npm run build` type-checks it. `src/services.ts` is covered by `scripts/raycast-widget-smoke.ts`; its table of ports must match the scripts. Keep at least one command in the manifest: the widget did not show in Manage Widgets until `stop-all` was added.
 
 ## Canvas UI (sketch chrome)
 

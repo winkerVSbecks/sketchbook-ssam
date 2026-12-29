@@ -13,7 +13,14 @@
   "categories": [
     "Developer Tools"
   ],
-  "commands": [],
+  "commands": [
+    {
+      "name": "stop-all",
+      "title": "Stop All Servers",
+      "description": "Stops every sketchbook server that Raycast started",
+      "mode": "no-view"
+    }
+  ],
   "widgets": [
     {
       "name": "servers",
