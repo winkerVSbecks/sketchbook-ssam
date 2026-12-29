@@ -134,6 +134,7 @@ Follow them instead of reconstructing the steps:
 ### Renders
 
 - Loupe plus `g` contact sheet; `s` stars keepers, `S` filters to them; `v` groups by day or by series (labels from `sketches.json`), `n` sorts the series ledger. `/renders?by=series` opens on the ledger.
+- Select several on the contact sheet: drag a rectangle over them (hold `⇧` as the drag starts to add to the selection), `⌘` click or `⇧` click adds or removes one, `⇧` + arrows extends it. `s`, or the button in the bar, then stars them all, or un-stars them if every one is starred. `esc` clears the selection first and closes the sheet on the next press (for a series, back to the ledger); a plain click, or moving to another day, clears it too. In the sheet, change day with `[` and `]`: `⇧←` and `⇧→` do that only in the loupe.
 - `/renders/pilot` hand-labels the attribution pilot; `/renders?pilot=<t>` shows the stored pilot answers labelled at threshold `t` instead of `sketches.json`.
 - State in `output/.review/` (gitignored with `output/`): thumbnails and `keepers.json`. Thumbnails prewarm on server start (sharp for images, repo ffmpeg for video first-frames).
 
