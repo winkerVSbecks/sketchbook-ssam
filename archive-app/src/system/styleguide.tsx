@@ -88,7 +88,13 @@ const scale = [
   { role: 'Lead', set: '18/28', token: '--sys-type-lead', line: 'A ruler, a rule, a machine.' },
   { role: 'Text', set: '16/26', token: '--sys-type-text', line: 'Each sheet is drawn once.' },
   { role: 'Row title', set: '16/24', token: '--sys-type-row', line: 'A dry pen is a texture' },
-  { role: 'Label', set: '14/20', token: '--sys-type-label', line: 'WORKS ON PAPER' },
+  {
+    role: 'Label',
+    set: '14/20',
+    token: '--sys-type-label',
+    line: 'WORKS ON PAPER',
+    tracking: 'var(--sys-tracking)',
+  },
   { role: 'Caption', set: '14/17.5', token: '--sys-type-caption', line: 'TIDE TABLE' },
   { role: 'Code', set: '12/16', token: '--sys-type-code', line: 'D07' },
 ];
@@ -214,9 +220,9 @@ export function Styleguide() {
 
         <Section title="Type scale" note="Every size in use, largest first.">
           <List>
-            {scale.map(({ role, set, token, line }) => (
+            {scale.map(({ role, set, token, line, tracking }) => (
               <Row key={role} code={set} meta={role}>
-                <span style={{ font: `var(${token})` }}>{line}</span>
+                <span style={{ font: `var(${token})`, letterSpacing: tracking }}>{line}</span>
               </Row>
             ))}
           </List>
