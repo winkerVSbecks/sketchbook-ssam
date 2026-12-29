@@ -108,6 +108,12 @@
   object-fit: contain;
   border: var(--sys-hairline);
 }
+/* Centred and scaled to fit, a video rarely lands on whole pixels, and Chrome
+   then rounds its picture apart from its border: over the bottom line, or short
+   of the right one. On a layer of its own the two are rounded together. */
+.lt-loupe video {
+  will-change: transform;
+}
 /* Pointer path for previous and next; the keyboard has the arrows. */
 .lt-step {
   position: absolute;
