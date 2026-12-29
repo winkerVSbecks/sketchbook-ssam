@@ -16,7 +16,7 @@ const followWith = (href: string, onNavigate?: Navigate) =>
     onNavigate(href, event);
   });
 
-/** The one sign of state: filled when chosen or current, hollow when not. */
+/** Which one is current in a row, bar or readout: filled, or hollow when not. */
 export function Mark({ on = false }: { on?: boolean }) {
   return <span className="sys-mark" data-on={on} aria-hidden="true" />;
 }
@@ -35,6 +35,35 @@ export type MastheadProps = {
   onNavigate?: Navigate;
 };
 
+export type NavProps = {
+  label: string;
+  places: Place[];
+  current?: string;
+  onNavigate?: Navigate;
+};
+
+/** Links on either ground. The current one holds the fill the others hover to. */
+export function Nav({ label, places, current, onNavigate }: NavProps) {
+  return (
+    <nav className="sys-nav" aria-label={label}>
+      <ul>
+        {places.map((place) => (
+          <li key={place.id}>
+            <a
+              className="sys-invert"
+              href={place.href}
+              aria-current={place.id === current ? 'page' : undefined}
+              onClick={followWith(place.href, onNavigate)}
+            >
+              {place.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
 export function Masthead(props: MastheadProps) {
   const { wordmark, href = '/', places, current, counts = [], onNavigate } = props;
   return (
@@ -42,23 +71,7 @@ export function Masthead(props: MastheadProps) {
       <a className="sys-wordmark sys-invert" href={href} onClick={followWith(href, onNavigate)}>
         {wordmark}
       </a>
-      <nav aria-label="Places">
-        <ul>
-          {places.map((place) => (
-            <li key={place.id}>
-              <a
-                className="sys-invert"
-                href={place.href}
-                aria-current={place.id === current ? 'page' : undefined}
-                onClick={followWith(place.href, onNavigate)}
-              >
-                {place.id === current && <Mark on />}
-                {place.label}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <Nav label="Places" places={places} current={current} onNavigate={onNavigate} />
       {counts.length > 0 && (
         <ul className="sys-masthead-counts" aria-label="Live counts">
           {counts.map(({ label, value, href: to }) => (
@@ -110,9 +123,13 @@ export function Frame({ title, aspect, footer, children }: FrameProps) {
   return (
     <figure className="sys-frame">
       <Bar className="sys-frame-bar">
+        <i className="sys-frame-box" />
+        <span className="sys-frame-rule" />
         <span className="sys-frame-title" title={title}>
           {title}
         </span>
+        <span className="sys-frame-rule" />
+        <i className="sys-frame-box" />
       </Bar>
       <div className="sys-frame-body" style={{ aspectRatio: aspect }}>
         {children}
@@ -147,10 +164,12 @@ export type RowProps = {
 export function Row({ code, meta, children, current, href, onNavigate, onClick }: RowProps) {
   const body = (
     <>
-      {current !== undefined && <Mark on={current} />}
-      {code}
-      <span className="sys-row-title">{children}</span>
-      {meta !== undefined && <span className="sys-row-meta">{meta}</span>}
+      {code !== undefined && <span className="sys-row-code">{code}</span>}
+      <span className="sys-row-body">
+        {current !== undefined && <Mark on={current} />}
+        <span className="sys-row-title">{children}</span>
+        {meta !== undefined && <span className="sys-row-meta">{meta}</span>}
+      </span>
     </>
   );
   const ariaCurrent = current || undefined;
@@ -329,7 +348,6 @@ export function ToggleGroup<V extends string>(props: ToggleGroupProps<V>) {
           disabled={option.disabled}
           onClick={() => onChange(option.value)}
         >
-          <Mark on={option.value === value} />
           {option.label}
         </button>
       ))}

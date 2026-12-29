@@ -11,13 +11,13 @@
   max-width: 58ch;
   margin: 1.5rem 0 0;
   padding-left: var(--sys-axis);
-  font-size: var(--sys-size-lead);
+  font: var(--sys-type-lead);
 }
 .sys-guide-section {
-  margin-top: 5rem;
+  margin-top: var(--sys-space-section);
 }
 .sys-guide-section > .sys-rail {
-  margin-bottom: 2rem;
+  margin-bottom: var(--sys-space-rail);
 }
 .sys-guide-note {
   max-width: 65ch;

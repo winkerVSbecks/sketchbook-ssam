@@ -122,8 +122,10 @@ export function Styleguide() {
                   {name}
                 </p>
                 <div className="sys-row">
-                  <span className="sys-row-title">{use}</span>
-                  <span style={{ fontFamily: `var(${family})` }}>0123456789</span>
+                  <span className="sys-row-body">
+                    <span className="sys-row-title">{use}</span>
+                    <span style={{ fontFamily: `var(${family})` }}>0123456789</span>
+                  </span>
                 </div>
               </li>
             ))}
@@ -147,7 +149,7 @@ export function Styleguide() {
 
         <Section
           title="Controls"
-          note="Hover or tab to a control and it inverts. A filled square marks what is chosen."
+          note="Hover or tab to a control and it inverts. What is chosen stays filled; the keyboard adds an underline."
         >
           <div className="sys-guide-line">
             <ToggleGroup<Grouping>
