@@ -24,6 +24,7 @@ const config = {
   seed: 4,
   mode: 'drag' as Mode,
   // walkers
+  // along the shorter side of the canvas
   cells: 72,
   walkerCount: 30,
   walkerType: 'mixed' as WalkerType,
@@ -54,6 +55,8 @@ const config = {
   grow: true,
   progress: 1,
 };
+// shorter side of the canvas
+const SIDE = 1080;
 const START = structuredClone(config);
 
 type Mode = 'drag' | 'sort';
@@ -161,30 +164,19 @@ function makePicture(): (x: number, y: number) => RGB {
   };
 }
 
-function paint(size: number, image: ImageBitmap | null): ImageData {
-  const canvas = new OffscreenCanvas(size, size);
+function paint(width: number, height: number, image: ImageBitmap | null): ImageData {
+  const canvas = new OffscreenCanvas(width, height);
   const c = canvas.getContext('2d')!;
   if (config.source === 'image' && image) {
-    // covers the square, cropped from the middle
-    const side = Math.min(image.width, image.height);
+    // the canvas has taken the image's shape, so nothing is cropped
     c.imageSmoothingQuality = 'high';
-    c.drawImage(
-      image,
-      (image.width - side) / 2,
-      (image.height - side) / 2,
-      side,
-      side,
-      0,
-      0,
-      size,
-      size,
-    );
-    return c.getImageData(0, 0, size, size);
+    c.drawImage(image, 0, 0, width, height);
+    return c.getImageData(0, 0, width, height);
   }
   const picture = makePicture();
-  const data = c.createImageData(size, size);
-  for (let i = 0; i < size * size; i++) {
-    const [r, g, b] = picture(((i % size) + 0.5) / size, (Math.floor(i / size) + 0.5) / size);
+  const data = c.createImageData(width, height);
+  for (let i = 0; i < width * height; i++) {
+    const [r, g, b] = picture(((i % width) + 0.5) / width, (Math.floor(i / width) + 0.5) / height);
     data.data.set([r, g, b, 255], i * 4);
   }
   return data;
@@ -204,14 +196,21 @@ interface Strip {
   walker: number;
 }
 
-function makeWalkers(size: number): { bodies: Pt[][]; cell: number } {
+function makeWalkers(width: number, height: number): { bodies: Pt[][]; cell: number } {
   Random.setSeed(config.seed);
-  const n = config.cells;
-  const cell = size / n;
+  const cell = Math.min(width, height) / config.cells;
+  const columns = Math.floor(width / cell + 1e-6);
+  const rows = Math.floor(height / cell + 1e-6);
+  // what is left over when the longer side is not a whole number of cells
+  const left = (width - columns * cell) / 2;
+  const top = (height - rows * cell) / 2;
   // walkers run through the middle of the cells, so the pattern fills the canvas
-  const domainToWorld: DomainToWorld = (x, y) => [(x + 0.5) * cell, (y + 0.5) * cell];
+  const domainToWorld: DomainToWorld = (x, y) => [
+    left + (x + 0.5) * cell,
+    top + (y + 0.5) * cell,
+  ];
   // a domain includes both of its ends
-  const resolution = [n - 1, n - 1];
+  const resolution = [columns - 1, rows - 1];
   const system = createNaleeSystem(
     makeDomain(resolution, domainToWorld),
     {
@@ -233,12 +232,13 @@ function makeWalkers(size: number): { bodies: Pt[][]; cell: number } {
   return { bodies, cell };
 }
 
-function makeStrips(size: number, bodies: Pt[][], cell: number, picture: ImageData): Strip[] {
+function makeStrips(bodies: Pt[][], cell: number, picture: ImageData): Strip[] {
+  const { width, height, data } = picture;
   const radius = (cell * config.body) / 2;
-  const nearest = new Float32Array(size * size).fill(Infinity);
-  const along = new Float32Array(size * size);
-  const lane = new Int16Array(size * size);
-  const owner = new Int32Array(size * size).fill(-1);
+  const nearest = new Float32Array(width * height).fill(Infinity);
+  const along = new Float32Array(width * height);
+  const lane = new Int16Array(width * height);
+  const owner = new Int32Array(width * height).fill(-1);
 
   // Give every pixel under a body its place along that body
   bodies.forEach((body, w) => {
@@ -250,9 +250,9 @@ function makeStrips(size: number, bodies: Pt[][], cell: number, picture: ImageDa
       const dx = (b[0] - a[0]) / length;
       const dy = (b[1] - a[1]) / length;
       const x0 = Math.max(0, Math.floor(Math.min(a[0], b[0]) - radius));
-      const x1 = Math.min(size - 1, Math.ceil(Math.max(a[0], b[0]) + radius));
+      const x1 = Math.min(width - 1, Math.ceil(Math.max(a[0], b[0]) + radius));
       const y0 = Math.max(0, Math.floor(Math.min(a[1], b[1]) - radius));
-      const y1 = Math.min(size - 1, Math.ceil(Math.max(a[1], b[1]) + radius));
+      const y1 = Math.min(height - 1, Math.ceil(Math.max(a[1], b[1]) + radius));
       for (let y = y0; y <= y1; y++) {
         for (let x = x0; x <= x1; x++) {
           const px = x + 0.5 - a[0];
@@ -260,7 +260,7 @@ function makeStrips(size: number, bodies: Pt[][], cell: number, picture: ImageDa
           const t = px * dx + py * dy;
           const on = Math.max(0, Math.min(length, t));
           const d = Math.hypot(px - on * dx, py - on * dy);
-          const at = y * size + x;
+          const at = y * width + x;
           if (d > radius || d >= nearest[at]) continue;
           nearest[at] = d;
           owner[at] = w;
@@ -293,7 +293,6 @@ function makeStrips(size: number, bodies: Pt[][], cell: number, picture: ImageDa
     config.order === 'either' ? Random.boolean() : config.order === 'dark head',
   );
 
-  const { data } = picture;
   return [...groups].map(([key, pixels]) => {
     const walker = parseInt(key);
     const slots = Uint32Array.from(pixels.sort((a, b) => along[a] - along[b] || a - b));
@@ -397,7 +396,16 @@ function growth(playhead: number): number {
   return 1;
 }
 
-export const sketch = ({ wrap, context, width, height, render, ...props }: SketchProps) => {
+/** The canvas takes the shape of a loaded image; generated pictures are square. */
+function dimensions(image: ImageBitmap | null): [number, number] {
+  if (config.source !== 'image' || !image) return [SIDE, SIDE];
+  const scale = SIDE / Math.min(image.width, image.height);
+  // mp4 needs even sides
+  const even = (v: number) => Math.round((v * scale) / 2) * 2;
+  return [even(image.width), even(image.height)];
+}
+
+export const sketch = ({ wrap, context, render, ...props }: SketchProps) => {
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
       pane.dispose();
@@ -418,17 +426,25 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
   let lengths: number[] = [];
   let radius = 0;
   let shown = -1;
+  let shape: [number, number] = [SIDE, SIDE];
 
   function build() {
-    const size = Math.round(width / config.pixel);
-    page.width = page.height = size;
-    picture = paint(size, image);
-    result = new ImageData(size, size);
-    const { bodies, cell } = makeWalkers(size);
+    const [width, height] = dimensions(image);
+    page.width = Math.round(width / config.pixel);
+    page.height = Math.round(height / config.pixel);
+    picture = paint(page.width, page.height, image);
+    result = new ImageData(page.width, page.height);
+    const { bodies, cell } = makeWalkers(page.width, page.height);
     radius = (cell * config.body) / 2;
     lengths = bodies.map((body) => (body.length - 1) * cell);
-    strips = makeStrips(size, bodies, cell, picture);
+    strips = makeStrips(bodies, cell, picture);
     shown = -1;
+    if (width !== shape[0] || height !== shape[1]) {
+      shape = [width, height];
+      props.update({ dimensions: shape });
+      // has ssam fit the new shape into the page
+      window.dispatchEvent(new Event('resize'));
+    }
   }
   build();
 
@@ -509,7 +525,7 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
     else if (ev.last) apply();
   });
 
-  wrap.render = ({ playhead }: SketchProps) => {
+  wrap.render = ({ playhead, width, height }: SketchProps) => {
     const progress = config.grow ? growth(playhead) : config.progress;
     if (progress !== shown) {
       movePixels(picture, result, strips, lengths, radius, progress);
@@ -523,7 +539,7 @@ export const sketch = ({ wrap, context, width, height, render, ...props }: Sketc
 
 export const settings: SketchSettings = {
   mode: '2d',
-  dimensions: [1080, 1080],
+  dimensions: [SIDE, SIDE],
   pixelRatio: window.devicePixelRatio,
   animate: true,
   duration: 12_000,
