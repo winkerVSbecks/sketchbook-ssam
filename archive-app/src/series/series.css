@@ -1,0 +1,299 @@
+/* The Series page, on the companion's design system (../system). Every rule hangs
+   off a `series-` class, so this sheet can share a page with any other place's. */
+.series {
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--sys-gutter) var(--sys-gutter) 6rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sys-fg) var(--sys-bg);
+}
+.series :is(p, h1, h3, ul, ol) {
+  margin: 0;
+}
+.series-lone-title {
+  padding: 0 var(--sys-axis) 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- header ---------- */
+.series-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 28rem);
+  align-items: start;
+  gap: 2rem var(--sys-gutter);
+}
+.series-head-text {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+.series-head-text > :not(.sys-numeral, .series-run),
+.series-run > p {
+  padding-inline: var(--sys-axis);
+}
+.series-head h1 {
+  margin-top: 1rem;
+  overflow-wrap: anywhere;
+}
+.series-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  list-style: none;
+}
+.series-run {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 46rem;
+  margin-top: 1.5rem;
+}
+.series-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+/* ---------- sections ---------- */
+.series-section {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 5rem;
+  scroll-margin-top: 1.5rem;
+}
+.series-section > * {
+  min-width: 0;
+}
+
+/* Several sections of a young series are empty at once, so each stays short. */
+.series-section > .sys-empty {
+  padding-block: 1rem;
+}
+
+/* ---------- renders ---------- */
+.series-days {
+  border-bottom: var(--sys-hairline);
+}
+.series-day {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 0;
+  border-top: var(--sys-hairline);
+}
+.series-day h3 {
+  padding-left: var(--sys-axis);
+  font-weight: 400;
+}
+.series-day h3 span {
+  display: block;
+}
+.series-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: 0.5rem;
+}
+.series-thumb {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: var(--sys-hairline);
+  outline: none;
+  cursor: pointer;
+}
+.series-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Drawn on the paper round the picture, so no picture can hide it. */
+.series-thumb:is(:hover, :focus-visible) {
+  outline: 3px solid var(--sys-ink);
+}
+.series-thumb-none {
+  font: var(--sys-type-code);
+}
+.series-sign {
+  position: absolute;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  background: var(--sys-bg);
+}
+.series-sign-kept {
+  top: 0;
+}
+.series-sign-video {
+  bottom: 0;
+}
+
+/* ---------- threads ---------- */
+.series-thread {
+  display: grid;
+  gap: 0.5rem;
+}
+.series-thread + .series-thread {
+  margin-top: 1.5rem;
+}
+.series-thread > :is(h3, p) {
+  max-width: 64ch;
+  padding-inline: var(--sys-axis);
+}
+.series-strand {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+.series-bead {
+  display: block;
+  width: 100%;
+  padding: 0;
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: 0;
+  font: var(--sys-type-code);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.series-bead img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border: 1px solid var(--sys-ink);
+}
+.series-bead span {
+  display: block;
+  padding: 0.25rem;
+  overflow-wrap: anywhere;
+}
+/* A heavier frame picks this series out of the thread. */
+.series-bead[data-own='true'] img {
+  outline: 2px solid var(--sys-ink);
+}
+
+/* ---------- colours ---------- */
+.series-colours {
+  padding: 0;
+  list-style: none;
+  border: var(--sys-hairline);
+}
+.series-colours > li {
+  display: grid;
+  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr);
+  border-top: var(--sys-hairline);
+}
+.series-colours > li:first-child {
+  border-top: 0;
+}
+.series-colours > li > div:first-child {
+  padding: 0.75rem var(--sys-axis);
+}
+.series-samples {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-left: var(--sys-hairline);
+}
+.series-sample {
+  display: flex;
+}
+.series-sample + .series-sample {
+  border-left: var(--sys-hairline);
+}
+.series-sample i {
+  flex: 1;
+}
+
+/* ---------- posts ---------- */
+.series-posts .sys-row-code {
+  width: 4rem;
+  padding: 0;
+}
+.series-posts .sys-row-code img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.series-posts .sys-row-body {
+  align-items: center;
+}
+
+/* ---------- viewer ---------- */
+.series-viewer {
+  width: calc(100% - 2 * var(--sys-gutter));
+  max-width: none;
+  height: calc(100% - 2 * var(--sys-gutter));
+  max-height: none;
+  padding: 0;
+  border: 0;
+  outline: none;
+}
+.series-viewer::backdrop {
+  background: var(--sys-paper);
+}
+.series-viewer > .sys-frame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+}
+.series-viewer .sys-frame-body {
+  display: grid;
+  place-items: center;
+  padding: var(--sys-gutter);
+}
+/* The hairline shows where a white render ends. */
+.series-viewer .sys-frame-body > :is(img, video) {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 100%;
+  min-height: 0;
+  border: var(--sys-hairline);
+}
+.series-viewer .sys-frame-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+}
+.series-viewer .sys-frame-footer p {
+  overflow-wrap: anywhere;
+}
+.series-viewer-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@media (max-width: 860px) {
+  .series {
+    --sys-sheet-min: 9rem;
+  }
+  .series-head,
+  .series-day,
+  .series-colours > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .series-samples {
+    height: 3rem;
+    border-top: var(--sys-hairline);
+    border-left: 0;
+  }
+  .series .sys-row-body {
+    flex-wrap: wrap;
+    gap: 0 1.5rem;
+  }
+}
