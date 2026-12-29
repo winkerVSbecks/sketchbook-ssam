@@ -1,0 +1,410 @@
+/* Two rules carry every control:
+   - Interaction inverts. Hover and keyboard focus swap ink and ground.
+   - State is a mark. What is chosen or current carries a filled square, never
+     an inversion, so a focused control is never mistaken for a chosen one. */
+
+/* ---------- shared ---------- */
+
+.sys-label,
+.sys-placard,
+.sys-button,
+.sys-key,
+.sys-plate-number,
+.sys-masthead,
+.sys-toggle,
+.sys-frame-bar,
+.sys-frame-footer,
+.sys-count-bar,
+.sys-table th,
+.sys-row-meta,
+.sys-numeral-label {
+  font: 400 var(--sys-size-label) / 1.25rem var(--sys-label);
+  text-rendering: optimizeLegibility;
+}
+
+.sys-label,
+.sys-placard,
+.sys-button,
+.sys-masthead,
+.sys-toggle,
+.sys-frame-bar,
+.sys-frame-footer,
+.sys-table th,
+.sys-numeral-label {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.sys-invert {
+  outline: none;
+}
+.sys-invert:is(:hover, :focus-visible):not(:disabled) {
+  --sys-fg: var(--sys-inverse-fg);
+  --sys-bg: var(--sys-inverse-bg);
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+}
+/* Windows high contrast drops backgrounds, and the inversion with them. */
+@media (forced-colors: active) {
+  .sys-invert:focus-visible,
+  .sys-table tr:has(:focus-visible) {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* No grey to dim with: an unavailable control is struck through. */
+.sys :disabled {
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+
+.sys-mark {
+  display: inline-block;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border: var(--sys-hairline);
+}
+.sys-mark[data-on='true'] {
+  background: currentColor;
+}
+
+/* ---------- masthead ---------- */
+
+.sys-masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 1rem var(--sys-gutter);
+}
+.sys-masthead a {
+  color: var(--sys-fg);
+  text-decoration: none;
+}
+.sys-wordmark {
+  padding: 0.25rem var(--sys-axis);
+  font: 400 1.5rem / 1 var(--sys-display);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sys-masthead ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sys-masthead-counts {
+  margin-left: auto !important;
+}
+.sys-masthead li > * {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem var(--sys-axis);
+}
+
+/* ---------- placard, rail ---------- */
+
+.sys-placard {
+  display: inline-block;
+  margin: 0;
+  padding: 0.25rem var(--sys-axis);
+  color: var(--sys-bg);
+  background: var(--sys-fg);
+}
+.sys-rail {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.sys-rail::after {
+  content: '';
+  flex: 1;
+  border-top: var(--sys-hairline);
+}
+
+/* ---------- frame ---------- */
+
+.sys-frame {
+  margin: 0;
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: var(--sys-hairline);
+}
+.sys-frame-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.5rem;
+  padding: 0.125rem var(--sys-axis);
+  border-bottom: var(--sys-hairline);
+}
+/* The window's double rule. */
+.sys-frame-bar::before,
+.sys-frame-bar::after {
+  content: '';
+  flex: 1 0 1rem;
+  height: 4px;
+  border-block: var(--sys-hairline);
+}
+.sys-frame-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Without a title the rule runs unbroken. */
+.sys-frame-title:empty,
+.sys-frame-bar:has(.sys-frame-title:empty)::after {
+  display: none;
+}
+.sys-frame-body {
+  overflow: hidden;
+}
+.sys-frame-body > :is(img, video, canvas) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.sys-frame-footer {
+  padding: 0.25rem var(--sys-axis);
+  border-top: var(--sys-hairline);
+}
+
+/* ---------- list ---------- */
+
+.sys-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--sys-hairline);
+}
+.sys-list > li + li {
+  border-top: var(--sys-hairline);
+}
+.sys-row {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.5rem var(--sys-axis);
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: 0;
+  font: inherit;
+  font-variation-settings: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+button.sys-row {
+  cursor: pointer;
+}
+.sys-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sys-row-meta {
+  flex: none;
+}
+
+/* ---------- table ---------- */
+
+.sys-table {
+  width: 100%;
+  border: var(--sys-hairline);
+  border-collapse: collapse;
+}
+.sys-table caption {
+  padding: 0 0 0.5rem var(--sys-axis);
+  text-align: left;
+}
+.sys-table :is(th, td) {
+  padding: 0.5rem var(--sys-axis);
+  border-bottom: var(--sys-hairline);
+  text-align: left;
+  vertical-align: baseline;
+}
+.sys-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.sys-table .sys-numeric {
+  text-align: right;
+}
+.sys-table td.sys-numeric {
+  font: 400 var(--sys-size-label) / 1.5rem var(--sys-label);
+}
+/* One link per row, stretched over it: the whole row is the target and the
+   whole row inverts, with a single tab stop. */
+.sys-table tr:has(.sys-table-link) {
+  position: relative;
+}
+.sys-table-link {
+  color: inherit;
+  text-decoration: none;
+  outline: none;
+}
+.sys-table-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.sys-table tr:has(.sys-table-link):is(:hover, :has(:focus-visible)) {
+  --sys-fg: var(--sys-inverse-fg);
+  --sys-bg: var(--sys-inverse-bg);
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+}
+
+/* ---------- count bar ---------- */
+
+.sys-count-bar {
+  display: grid;
+  grid-template-columns: minmax(6rem, 12rem) 1fr 4rem;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.25rem var(--sys-axis);
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: 0;
+  text-align: left;
+}
+button.sys-count-bar {
+  cursor: pointer;
+}
+.sys-count-bar-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sys-count-bar-value {
+  text-align: right;
+}
+.sys-count-bar-track {
+  height: 0.75rem;
+}
+.sys-count-bar-total {
+  display: block;
+  height: 100%;
+  min-width: 1px;
+  border: var(--sys-hairline);
+}
+.sys-count-bar-share {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+.sys-count-bar-total,
+.sys-count-bar-share {
+  transition: width var(--sys-motion);
+}
+
+/* ---------- controls ---------- */
+
+.sys-button,
+.sys-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem var(--sys-axis);
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: var(--sys-hairline);
+  text-decoration: none;
+  cursor: pointer;
+}
+/* The frame keeps the resting ink when a control inverts, so its box holds. */
+.sys-button:is(:hover, :focus-visible):not(:disabled) {
+  border-color: var(--sys-bg);
+}
+.sys-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: var(--sys-hairline);
+}
+.sys-toggle button {
+  border: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+.sys-toggle button + button {
+  border-left: 1px solid var(--sys-inverse-bg);
+}
+
+.sys-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.sys-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.sys-key {
+  min-width: 1.5rem;
+  padding: 0 0.25rem;
+  border: var(--sys-hairline);
+  text-align: center;
+}
+.sys-keys-label {
+  margin-left: 0.25rem;
+}
+
+/* ---------- numbers ---------- */
+
+.sys-plate-number {
+  white-space: nowrap;
+}
+.sys-numeral {
+  margin: 0;
+}
+.sys-numeral-value {
+  display: block;
+  font: 400 var(--sys-size-numeral) / 0.9 var(--sys-display);
+}
+.sys-numeral-label {
+  display: block;
+  padding-left: var(--sys-axis);
+}
+
+/* ---------- empty state ---------- */
+
+.sys-empty {
+  padding: 3rem var(--sys-axis);
+  border: var(--sys-hairline);
+}
+.sys-empty > p {
+  margin: 0;
+}
+.sys-empty-title {
+  font-size: var(--sys-size-title);
+  line-height: 1.35;
+  font-weight: 400;
+}
+.sys-empty > .sys-empty-body {
+  max-width: 58ch;
+  margin-top: 0.5rem;
+}
+.sys-empty-action {
+  margin-top: 1.5rem;
+}
+/* Kept whole, so a command never breaks inside a flag. */
+.sys-code {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 2px 6px;
+  color: var(--sys-bg);
+  background: var(--sys-fg);
+  font: 400 0.875em / 1.5 var(--sys-text);
+  font-variation-settings: 'MONO' 1;
+}

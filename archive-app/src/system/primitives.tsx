@@ -1,0 +1,408 @@
+import type { ButtonHTMLAttributes, AnchorHTMLAttributes, MouseEvent, ReactNode } from 'react';
+import { catalogueNumber, formatCount } from './format.ts';
+
+const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
+
+/** Called for a plain click on an in-app link, so a router can take over. */
+export type Navigate = (href: string, event: MouseEvent<HTMLAnchorElement>) => void;
+
+/** Leaves modified clicks (new tab, new window, download) to the browser. */
+const followWith = (href: string, onNavigate?: Navigate) =>
+  onNavigate &&
+  ((event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    onNavigate(href, event);
+  });
+
+/** The one sign of state: filled when chosen or current, hollow when not. */
+export function Mark({ on = false }: { on?: boolean }) {
+  return <span className="sys-mark" data-on={on} aria-hidden="true" />;
+}
+
+// ---------- masthead ----------
+
+export type Place = { id: string; label: string; href: string };
+export type LiveCount = { label: string; value: number; href?: string };
+
+export type MastheadProps = {
+  wordmark: string;
+  href?: string;
+  places: Place[];
+  current?: string;
+  counts?: LiveCount[];
+  onNavigate?: Navigate;
+};
+
+export function Masthead(props: MastheadProps) {
+  const { wordmark, href = '/', places, current, counts = [], onNavigate } = props;
+  return (
+    <header className="sys-masthead sys-on-tube">
+      <a className="sys-wordmark sys-invert" href={href} onClick={followWith(href, onNavigate)}>
+        {wordmark}
+      </a>
+      <nav aria-label="Places">
+        <ul>
+          {places.map((place) => (
+            <li key={place.id}>
+              <a
+                className="sys-invert"
+                href={place.href}
+                aria-current={place.id === current ? 'page' : undefined}
+                onClick={followWith(place.href, onNavigate)}
+              >
+                {place.id === current && <Mark on />}
+                {place.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {counts.length > 0 && (
+        <ul className="sys-masthead-counts" aria-label="Live counts">
+          {counts.map(({ label, value, href: to }) => (
+            <li key={label}>
+              {to ? (
+                <a className="sys-invert" href={to} onClick={followWith(to, onNavigate)}>
+                  {formatCount(value)} {label}
+                </a>
+              ) : (
+                <span>
+                  {formatCount(value)} {label}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </header>
+  );
+}
+
+// ---------- placard, rail, frame ----------
+
+type HeadingTag = 'h1' | 'h2' | 'h3' | 'span' | 'div';
+
+export function Placard({ as: Tag = 'h2', children }: { as?: HeadingTag; children: ReactNode }) {
+  return <Tag className="sys-placard">{children}</Tag>;
+}
+
+/** A placard strung on a full-width hairline: opens a section. */
+export function Rail({ as, children }: { as?: HeadingTag; children: ReactNode }) {
+  return (
+    <div className="sys-rail">
+      <Placard as={as}>{children}</Placard>
+    </div>
+  );
+}
+
+export type FrameProps = {
+  title?: string;
+  /** CSS aspect-ratio of the body, e.g. `1 / 1`. Omit to size by content. */
+  aspect?: string;
+  footer?: ReactNode;
+  children: ReactNode;
+};
+
+export function Frame({ title, aspect, footer, children }: FrameProps) {
+  const Bar = title ? 'figcaption' : 'div';
+  return (
+    <figure className="sys-frame">
+      <Bar className="sys-frame-bar">
+        <span className="sys-frame-title" title={title}>
+          {title}
+        </span>
+      </Bar>
+      <div className="sys-frame-body" style={{ aspectRatio: aspect }}>
+        {children}
+      </div>
+      {footer && <div className="sys-frame-footer">{footer}</div>}
+    </figure>
+  );
+}
+
+// ---------- list ----------
+
+export function List({ label, children }: { label?: string; children: ReactNode }) {
+  return (
+    <ul className="sys-list" role="list" aria-label={label}>
+      {children}
+    </ul>
+  );
+}
+
+export type RowProps = {
+  code?: ReactNode;
+  meta?: ReactNode;
+  children: ReactNode;
+  /** Marks the current row. Leave undefined in lists where nothing is picked. */
+  current?: boolean;
+  href?: string;
+  onNavigate?: Navigate;
+  onClick?: () => void;
+};
+
+/** A link with `href`, a button with `onClick`, plain text with neither. */
+export function Row({ code, meta, children, current, href, onNavigate, onClick }: RowProps) {
+  const body = (
+    <>
+      {current !== undefined && <Mark on={current} />}
+      {code}
+      <span className="sys-row-title">{children}</span>
+      {meta !== undefined && <span className="sys-row-meta">{meta}</span>}
+    </>
+  );
+  const ariaCurrent = current || undefined;
+  if (href !== undefined) {
+    return (
+      <li>
+        <a
+          className="sys-row sys-invert"
+          href={href}
+          aria-current={ariaCurrent}
+          onClick={followWith(href, onNavigate)}
+        >
+          {body}
+        </a>
+      </li>
+    );
+  }
+  if (onClick) {
+    return (
+      <li>
+        <button
+          type="button"
+          className="sys-row sys-invert"
+          aria-current={ariaCurrent}
+          onClick={onClick}
+        >
+          {body}
+        </button>
+      </li>
+    );
+  }
+  return (
+    <li>
+      <div className="sys-row" aria-current={ariaCurrent}>
+        {body}
+      </div>
+    </li>
+  );
+}
+
+// ---------- table ----------
+
+export type Column<T> = {
+  key: string;
+  label: string;
+  numeric?: boolean;
+  render: (row: T) => ReactNode;
+};
+
+export type TableProps<T> = {
+  caption?: string;
+  columns: Column<T>[];
+  rows: T[];
+  rowKey: (row: T) => string;
+  /** Makes each row one link, carried by its first cell. */
+  rowHref?: (row: T) => string;
+  onNavigate?: Navigate;
+};
+
+export function Table<T>(props: TableProps<T>) {
+  const { caption, columns, rows, rowKey, rowHref, onNavigate } = props;
+  return (
+    <table className="sys-table">
+      {caption && <caption>{caption}</caption>}
+      <thead>
+        <tr>
+          {columns.map((column) => (
+            <th key={column.key} scope="col" className={cx(column.numeric && 'sys-numeric')}>
+              {column.label}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => {
+          const href = rowHref?.(row);
+          return (
+            <tr key={rowKey(row)}>
+              {columns.map((column, i) => (
+                <td key={column.key} className={cx(column.numeric && 'sys-numeric')}>
+                  {i === 0 && href !== undefined ? (
+                    <a
+                      className="sys-table-link"
+                      href={href}
+                      onClick={followWith(href, onNavigate)}
+                    >
+                      {column.render(row)}
+                    </a>
+                  ) : (
+                    column.render(row)
+                  )}
+                </td>
+              ))}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+// ---------- count bar ----------
+
+export type CountBarProps = {
+  label: string;
+  value: number;
+  /** The value that fills the whole track: the largest in the list. */
+  max: number;
+  /** How much of `value` belongs to the current pick. The rest stays outlined. */
+  share?: number;
+  pressed?: boolean;
+  onClick?: () => void;
+};
+
+const percent = (part: number, whole: number) =>
+  whole > 0 ? `${Math.min(100, Math.max(0, (part / whole) * 100))}%` : '0%';
+
+export function CountBar({ label, value, max, share, pressed, onClick }: CountBarProps) {
+  const body = (
+    <>
+      <span className="sys-count-bar-label">
+        {pressed !== undefined && <Mark on={pressed} />}
+        {label}
+      </span>
+      <span className="sys-count-bar-track" aria-hidden="true">
+        {value > 0 && (
+          <span className="sys-count-bar-total" style={{ width: percent(value, max) }}>
+            <span
+              className="sys-count-bar-share"
+              style={{ width: percent(share ?? value, value) }}
+            />
+          </span>
+        )}
+      </span>
+      <span className="sys-count-bar-value">
+        {share === undefined ? formatCount(value) : `${formatCount(share)}/${formatCount(value)}`}
+      </span>
+    </>
+  );
+  return onClick ? (
+    <button
+      type="button"
+      className="sys-count-bar sys-invert"
+      aria-pressed={pressed}
+      onClick={onClick}
+    >
+      {body}
+    </button>
+  ) : (
+    <div className="sys-count-bar">{body}</div>
+  );
+}
+
+// ---------- controls ----------
+
+export type ToggleOption<V extends string> = { value: V; label: string; disabled?: boolean };
+
+export type ToggleGroupProps<V extends string> = {
+  label: string;
+  options: ToggleOption<V>[];
+  value: V;
+  onChange: (value: V) => void;
+};
+
+/** Buttons rather than radios, so arrow keys stay free for moving through work. */
+export function ToggleGroup<V extends string>(props: ToggleGroupProps<V>) {
+  const { label, options, value, onChange } = props;
+  return (
+    <div className="sys-toggle" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className="sys-invert"
+          aria-pressed={option.value === value}
+          disabled={option.disabled}
+          onClick={() => onChange(option.value)}
+        >
+          <Mark on={option.value === value} />
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Button({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className={cx('sys-button sys-invert', className)} {...rest} />;
+}
+
+export type TextLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'onClick'> & {
+  href: string;
+  onNavigate?: Navigate;
+};
+
+export function TextLink({ className, href, onNavigate, ...rest }: TextLinkProps) {
+  return (
+    <a
+      className={cx('sys-link sys-invert', className)}
+      href={href}
+      onClick={followWith(href, onNavigate)}
+      {...rest}
+    />
+  );
+}
+
+/** Keys pressed in order (`['g', 'r']`), with what they do. */
+export function KeyHint({ keys, children }: { keys: string[]; children?: ReactNode }) {
+  return (
+    <span className="sys-keys">
+      {keys.map((key, i) => (
+        <kbd key={i} className="sys-key">
+          {key}
+        </kbd>
+      ))}
+      {children && <span className="sys-keys-label">{children}</span>}
+    </span>
+  );
+}
+
+// ---------- numbers ----------
+
+export type PlateNumberProps = { n: number; prefix?: string; digits?: number };
+
+export function PlateNumber({ n, prefix, digits }: PlateNumberProps) {
+  return <span className="sys-plate-number">{catalogueNumber(n, prefix, digits)}</span>;
+}
+
+/** The large figure that heads a place. */
+export function Numeral({ value, label }: { value: number; label: string }) {
+  return (
+    <p className="sys-numeral">
+      <span className="sys-numeral-value">{formatCount(value)}</span>
+      <span className="sys-numeral-label">{label}</span>
+    </p>
+  );
+}
+
+// ---------- empty state ----------
+
+export function Code({ children }: { children: ReactNode }) {
+  return <code className="sys-code">{children}</code>;
+}
+
+export type EmptyStateProps = { title: string; children?: ReactNode; action?: ReactNode };
+
+export function EmptyState({ title, children, action }: EmptyStateProps) {
+  return (
+    <div className="sys-empty">
+      <p className="sys-empty-title">{title}</p>
+      {children && <p className="sys-empty-body">{children}</p>}
+      {action && <div className="sys-empty-action">{action}</div>}
+    </div>
+  );
+}

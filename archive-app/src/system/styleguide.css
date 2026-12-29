@@ -1,0 +1,55 @@
+/* Layout of the specimen page only. */
+.sys-guide {
+  min-height: 100vh;
+}
+.sys-guide-body {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 3rem var(--sys-gutter) 6rem;
+}
+.sys-guide-lead {
+  max-width: 58ch;
+  margin: 1.5rem 0 0;
+  padding-left: var(--sys-axis);
+  font-size: var(--sys-size-lead);
+}
+.sys-guide-section {
+  margin-top: 5rem;
+}
+.sys-guide-section > .sys-rail {
+  margin-bottom: 2rem;
+}
+.sys-guide-note {
+  max-width: 65ch;
+  margin: 0 0 1.5rem;
+  text-wrap: pretty;
+  padding-left: var(--sys-axis);
+}
+.sys-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+}
+.sys-guide-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+.sys-guide-line + .sys-guide-line {
+  margin-top: 1.5rem;
+}
+.sys-guide-swatch {
+  display: flex;
+  align-items: end;
+  height: 8rem;
+  padding: var(--sys-axis);
+  border: 1px solid var(--sys-ink);
+}
+.sys-guide-voice {
+  margin: 0;
+  padding: 1rem var(--sys-axis);
+  font-size: 2rem;
+  line-height: 1.25;
+}
