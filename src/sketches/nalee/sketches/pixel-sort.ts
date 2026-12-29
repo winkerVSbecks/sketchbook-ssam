@@ -18,6 +18,9 @@ import type { DomainToWorld, Walker, WalkerType } from '../types';
  *      head. They only trade places, so it holds the same pixels as before.
  * 3. The pixels between the bodies are never touched, so the picture stays
  *    readable in the gaps.
+ *
+ * Drop an image anywhere on the page to use it as the picture. The canvas takes
+ * its shape.
  */
 
 const config = {
@@ -409,6 +412,8 @@ export const sketch = ({ wrap, context, render, ...props }: SketchProps) => {
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
       pane.dispose();
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
       wrap.dispose();
     });
     import.meta.hot.accept(() => wrap.hotReload());
@@ -490,18 +495,11 @@ export const sketch = ({ wrap, context, render, ...props }: SketchProps) => {
   source.addBinding(config, 'forms', { label: 'parts', min: 1, max: 12, step: 1 });
   source.addBinding(config, 'shade', { min: 0, max: 1, step: 0.01 });
   source.addBinding(config, 'pixel', { label: 'pixel size', min: 1, max: 8, step: 1 });
-  source.addButton({ title: 'Load an image' }).on('click', () => {
+  source.addButton({ title: 'Load an image (or drop one)' }).on('click', () => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      image = await createImageBitmap(file);
-      config.source = 'image';
-      refreshPane();
-      apply();
-    };
+    input.onchange = () => loadImage(input.files);
     input.click();
   });
 
@@ -519,6 +517,30 @@ export const sketch = ({ wrap, context, render, ...props }: SketchProps) => {
     build();
     render();
   }
+
+  async function loadImage(files?: FileList | null) {
+    const file = Array.from(files ?? []).find(({ type }) => type.startsWith('image/'));
+    if (!file) return;
+    try {
+      image = await createImageBitmap(file);
+    } catch {
+      console.warn(`${file.name} is not an image this browser can read`);
+      return;
+    }
+    config.source = 'image';
+    refreshPane();
+    apply();
+  }
+
+  // without these the browser leaves the sketch and opens the dropped file
+  const onDragOver = (event: DragEvent) => event.preventDefault();
+  const onDrop = (event: DragEvent) => {
+    event.preventDefault();
+    loadImage(event.dataTransfer?.files);
+  };
+  window.addEventListener('dragover', onDragOver);
+  window.addEventListener('drop', onDrop);
+
   pane.on('change', (ev: { last: boolean; target: { key?: string } }) => {
     if (refreshing) return;
     if (ev.target.key === 'grow' || ev.target.key === 'progress') render();
