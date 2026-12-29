@@ -119,3 +119,7 @@ body {
 .companion .sys-dialog .sys-table th:first-child {
   width: 8.5rem;
 }
+/* Renders alone has sixteen keys. */
+.companion .sys-dialog .sys-table :is(th, td) {
+  padding-block: 0.25rem;
+}
