@@ -4,7 +4,7 @@ import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { logColors } from '../../colors';
 import { cuspPalette } from '../../colors/cusphanger';
-import { COS, createTarget, SIN } from '../../pixel-engine';
+import { createTarget } from '../../pixel-engine';
 import type { PixelTarget } from '../../pixel-engine';
 import { chandBaori } from './well';
 import type { WellShape } from './well';
@@ -12,11 +12,25 @@ import { createWell, drawWell, rimOf, wellColors } from './well-iso';
 import type { Well, WellColors } from './well-iso';
 
 /**
- * A stepwell as pixel art, in the manner of `tentacle/octopus-pixel.ts`: Chand Baori with
- * its near side cut away, people going down for water, and the sun swinging across the stairs. The
+ * A stepwell as isometric pixel art, in the manner of `tentacle/octopus-pixel.ts`: Chand Baori with
+ * its near half cut away, people going down for water, and the sun swinging across the stairs. The
  * well is in `well.ts` and the drawing in `well-iso.ts`; this file holds the controls, the palette and
  * the loop.
  */
+
+/**
+ * Longer treads than the real well. In this view a flight that comes down away from the viewer is
+ * hidden behind its own steps if it is any steeper, and with it every second side of the diamonds.
+ */
+const isoBaori: WellShape = {
+  ...chandBaori,
+  rise: 1.7,
+  steps: 5,
+  tread: 0.62,
+  landing: 0.9,
+  stair: 0.85,
+  ledge: 0.2,
+};
 
 /** Seeds worth keeping, by the colour of the stone. */
 const saved = { coral: '3', olive: '6', teal: '11', violet: '17' };
@@ -27,9 +41,9 @@ const config = {
   fps: 12,
   tiers: 8,
   hues: 4,
-  sun: -58,
-  height: 44,
-  swing: 12,
+  sun: -64,
+  height: 48,
+  swing: 14,
   water: -0.3,
   ripple: 1.4,
   spacing: 5,
@@ -119,7 +133,7 @@ function buildScene(): Scene {
   buffer.width = size;
   buffer.height = size;
   const context = buffer.getContext('2d', { colorSpace: 'display-p3' })!;
-  const shape: WellShape = { ...chandBaori, tiers: config.tiers };
+  const shape: WellShape = { ...isoBaori, tiers: config.tiers };
   const target = frameWell(shape, size);
   return {
     well: createWell(target, shape, config, Random.value),
@@ -135,10 +149,11 @@ function buildScene(): Scene {
 /** A target whose camera fits the whole block, however many tiers it has. */
 function frameWell(shape: WellShape, size: number): PixelTarget {
   const rim = rimOf(shape);
-  const scale = (size * 0.9) / (rim * 2);
-  // the back of the rim is the highest line on screen, the front of the base the lowest
-  const top = -rim * SIN - shape.tiers * shape.rise * COS;
-  const bottom = shape.pool * SIN + 2 * COS;
+  const wide = (rim + shape.pool) * Math.SQRT2;
+  const scale = (size * 0.86) / wide;
+  // the back corner of the rim is the highest point on screen, the front of the base the lowest
+  const top = -rim * Math.SQRT2 * 0.5 - shape.tiers * shape.rise * (Math.sqrt(3) / 2);
+  const bottom = shape.pool * Math.SQRT2 * 0.5 + 2 * (Math.sqrt(3) / 2);
   return createTarget({
     width: size,
     height: size,
