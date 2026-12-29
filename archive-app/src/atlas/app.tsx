@@ -6,25 +6,23 @@
  * plus a sketches-per-month histogram. Picking one row sets the centre to
  * that set, grouped by cluster, series, month, colour system or year at a
  * fixed size. Selecting a sketch opens the drawer (right). Picks replace each
- * other; the whole view lives in the URL hash. Keyboard-first: `?` shows
- * shortcuts.
+ * other; the whole view lives in the URL hash. Keyboard-first: the app's `?`
+ * sheet lists `SHORTCUTS`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   Button,
   Code,
-  Dialog,
   EmptyState,
   KeyHint,
   Numeral,
   Placard,
   Rail,
-  Table,
   TextLink,
   ToggleGroup,
-  type Column,
   type ToggleOption,
 } from '../system/index.ts';
+import { usePlaceKeys, type Shortcut } from '../app/keys.ts';
 import { data, INSIGHT_KIND, nodesById } from './corpus.ts';
 import { Drawer, seriesHref, useCopy } from './drawer.tsx';
 import { Ledger } from './ledger.tsx';
@@ -67,8 +65,6 @@ const FIELD_LABEL: Record<TagField, string> = {
   forms: 'form',
 };
 
-type Shortcut = [keys: string[], action: string];
-
 const SHORTCUTS: Shortcut[] = [
   [['←', '→'], 'previous / next sketch'],
   [['↑', '↓'], 'sketch above / below'],
@@ -77,12 +73,6 @@ const SHORTCUTS: Shortcut[] = [
   [['/'], 'search'],
   [['c'], 'copy the run command'],
   [['esc'], 'close the drawer, clear search, then show everything'],
-  [['?'], 'shortcuts'],
-];
-
-const SHORTCUT_COLUMNS: Column<Shortcut>[] = [
-  { key: 'keys', label: 'Key', render: ([keys]) => <KeyHint keys={keys} /> },
-  { key: 'action', label: 'Does', render: ([, action]) => action },
 ];
 
 const plural = (n: number) => (n === 1 ? 'sketch' : 'sketches');
@@ -219,7 +209,7 @@ function useHashView(): [ViewState, (next: Partial<ViewState>) => void] {
 
 export function App() {
   const [view, update] = useHashView();
-  const [helpOpen, setHelpOpen] = useState(false);
+  usePlaceKeys(SHORTCUTS);
   const searchRef = useRef<HTMLInputElement>(null);
   const setRef = useRef<HTMLElement>(null);
   const { copied, copy } = useCopy(view.sel ?? '');
@@ -288,11 +278,6 @@ export function App() {
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (helpOpen) {
-      // The dialog closes itself on Escape; `?` closes what it opened.
-      if (e.key === '?') setHelpOpen(false);
-      return;
-    }
     const i = view.sel ? order.indexOf(view.sel) : -1;
     const step = (d: number) => {
       if (order.length === 0) return;
@@ -338,9 +323,6 @@ export function App() {
         else if (view.query) update({ query: '' });
         else if (view.pick.kind !== 'all') pick({ kind: 'all' });
         break;
-      case '?':
-        setHelpOpen(true);
-        break;
     }
   };
   const onKeyRef = useRef(onKey);
@@ -384,9 +366,6 @@ export function App() {
             Stop sketch server
           </Button>
         )}
-        <Button aria-label="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)}>
-          ?
-        </Button>
       </div>
 
       <Ledger pick={view.pick} nodes={pickNodes} onPick={pick} />
@@ -464,12 +443,6 @@ export function App() {
           onPick={pick}
           onClose={() => select(null)}
         />
-      )}
-
-      {helpOpen && (
-        <Dialog title="Keys" onClose={() => setHelpOpen(false)}>
-          <Table columns={SHORTCUT_COLUMNS} rows={SHORTCUTS} rowKey={([, action]) => action} />
-        </Dialog>
       )}
     </div>
   );
