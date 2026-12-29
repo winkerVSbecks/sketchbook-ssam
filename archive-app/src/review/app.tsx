@@ -29,6 +29,7 @@ import {
   TextLink,
 } from '../system/index.ts';
 import { usePlaceKeys, type Shortcut } from '../app/keys.ts';
+import { seriesHref } from '../app/router.ts';
 import type { AttributionFile, FileAttribution } from './attribution.ts';
 import {
   buildLedger,
@@ -51,7 +52,7 @@ import {
 
 const fileUrl = (name: string) => `/output/${encodeURIComponent(name)}`;
 const thumbUrl = (name: string) => `/thumbs/${encodeURIComponent(name)}`;
-const seriesUrl = (key: string) => `/series/${encodeURIComponent(seriesId(key))}`;
+const seriesUrl = (key: string) => seriesHref(seriesId(key));
 
 const PRELOAD_OFFSETS = [1, -1, 2, -2, 3, -3];
 const PRELOAD_CACHE_MAX = 16;

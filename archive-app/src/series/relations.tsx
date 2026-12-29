@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { UNTAGGED } from '../atlas/catalogue.ts';
 import { data, nodesById } from '../atlas/corpus.ts';
-import { seriesHref } from '../atlas/drawer.tsx';
+import { seriesHref } from '../app/router.ts';
 import { DEFAULT_VIEW, thumbUrl, viewToHash } from '../atlas/model.ts';
 import type { SeriesSummary } from '../data/work.ts';
 import { Button, ContactSheet, EmptyState, Specimen, TextLink } from '../system/index.ts';

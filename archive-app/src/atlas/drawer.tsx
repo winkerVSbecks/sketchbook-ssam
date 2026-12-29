@@ -1,5 +1,6 @@
 /** The right column: one sketch, what is known of it, and the ways on from it. */
 import { useCallback, useEffect, useState } from 'react';
+import { seriesHref } from '../app/router.ts';
 import { AddToGallery } from '../galleries/add-to-gallery.tsx';
 import { Button, Frame, List, Rail, Row, TextLink } from '../system/index.ts';
 import type { CatalogueNode } from './catalogue.ts';
@@ -24,9 +25,6 @@ export function useCopy(resetKey: string) {
   }, []);
   return { copied, copy };
 }
-
-export const seriesHref = (id: string) =>
-  `/series/${id.split('/').map(encodeURIComponent).join('/')}`;
 
 export type DrawerProps = {
   node: CatalogueNode;

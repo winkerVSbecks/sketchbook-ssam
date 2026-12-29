@@ -23,8 +23,9 @@ import {
   type ToggleOption,
 } from '../system/index.ts';
 import { usePlaceKeys, type Shortcut } from '../app/keys.ts';
+import { seriesHref } from '../app/router.ts';
 import { data, INSIGHT_KIND, nodesById } from './corpus.ts';
-import { Drawer, seriesHref, useCopy } from './drawer.tsx';
+import { Drawer, useCopy } from './drawer.tsx';
 import { Ledger } from './ledger.tsx';
 import {
   groupNodes,

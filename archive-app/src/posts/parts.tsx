@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { seriesHref } from '../app/router.ts';
 import { seriesId, type Post } from '../data/work.ts';
 import { ContactSheet, Specimen } from '../system/index.ts';
 
 export const fileUrl = (name: string) => `/output/${encodeURIComponent(name)}`;
 const thumbUrl = (name: string) => `/thumbs/${encodeURIComponent(name)}`;
-export const seriesUrl = (key: string) => `/series/${encodeURIComponent(seriesId(key))}`;
+export const seriesUrl = (key: string) => seriesHref(seriesId(key));
 
 /** A render's thumbnail, or words in its place when there is none to load. */
 export function Thumb({
