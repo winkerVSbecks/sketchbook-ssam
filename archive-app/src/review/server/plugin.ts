@@ -489,9 +489,14 @@ export function reviewServer(): Plugin {
           }
 
           if (route.startsWith('/api/series/') && req.method === 'GET') {
-            const series = await work.series(
-              decodeURIComponent(route.slice('/api/series/'.length)),
-            );
+            let id: string;
+            try {
+              id = decodeURIComponent(route.slice('/api/series/'.length));
+            } catch {
+              sendJson(res, { error: 'bad address' }, 400);
+              return;
+            }
+            const series = await work.series(id);
             if (series) sendJson(res, series);
             else sendJson(res, { error: 'unknown series' }, 404);
             return;
