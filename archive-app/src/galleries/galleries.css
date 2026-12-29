@@ -102,6 +102,9 @@
 /* ---------- add to gallery ---------- */
 
 /* The dialog already rules its rows apart. */
-.gal-picker :is(.sys-list, .sys-field) {
+.gal-picker .sys-list {
+  border-width: 1px 0 0;
+}
+.gal-picker .sys-field {
   border: 0;
 }
