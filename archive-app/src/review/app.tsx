@@ -140,11 +140,12 @@ const SHORTCUTS: Shortcut[] = [
   [['click'], 'clear selection, as does a new day · with ⇧ or ⌘, add or remove one'],
   [['⇧ arrows'], 'extend the selection'],
   [['↵'], 'open current in loupe'],
-  [['esc'], 'clear selection · then close sheet, or back to ledger in series mode'],
+  [['esc'], 'clear selection · then back and forth between sheet and loupe'],
   [['space'], 'play / pause video'],
   [['s'], 'star as keeper · or star / un-star the selection'],
   [['S'], 'keepers only'],
   [['v'], 'group by day / by series'],
+  [['u'], 'back to the ledger, from a series'],
   [['n'], 'sort ledger: recent / count'],
   [['c'], 'copy file path'],
   [['o'], 'reveal in Finder'],
@@ -346,7 +347,6 @@ export function LightTable() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
-  const sheetAnchor = useRef<string | null>(null);
   const run = useRef<Run | null>(null);
   const starQueue = useRef<Promise<void>>(Promise.resolve());
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -583,8 +583,7 @@ export function LightTable() {
   };
 
   const toggleSheet = (open: boolean) => {
-    if (open) sheetAnchor.current = cursorName;
-    else setPicked(NONE);
+    if (!open) setPicked(NONE);
     setSheetOpen(open);
   };
 
@@ -630,7 +629,6 @@ export function LightTable() {
     const first = group?.items[0];
     if (!first) return;
     setCursorName(first.name);
-    sheetAnchor.current = first.name;
     setSheetOpen(true);
     setLedgerOpen(false);
   };
@@ -716,11 +714,10 @@ export function LightTable() {
   // ---------- keyboard ----------
 
   /** The sheet as it was before the last key, when that key was `g`. */
-  const beforeG = useRef<{ open: boolean; anchor: string | null; picked: Names } | null>(null);
+  const beforeG = useRef<{ open: boolean; picked: Names } | null>(null);
   useJumpHere(() => {
     if (!beforeG.current) return;
     setSheetOpen(beforeG.current.open);
-    sheetAnchor.current = beforeG.current.anchor;
     setPicked(beforeG.current.picked);
   });
 
@@ -836,7 +833,7 @@ export function LightTable() {
         break;
       case 'g':
         handled();
-        beforeG.current = { open: sheetOpen, anchor: sheetAnchor.current, picked: selected };
+        beforeG.current = { open: sheetOpen, picked: selected };
         toggleSheet(!sheetOpen);
         break;
       case 'Enter':
@@ -846,18 +843,18 @@ export function LightTable() {
         }
         break;
       case 'Escape':
-        if (selected.size > 0) {
+        handled();
+        // Held down, it must not run on from clearing the selection, or flicker between the views.
+        if (e.repeat || !current) break;
+        if (selected.size > 0) setPicked(NONE);
+        else toggleSheet(!sheetOpen);
+        break;
+      case 'u':
+        if (sketchView) {
+          // From the sheet or the loupe, up to the ledger on this group.
           handled();
-          setPicked(NONE);
-        } else if (sketchView) {
-          // From the sheet or the loupe, back to the ledger on this group.
-          handled();
-          setSheetOpen(false);
+          toggleSheet(false);
           setLedgerOpen(true);
-        } else if (sheetOpen) {
-          handled();
-          if (sheetAnchor.current) setCursorName(sheetAnchor.current);
-          setSheetOpen(false);
         }
         break;
       case ' ':
