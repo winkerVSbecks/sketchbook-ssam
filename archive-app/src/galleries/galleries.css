@@ -53,9 +53,6 @@
 /* ---------- plates ---------- */
 
 .gal-words {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1;
   text-align: center;
 }
 .gal-folder {
@@ -70,10 +67,6 @@
   width: 100%;
   aspect-ratio: 1;
   object-fit: contain;
-}
-/* Words have no picture to stand clear of, so on focus they invert with the mat. */
-.gal .sys-specimen:focus-visible .gal-words {
-  color: var(--sys-bg);
 }
 
 /* ---------- editing ---------- */

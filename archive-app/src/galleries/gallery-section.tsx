@@ -8,6 +8,7 @@ import {
   List,
   Mark,
   Panel,
+  Path,
   Rail,
   Row,
   Specimen,
@@ -136,7 +137,7 @@ export function GallerySection({ gallery, resolved, change }: GallerySectionProp
                 code={codeOf(e, i)}
                 title={
                   <>
-                    {e.path === selected && <Mark on />} {shortName(e.path)}
+                    {e.path === selected && <Mark on />} <Path>{shortName(e.path)}</Path>
                     {shows.length > 1 && ` (${shows.length})`}
                   </>
                 }

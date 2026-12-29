@@ -334,14 +334,16 @@ button.sys-specimen {
   cursor: pointer;
 }
 .sys-specimen-mat {
+  flex: none;
   display: block;
+  /* Square whatever it holds, so the captions of a row start level. */
+  aspect-ratio: 1;
   padding: var(--sys-axis);
   overflow: clip;
 }
-.sys-specimen-mat:has(> .sys-wipe) {
+.sys-specimen-mat:has(> :is(.sys-wipe, .sys-label)) {
   display: grid;
   place-items: center;
-  aspect-ratio: 1;
 }
 .sys-specimen-mat > :is(img, video, canvas) {
   display: block;
@@ -352,8 +354,9 @@ button.sys-specimen {
   transition: clip-path var(--sys-motion);
 }
 .sys-specimen-caption {
+  /* A short title's caption is as tall as its neighbours', and fills whole. */
+  flex: 1;
   display: flex;
-  margin-top: auto;
   padding: 0 var(--sys-axis);
   border-top: 1px solid var(--sys-rule);
   font: var(--sys-type-caption);
@@ -383,6 +386,7 @@ button.sys-specimen {
   background: var(--sys-fg);
 }
 .sys-specimen:focus-visible > .sys-specimen-mat:not(:has(> .sys-wipe)) {
+  color: var(--sys-bg);
   background: var(--sys-fg);
 }
 .sys-specimen:focus-visible > .sys-specimen-mat > :is(img, video, canvas) {

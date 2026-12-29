@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react';
+import { Fragment, useId, useLayoutEffect, useRef } from 'react';
 import type {
   AnchorHTMLAttributes,
   ButtonHTMLAttributes,
@@ -219,6 +219,20 @@ export function Row({ code, meta, children, current, href, onNavigate, onClick }
 
 // ---------- contact sheet ----------
 
+/** A path that wraps after a slash rather than inside a name. */
+export function Path({ children }: { children: string }) {
+  return children.split('/').map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          /<wbr />
+        </>
+      )}
+      {part}
+    </Fragment>
+  ));
+}
+
 /** Specimens in shared frames. Set `--sys-sheet-min` for the narrowest column. */
 export function ContactSheet({ label, children }: { label?: string; children: ReactNode }) {
   return (
@@ -230,6 +244,7 @@ export function ContactSheet({ label, children }: { label?: string; children: Re
 
 export type SpecimenProps = {
   code?: ReactNode;
+  /** Text wraps as a `Path`. Wrap any path in other content yourself. */
   title: ReactNode;
   /** One image, video or canvas; or a `Wipe` for the cell that leads to more. */
   children: ReactNode;
@@ -245,7 +260,9 @@ export function Specimen({ code, title, children, href, onNavigate, onClick }: S
       <span className="sys-specimen-mat">{children}</span>
       <span className="sys-specimen-caption">
         {code !== undefined && <span className="sys-specimen-code">{code}</span>}
-        <span className="sys-specimen-title">{title}</span>
+        <span className="sys-specimen-title">
+          {typeof title === 'string' ? <Path>{title}</Path> : title}
+        </span>
       </span>
     </>
   );
