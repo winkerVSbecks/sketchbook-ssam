@@ -329,6 +329,7 @@ export function LightTable() {
   const [root, setRoot] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savedStars, setSavedStars] = useState<Names>(NONE);
+  const [starsUnread, setStarsUnread] = useState(false);
   const [waitingStars, setWaitingStars] = useState<readonly StarChange[]>([]);
   const keepers = useMemo(() => starred(savedStars, waitingStars), [savedStars, waitingStars]);
   const [keepersOnly, setKeepersOnly] = useState(false);
@@ -360,7 +361,10 @@ export function LightTable() {
     setLoadError(null);
     Promise.all([
       fetch('/api/index').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`)))),
-      fetch('/api/keepers').then((r) => (r.ok ? r.json() : [])),
+      fetch('/api/keepers').then(async (r) => ({
+        kept: r.ok ? ((await r.json()) as string[]) : [],
+        unread: !r.ok || r.headers.has('X-Keepers-Unreadable'),
+      })),
       // 404 (no file yet) and 503 (malformed) both read as missing; never fatal.
       fetch(pilotThreshold === null ? '/api/sketches' : '/api/sketches?source=pilot')
         .then((r) => (r.ok ? r.json() : 'missing'))
@@ -371,15 +375,16 @@ export function LightTable() {
         .catch(() => 'missing' as const),
     ])
       .then(
-        ([index, kept, sketches]: [
+        ([index, stars, sketches]: [
           { root: string; files: string[] },
-          string[],
+          { kept: string[]; unread: boolean },
           AttributionFile | 'missing',
         ]) => {
           if (cancelled) return;
           setRoot(index.root);
           setNames(index.files);
-          setSavedStars(new Set(kept));
+          setSavedStars(new Set(stars.kept));
+          setStarsUnread(stars.unread);
           setAttributions(sketches);
         },
       )
@@ -991,7 +996,11 @@ export function LightTable() {
               {sketchView ? 'series' : 'day'} {day.number}/{active.days.length}
             </span>
           )}
-          {keepersOnly && <span>keepers · {kept?.items.length ?? 0}</span>}
+          {starsUnread ? (
+            <span title="output/.review/keepers.json could not be read">stars not read</span>
+          ) : (
+            keepersOnly && <span>keepers · {kept?.items.length ?? 0}</span>
+          )}
           {pilotThreshold !== null && (
             <span title="Pilot answers, not the real labels">pilot · ≥ {pilotThreshold}</span>
           )}
@@ -1021,7 +1030,14 @@ export function LightTable() {
       </div>
 
       <main className="lt-stage">
-        {keepersEmpty ? (
+        {keepersEmpty && starsUnread ? (
+          <Note>
+            <EmptyState title="Couldn’t read the stars">
+              Check <Code>output/.review/keepers.json</Code>, then reload. <KeyHint keys={['S']} />{' '}
+              returns to everything.
+            </EmptyState>
+          </Note>
+        ) : keepersEmpty ? (
           <Note>
             <EmptyState title="No keepers yet">
               Press <KeyHint keys={['s']} /> on anything worth keeping. <KeyHint keys={['S']} />{' '}

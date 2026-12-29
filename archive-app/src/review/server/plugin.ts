@@ -3,7 +3,8 @@
  * that mounts, on top of the client app in ../:
  *
  *   GET  /api/index          — top-level media files in <repo>/output
- *   GET  /api/keepers        — starred filenames (persisted JSON)
+ *   GET  /api/keepers        — starred filenames (persisted JSON); an unusable file reads as []
+ *                              with the header X-Keepers-Unreadable
  *   POST /api/keepers        — { name, kept } set one star, or { names, kept } several in one write
  *   GET  /api/sketches       — output file → sketch attribution (sketches.json);
  *                              ?source=pilot serves the raw pilot answers (pilot-results.json)
@@ -369,7 +370,10 @@ export function reviewServer(): Plugin {
           }
 
           if (route === '/api/keepers' && req.method === 'GET') {
-            sendJson(res, (await readKeepers(keepersPath)) ?? []);
+            const keepers = await readKeepers(keepersPath);
+            // Still a list, so the Desk opens without its stars; the header says why it is empty.
+            if (!keepers) res.setHeader('X-Keepers-Unreadable', '1');
+            sendJson(res, keepers ?? []);
             return;
           }
 
