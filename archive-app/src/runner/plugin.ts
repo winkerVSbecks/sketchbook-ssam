@@ -1,9 +1,6 @@
 /**
- * Node side of the archive's play button (`npm run archive:dev`).
- *
- * A Vite *preview*-server plugin, not a dev-server one: the archive is
- * prerendered and served out of dist/, so preview is the only server in the
- * loop. It mounts:
+ * Node side of the play button in the companion app (client half: ../atlas/runner.ts).
+ * It mounts on the dev server:
  *
  *   GET  /api/runner        — what is serving sketches right now
  *   POST /api/runner        — { id, restart? } → ensure a server, return its URL
@@ -12,21 +9,13 @@
  * The process lifecycle lives in scripts/vite-runner.ts, shared with
  * cloud:render so the two cooperate over the runner's port (:6173, not the
  * user's :5173) instead of fighting for it.
- *
- * None of this ships: configurePreviewServer is inert during `vite build`, and
- * the client half (../islands/runner.ts) only loads on localhost.
  */
 import type { Plugin } from 'vite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  ensureVite,
-  runnerStatus,
-  sketchUrl,
-  stopVite,
-} from '../../../scripts/vite-runner.ts';
+import { ensureVite, runnerStatus, sketchUrl, stopVite } from '../../../scripts/vite-runner.ts';
 import type { Archive } from '../types.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -72,7 +61,7 @@ export function runnerServer(): Plugin {
 
   return {
     name: 'archive-runner',
-    configurePreviewServer(server) {
+    configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const route = new URL(req.url ?? '/', 'http://localhost').pathname;
         if (!route.startsWith('/api/runner')) return next();

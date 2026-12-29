@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "vite.config.ts", "vite.companion.config.ts"]
+  "include": ["src", "vite.companion.config.ts"]
 }

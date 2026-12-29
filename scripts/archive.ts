@@ -1,14 +1,13 @@
 #!/usr/bin/env tsx
 /**
- * archive — render every ssam sketch, upload PNGs to Cloudinary, and emit a
- * static archive site at ./archive grouped by year.
+ * archive — render every ssam sketch, upload PNGs to Cloudinary, and record
+ * them in archive-app/archive.json, which the companion app reads.
  *
  * Usage:
  *   npm run archive                      # incremental: only render git-changed + new sketches
  *   npm run archive -- --only <pattern>  # restrict to sketches whose id equals, ends with,
  *                                        # starts with (folder, e.g. sketches/canvas-ui) or contains <pattern>
  *   npm run archive -- --force           # ignore cache, re-render everything
- *   npm run archive -- --site-only       # skip rendering/uploading, only regen HTML
  *   npm run archive -- --dry-run         # print plan, change nothing
  */
 
@@ -24,12 +23,10 @@ const SKETCHES_DIR = join(PROJECT_ROOT, 'src', 'sketches');
 const OUTPUT_DIR = join(PROJECT_ROOT, 'output');
 const APP_DIR = join(PROJECT_ROOT, 'archive-app');
 const ARCHIVE_JSON = join(APP_DIR, 'archive.json');
-const ARCHIVE_HTML = join(APP_DIR, 'dist', 'index.html');
 const EXCLUDE_DIRS = new Set(['_test']);
 
 type Flags = {
   force: boolean;
-  siteOnly: boolean;
   dryRun: boolean;
   only: string | null;
   animated: boolean;
@@ -38,7 +35,6 @@ type Flags = {
 function parseFlags(argv: string[]): Flags {
   const flags: Flags = {
     force: false,
-    siteOnly: false,
     dryRun: false,
     only: null,
     animated: false,
@@ -46,7 +42,6 @@ function parseFlags(argv: string[]): Flags {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--force') flags.force = true;
-    else if (arg === '--site-only') flags.siteOnly = true;
     else if (arg === '--dry-run') flags.dryRun = true;
     else if (arg === '--animated') flags.animated = true;
     else if (arg === '--only') flags.only = argv[++i] ?? null;
@@ -227,19 +222,6 @@ function stopVite(): void {
   });
 }
 
-// Site generation lives in the archive-app workspace (React SSG): it
-// prerenders archive-app/dist/{index.html,series/index.html} from
-// archive-app/archive.json and emits style.css + the filter.js island.
-function writeSite(): void {
-  const result = spawnSync('npm', ['run', 'build', '--workspace', 'archive-app'], {
-    cwd: PROJECT_ROOT,
-    stdio: 'inherit',
-  });
-  if (result.status !== 0) {
-    throw new Error('archive-app build failed');
-  }
-}
-
 function assertCloudinaryConfigured(): void {
   if (!process.env.CLOUDINARY_URL) {
     throw new Error(
@@ -254,13 +236,6 @@ async function main(): Promise<void> {
   const flags = parseFlags(process.argv.slice(2));
   const archive = loadArchive();
   const byId = new Map(archive.sketches.map((s) => [s.id, s]));
-
-  if (flags.siteOnly) {
-    writeSite();
-    saveArchive(archive);
-    log(`site-only: wrote ${ARCHIVE_HTML} from ${archive.sketches.length} entries`);
-    return;
-  }
 
   const discovered = discoverSketches();
   log(`discovered ${discovered.length} sketch entry points`);
@@ -337,8 +312,7 @@ async function main(): Promise<void> {
   }
 
   saveArchive(archive);
-  writeSite();
-  log(`done: ${archive.sketches.length} archived total; site → ${ARCHIVE_HTML}`);
+  log(`done: ${archive.sketches.length} archived total → ${ARCHIVE_JSON}`);
 }
 
 function log(msg: string): void {

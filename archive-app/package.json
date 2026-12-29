@@ -4,8 +4,6 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "build": "vite build && tsx src/prerender.tsx",
-    "preview": "vite preview --open",
     "companion": "vite --config vite.companion.config.ts --open /",
     "review": "vite --config vite.companion.config.ts --open /renders",
     "atlas": "vite --config vite.companion.config.ts --open /works"

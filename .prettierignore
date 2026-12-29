@@ -1,6 +1,5 @@
 # Build output and generated data
 dist
-archive-app/dist
 output
 .cloud-render
 package-lock.json
