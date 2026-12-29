@@ -148,10 +148,30 @@ in vec3 vNormal;
 uniform vec3 uEye;
 uniform vec3 uStone;
 uniform float uWater;
+uniform float uRim;
 uniform float uWear;
 /** 1 while drawing the reflection, which has nothing below the water in it. */
 uniform float uMirror;
 out vec4 oColor;
+
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+/** Dressed stone in courses: how light each block is, and dark joints that fade before they shimmer. */
+float masonry(vec2 at) {
+  float row = floor(at.y / 0.375);
+  float wide = 0.62 + 0.5 * hash(vec2(row, 3.0));
+  float along = at.x / wide + hash(vec2(row, 9.0));
+  vec2 cell = vec2(fract(along), fract(at.y / 0.375));
+  vec2 edge = min(cell, 1.0 - cell) * vec2(wide, 0.375);
+  float pixel = max(length(fwidth(at)), 1e-4);
+  float joint = 1.0 - smoothstep(0.008, 0.016 + pixel, min(edge.x, edge.y));
+  float block = 0.84 + 0.32 * hash(vec2(floor(along), row));
+  return mix(block, 0.6, joint * clamp(0.05 / pixel, 0.0, 1.0));
+}
 
 void main() {
   vec3 p = vPosition;
@@ -164,8 +184,11 @@ void main() {
   float damp = smoothstep(uWater + 2.6, uWater + 0.1, p.z + (stain - 0.5) * 2.4);
   vec3 stone = uStone * mix(1.0, (0.45 + 1.1 * stain) * (0.7 + 0.6 * grain), uWear);
   stone *= mix(vec3(1.0), vec3(0.42, 0.45, 0.38), damp * uWear);
+  // joints on the walls only: the treads are single slabs. The palace and the arches are plastered.
+  vec2 wall = abs(n.x) > 0.5 ? p.yz : p.xz;
+  if (abs(n.z) < 0.5 && p.z < uRim) stone *= mix(1.0, masonry(wall), uWear);
   // treads are worn pale by feet
-  stone *= 1.0 + 0.18 * uWear * step(0.5, n.z);
+  stone *= mix(1.0, n.z > 0.5 ? 1.45 : 0.85, uWear);
 
   vec3 bump = vec3(
     texture(uNoise, p * 1.7).r, texture(uNoise, p.yzx * 1.7 + 0.3).r, texture(uNoise, p.zxy * 1.7 + 0.6).r) - 0.5;
@@ -202,9 +225,11 @@ void main() {
   vec2 at = gl_FragCoord.xy / uSize + n.xy * vec2(0.35, 0.6);
   float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   // still, dark water mirrors more than its share, or the well would have no floor
-  vec3 colour = texture(uReflection, at).rgb * (vec3(0.4, 0.46, 0.36) + fresnel);
+  vec3 colour = texture(uReflection, at).rgb * (vec3(0.2, 0.25, 0.14) + fresnel);
   float lit = sunSoft(p);
-  colour += uDeep * (ambient(p, vec3(0.0, 0.0, 1.0)) + uSunColor * lit * max(uSun.z, 0.0));
+  // algae, in slow drifts
+  float bloom = texture(uNoise, vec3(p.xy * 0.09, 0.4)).r;
+  colour += uDeep * (0.5 + bloom) * (ambient(p, vec3(0.0, 0.0, 1.0)) + uSunColor * lit * max(uSun.z, 0.0));
   float glint = pow(max(dot(reflect(-uSun, n), v), 0.0), 700.0);
   colour += uSunColor * lit * glint * 6.0;
   oColor = vec4(min(colour, vec3(40.0)), distance(uEye, p));

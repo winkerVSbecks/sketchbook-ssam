@@ -15,19 +15,27 @@ import {
   clip,
   edgeOf,
   flights,
-  reachOf,
+  halfOf,
+  isTop,
+  lastOf,
   SIDES,
-  unitOf,
 } from '../src/sketches/stepwell/well';
 import { createWell, drawWell, rimOf, wellColors } from '../src/sketches/stepwell/well-iso';
 import type { WellConfig } from '../src/sketches/stepwell/well-iso';
 
 const shape = { ...chandBaori, tiers: 5 };
 
-// a landing is level with the next terrace, and the foot of a flight with its own
-assert.equal(climb(shape, 0), shape.rise);
-assert.equal(climb(shape, unitOf(shape)), shape.rise);
-assert.equal(climb(shape, unitOf(shape) / 2), 0);
+const half = halfOf(shape);
+for (let tier = 0; tier < shape.tiers; tier++) {
+  assert.ok(lastOf(shape, tier) >= 1, `tier ${tier} has no flight`);
+  for (let j = -lastOf(shape, tier); j <= lastOf(shape, tier); j++) {
+    // a top is level with the terrace above, and a V is one step over the terrace below
+    const height = climb(shape, tier, j * half);
+    assert.ok(Math.abs(height - (isTop(tier, j) ? shape.rise : shape.rise / shape.steps)) < 1e-9);
+    // tiers are staggered: every V stands over a top
+    assert.notEqual(isTop(tier, j), isTop(tier + 1, j));
+  }
+}
 
 for (const side of SIDES) {
   const boxes = flights(shape, side);
@@ -40,9 +48,6 @@ for (const side of SIDES) {
     assert.ok(near >= shape.pool && far <= edgeOf(shape, shape.tiers) + 1e-9);
   }
 }
-for (let tier = 0; tier < shape.tiers; tier++) {
-  assert.ok(reachOf(shape, tier) <= edgeOf(shape, tier) + shape.ledge, `tier ${tier} runs over`);
-}
 
 const cube = { min: [0, 0, 0], max: [1, 1, 1] } as Parameters<typeof clip>[1];
 assert.equal(clip([cube], { min: [2, 0, 0], max: [3, 1, 1] }).length, 0);
@@ -50,7 +55,7 @@ assert.equal(meshOf([cube], []).length, 36 * STRIDE);
 
 const SIZE = 200;
 const base: WellConfig = {
-  sun: -88,
+  sun: -58,
   height: 46,
   swing: 20,
   water: -0.3,

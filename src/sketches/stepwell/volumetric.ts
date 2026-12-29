@@ -33,7 +33,15 @@ import {
  */
 /** Places to stand, each with the sun where it suits. */
 const VIEWS = {
-  /** On the palace side, looking across the well and down to the water. */
+  /** Close on the far wall, where the staggered flights weave their diamonds. */
+  diamonds: {
+    eye: { x: 1.5, y: 15, z: 23 },
+    target: { x: 0, y: -9, z: 8 },
+    lens: 51,
+    sun: { side: -87, height: 39 },
+    haze: 0.004,
+  },
+  /** Facing the same way with a wide lens, looking across the well and down to the water. */
   across: {
     eye: { x: 4, y: 17.6, z: 24 },
     target: { x: -1.2, y: -5, z: 8.5 },
@@ -53,8 +61,8 @@ const VIEWS = {
 type View = keyof typeof VIEWS;
 
 const config = {
-  view: 'across' as View,
-  ...structuredClone(VIEWS.across),
+  view: 'diamonds' as View,
+  ...structuredClone(VIEWS.diamonds),
   /** How far the sun moves in a loop, along the horizon and up and down. */
   swing: 9,
   climb: 4,
@@ -80,7 +88,7 @@ const inks = {
   sun: '#ffd9b0',
   sky: '#a3aeb8',
   stone: '#c2a07c',
-  water: '#1d2a1c',
+  water: '#6f8f34',
 };
 const linear = converter('lrgb');
 const rgb = (css: string, k = 1): [number, number, number] => {
@@ -140,7 +148,7 @@ function createPanel(onChange: () => void) {
   const place = { min: -30, max: 30, step: 0.1 };
 
   pane
-    .addBinding(config, 'view', { options: { across: 'across', arches: 'arches' } })
+    .addBinding(config, 'view', { options: { diamonds: 'diamonds', across: 'across', arches: 'arches' } })
     .on('change', ({ value }: { value: View }) => {
       const { eye, target, lens, haze, sun: light } = structuredClone(VIEWS[value]);
       Object.assign(config, { eye, target, lens, haze });
@@ -507,6 +515,7 @@ export const sketch: Sketch<'webgl2'> = ({ wrap, gl, ...props }) => {
     lights(stonePass);
     set3(stonePass, 'uStone', stoneColor);
     set1(stonePass, 'uWater', config.water);
+    set1(stonePass, 'uRim', TOP);
     set1(stonePass, 'uWear', config.wear);
     const pass = (into: ReturnType<typeof picture>, matrix: Matrix4, mirror: number) => {
       into.begin();

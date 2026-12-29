@@ -4,7 +4,7 @@ import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { logColors } from '../../colors';
 import { cuspPalette } from '../../colors/cusphanger';
-import { createTarget } from '../../pixel-engine';
+import { COS, createTarget, SIN } from '../../pixel-engine';
 import type { PixelTarget } from '../../pixel-engine';
 import { chandBaori } from './well';
 import type { WellShape } from './well';
@@ -12,8 +12,8 @@ import { createWell, drawWell, rimOf, wellColors } from './well-iso';
 import type { Well, WellColors } from './well-iso';
 
 /**
- * A stepwell as isometric pixel art, in the manner of `tentacle/octopus-pixel.ts`: Chand Baori with
- * its near half cut away, people going down for water, and the sun swinging across the stairs. The
+ * A stepwell as pixel art, in the manner of `tentacle/octopus-pixel.ts`: Chand Baori with
+ * its near side cut away, people going down for water, and the sun swinging across the stairs. The
  * well is in `well.ts` and the drawing in `well-iso.ts`; this file holds the controls, the palette and
  * the loop.
  */
@@ -27,9 +27,9 @@ const config = {
   fps: 12,
   tiers: 8,
   hues: 4,
-  sun: -88,
-  height: 46,
-  swing: 20,
+  sun: -58,
+  height: 44,
+  swing: 12,
   water: -0.3,
   ripple: 1.4,
   spacing: 5,
@@ -135,11 +135,10 @@ function buildScene(): Scene {
 /** A target whose camera fits the whole block, however many tiers it has. */
 function frameWell(shape: WellShape, size: number): PixelTarget {
   const rim = rimOf(shape);
-  const wide = (rim + shape.pool) * Math.SQRT2;
-  const scale = (size * 0.86) / wide;
-  // the back corner of the rim is the highest point on screen, the front of the base the lowest
-  const top = -rim * Math.SQRT2 * 0.5 - shape.tiers * shape.rise * (Math.sqrt(3) / 2);
-  const bottom = shape.pool * Math.SQRT2 * 0.5 + 2 * (Math.sqrt(3) / 2);
+  const scale = (size * 0.9) / (rim * 2);
+  // the back of the rim is the highest line on screen, the front of the base the lowest
+  const top = -rim * SIN - shape.tiers * shape.rise * COS;
+  const bottom = shape.pool * SIN + 2 * COS;
   return createTarget({
     width: size,
     height: size,

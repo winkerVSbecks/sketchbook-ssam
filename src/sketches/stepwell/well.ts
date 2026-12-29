@@ -1,46 +1,47 @@
 /**
- * The geometry of a stepwell after Chand Baori at Abhaneri, shared by `volumetric.ts` and `pixel.ts`.
- * No DOM, so it also runs in Node (see `scripts/stepwell-smoke.ts`).
+ * The geometry of a stepwell after Chand Baori at Abhaneri and Panna Meena ka Kund at Amer, shared by
+ * `volumetric.ts` and `pixel.ts`. No DOM, so it also runs in Node (see `scripts/stepwell-smoke.ts`).
  *
- * The well is a square pit that widens by one terrace per tier. Against the wall of every tier stand
- * double flights: steps climb from both sides, along the wall, to a landing that is level with the
- * terrace above. Seen from across the well each pair is a triangle, and the triangles stack into the
- * zigzag. Everything is axis-aligned boxes.
+ * The well is a square pit that widens with every tier. Along the wall of each tier stand bastions
+ * with flat tops, level with the terrace above. Flights run sideways down from both ends of every top,
+ * and two neighbours meet in a V at a small landing one step above the terrace below. Each tier is
+ * shifted half a period from the next, so a V always stands over the top of a bastion: you come down
+ * a flight, step out, and are at the head of the next two. That is what weaves the diamonds.
  *
  * Space is `[x, y, z]` with z up, the pool centred on the origin and the lowest terrace at z = 0. One
- * unit is about a metre.
+ * unit is about a metre. Everything is axis-aligned boxes.
  */
 export interface WellShape {
-  /** Flights of stairs from the pool to the rim. */
+  /** Tiers from the pool to the rim. */
   tiers: number;
   /** Height of a tier. */
   rise: number;
-  /** Risers in a flight. */
+  /** Risers in a tier: all but the lowest are in the flights, and that one is the step off the V. */
   steps: number;
   /** Depth of a step, along the wall. */
   tread: number;
-  /** Length of the landing where two flights meet. */
+  /** Length of the top of a bastion, and of the landing in a V. */
   landing: number;
-  /** Length of terrace between one pair of flights and the next. */
-  gap: number;
   /** Width of a flight, out from the wall. */
   stair: number;
   /** Width of the terrace in front of the flights. */
   ledge: number;
   /** Half the width of the pool. */
   pool: number;
+  /** Whether some bastions have an arched niche in the face. */
+  niches: boolean;
 }
 
 export const chandBaori: WellShape = {
   tiers: 13,
   rise: 1.5,
-  steps: 7,
-  tread: 0.33,
-  landing: 0.45,
-  gap: 0.25,
+  steps: 6,
+  tread: 0.42,
+  landing: 1.1,
   stair: 0.7,
-  ledge: 0.38,
-  pool: 4,
+  ledge: 0.32,
+  pool: 4.2,
+  niches: true,
 };
 
 export type Vec3 = [number, number, number];
@@ -61,24 +62,29 @@ export const setback = (shape: WellShape): number => shape.stair + shape.ledge;
 export const edgeOf = (shape: WellShape, tier: number): number =>
   shape.pool + tier * setback(shape);
 
-/** Length along the wall from one landing to the next. */
-export const unitOf = (shape: WellShape): number =>
-  shape.landing + 2 * (shape.steps - 1) * shape.tread + shape.gap;
+/** Length along the wall from the middle of a top to the middle of the V beside it. */
+export const halfOf = (shape: WellShape): number =>
+  shape.landing + (shape.steps - 2) * shape.tread;
 
-/** Distance from the middle of the wall to where the flights of a tier end, near the corner. */
-export function reachOf(shape: WellShape, tier: number): number {
-  const half = unitOf(shape) / 2;
-  const room = edgeOf(shape, tier) + shape.ledge * 0.5;
-  // whole flights only, so none is cut off half way up
-  return Math.max(1, Math.floor((room + shape.gap / 2) / half)) * half;
-}
+/**
+ * Tops and Vs alternate along a wall, at whole numbers of halves from its middle. This is the number
+ * of the last one that fits on a tier; it runs on level into the corner, where it meets its twin.
+ */
+export const lastOf = (shape: WellShape, tier: number): number =>
+  Math.floor((edgeOf(shape, tier) + shape.ledge) / halfOf(shape));
+
+/** Whether place `j` along a tier is the top of a bastion rather than a V. */
+export const isTop = (tier: number, j: number): boolean => (tier + j) % 2 === 0;
 
 /** Height of the stairs above their terrace, `u` along the wall from its middle. */
-export function climb(shape: WellShape, u: number): number {
-  const unit = unitOf(shape);
-  const off = Math.abs(u - Math.round(u / unit) * unit) - shape.landing / 2;
-  const down = off <= 0 ? 0 : Math.floor(off / shape.tread) + 1;
-  return (Math.max(0, shape.steps - down) / shape.steps) * shape.rise;
+export function climb(shape: WellShape, tier: number, u: number): number {
+  const half = halfOf(shape);
+  const at = Math.min(Math.abs(u), lastOf(shape, tier) * half);
+  // distance to the nearest top, folding the wall at every top and every V
+  const phase = (at + (isTop(tier, 0) ? 0 : half)) % (half * 2);
+  const off = Math.min(phase, half * 2 - phase) - shape.landing / 2;
+  const down = off <= 1e-9 ? 0 : Math.floor(off / shape.tread + 1e-9) + 1;
+  return (Math.max(1, shape.steps - down) / shape.steps) * shape.rise;
 }
 
 /** A box given along the wall (`u`), out from the centre (`r`) and up, turned to face a side. */
@@ -94,32 +100,66 @@ export function pointOn(side: Side, u: number, r: number, z: number): Vec3 {
   return side[1] === 'x' ? [out, u, z] : [u, out, z];
 }
 
-/** Every flight against one side. */
+/** Every flight and bastion against one side. */
 export function flights(shape: WellShape, side: Side): Box[] {
   const { tiers, rise, steps, tread, landing, ledge } = shape;
-  const unit = unitOf(shape);
+  const half = halfOf(shape);
   const boxes: Box[] = [];
   for (let tier = 0; tier < tiers; tier++) {
     const r: [number, number] = [edgeOf(shape, tier) + ledge, edgeOf(shape, tier + 1)];
-    const reach = reachOf(shape, tier);
     const z = tier * rise;
-    const add = (from: number, to: number, height: number) => {
-      const u: [number, number] = [Math.max(from, -reach), Math.min(to, reach)];
-      if (u[1] - u[0] > 1e-6) boxes.push(onSide(side, u, r, [z, z + height]));
-    };
-    const last = Math.ceil(reach / unit);
-    for (let i = -last; i <= last; i++) {
-      const at = i * unit;
-      add(at - landing / 2, at + landing / 2, rise);
-      for (let step = 1; step < steps; step++) {
-        const near = landing / 2 + (step - 1) * tread;
-        const height = (rise * (steps - step)) / steps;
-        add(at + near, at + near + tread, height);
-        add(at - near - tread, at - near, height);
+    const last = lastOf(shape, tier);
+    // every place where the height changes, out to the corners
+    const cuts = [-r[1], r[1]];
+    for (let j = -last; j <= last; j++) {
+      if (j === last) break;
+      for (let step = 0; step <= steps - 2; step++) {
+        cuts.push(j * half + landing / 2 + step * tread);
+      }
+    }
+    cuts.sort((a, b) => a - b);
+    for (let i = 1; i < cuts.length; i++) {
+      const u: [number, number] = [cuts[i - 1], cuts[i]];
+      if (u[1] - u[0] < 1e-6) continue;
+      const middle = (u[0] + u[1]) / 2;
+      const height = climb(shape, tier, middle);
+      const j = Math.round(middle / half);
+      const free = Math.abs(j) < last && u[1] - u[0] > landing - 1e-6 && height === rise;
+      if (shape.niches && free && tier % 3 === 1 && (tier + j) % 4 === 0) {
+        boxes.push(...niche(side, u, r, [z, z + height]));
+      } else {
+        boxes.push(onSide(side, u, r, [z, z + height]));
       }
     }
   }
   return boxes;
+}
+
+/** A bastion with an arched niche in its face, the arch cut in narrow strips. */
+function niche(
+  side: Side,
+  u: [number, number],
+  r: [number, number],
+  z: [number, number],
+): Box[] {
+  const wide = (u[1] - u[0]) * 0.62;
+  const from = (u[0] + u[1] - wide) / 2;
+  const back = r[0] + (r[1] - r[0]) * 0.6;
+  const front: [number, number] = [r[0], back];
+  const tall = z[1] - z[0];
+  const spring = z[0] + tall * 0.5;
+  const STRIPS = 10;
+  return [
+    onSide(side, u, [back, r[1]], z),
+    onSide(side, [u[0], from], front, z),
+    onSide(side, [from + wide, u[1]], front, z),
+    onSide(side, [from, from + wide], front, [z[0], z[0] + tall * 0.12]),
+    ...Array.from({ length: STRIPS }, (_, i) => {
+      const high = spring + archAt((i + 0.5) / STRIPS, wide) * 0.62;
+      const at = from + (i * wide) / STRIPS;
+      return onSide(side, [at, at + wide / STRIPS], front, [high, z[1]]);
+    }),
+  ];
 }
 
 /**

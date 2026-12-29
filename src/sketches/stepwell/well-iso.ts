@@ -1,19 +1,21 @@
 /**
- * The isometric stepwell behind `pixel.ts`: rasteriser, light, people and shading, with no DOM or pane
+ * The pixel stepwell behind `pixel.ts`: rasteriser, light, people and shading, with no DOM or pane
  * so it also runs in Node (see `scripts/stepwell-smoke.ts`).
  *
- * The camera and the finishing touches are the pixel engine's. The near half of the well is cut away
- * as in an architect's section, because at this angle it would hide everything else. The stone never
+ * The finishing touches are the pixel engine's, and so is the camera, turned to face the far wall as
+ * `octopus-iso.ts` turns it: from a corner every second flight hides behind its own steps, and the
+ * diamonds are lost. The near side is cut away as in an architect's section, because it would hide
+ * everything else. The stone never
  * moves, so what each pixel shows is worked out once, along with how much sky it sees; a frame only
  * has to redo the sun's shadows, the water and the people.
  */
 import type { Oklch } from 'culori';
-import { bayerAt, clamp, clear, COS, lerp, noise, R2, shadeEdges, SIN } from '../../pixel-engine';
+import { bayerAt, clamp, clear, COS, hash, lerp, noise, shadeEdges, SIN } from '../../pixel-engine';
 import type { PixelTarget } from '../../pixel-engine';
 import type { CuspPalette } from '../../colors/cusphanger';
 import { pack, shadesOf } from '../tentacle/octopus-iso';
 import type { Shades } from '../tentacle/octopus-iso';
-import { climb, clip, edgeOf, flights, pointOn, reachOf, terraces, unitOf } from './well';
+import { climb, clip, edgeOf, flights, halfOf, isTop, lastOf, pointOn, terraces } from './well';
 import type { Box, Side, Vec3, WellShape } from './well';
 
 export interface WellConfig {
@@ -58,19 +60,18 @@ interface View {
   height: number;
 }
 
-/** What a pixel shows. The first three are the way a stone face points. */
+/** What a pixel shows. Walls and cuts face the viewer, tops face the sky. */
 const enum Face {
   none,
-  x,
-  y,
+  wall,
   top,
-  cutX,
-  cutY,
+  cut,
   water,
   pool,
 }
 
 interface Path {
+  side: Side;
   points: Vec3[];
   /** Distance walked at every point. */
   at: number[];
@@ -94,6 +95,8 @@ export interface Well {
   skin: number;
 }
 
+/** The walls that the cut leaves standing. */
+const WALLS: readonly Side[] = ['-y', '-x', '+x'];
 const EMPTY = -1e9;
 const DEEP = 1.1;
 const BASE = 0.9;
@@ -109,11 +112,11 @@ const cross = (a: Vec3, b: Vec3): Vec3 => [
 ];
 const unit = (a: Vec3): Vec3 => a.map((v) => v / Math.hypot(...a)) as Vec3;
 
-/** The engine's own camera. */
+/** The engine's camera with its ground axes turned to the screen: x runs right, y toward the viewer. */
 const cameraOf = (t: PixelTarget): View => ({
-  right: [1 / R2, -1 / R2, 0],
-  down: [SIN / R2, SIN / R2, -COS],
-  toward: [COS / R2, COS / R2, SIN],
+  right: [1, 0, 0],
+  down: [0, SIN, -COS],
+  toward: [0, COS, SIN],
   scale: t.scale,
   originX: t.originX,
   originY: t.originY,
@@ -125,7 +128,7 @@ const cameraOf = (t: PixelTarget): View => ({
 function lightView(toward: Vec3, res: number, shape: WellShape): View {
   const right = unit(cross([0, 0, 1], toward));
   const down = cross(right, toward);
-  const middle: Vec3 = [-shape.pool, -shape.pool, (shape.tiers * shape.rise) / 2];
+  const middle: Vec3 = [0, -shape.pool, (shape.tiers * shape.rise) / 2];
   const scale = res / (rimOf(shape) * 3.1);
   return {
     right,
@@ -229,10 +232,10 @@ export function createWell(
   const base = -DEEP - BASE;
   const keep: Box = {
     min: [-outer, -outer, base],
-    max: [shape.pool, shape.pool, shape.tiers * shape.rise],
+    max: [outer, shape.pool, shape.tiers * shape.rise],
   };
   const boxes = clip(
-    [...terraces(shape, outer, DEEP), ...flights(shape, '-x'), ...flights(shape, '-y')],
+    [...terraces(shape, outer, DEEP), ...WALLS.flatMap((side) => flights(shape, side))],
     keep,
   );
   const n = t.width * t.height;
@@ -254,35 +257,35 @@ export function createWell(
   for (const box of boxes) {
     drawBox(camera, box, well.depth, well.face, (axis) => {
       if (axis === 2) return Face.top;
-      const cut = box.max[axis] > shape.pool - 1e-6;
-      return axis === 0 ? (cut ? Face.cutX : Face.x) : cut ? Face.cutY : Face.y;
+      return box.max[axis] > shape.pool - 1e-6 ? Face.cut : Face.wall;
     });
   }
   fillPool(camera, well);
   mirrorStone(camera, well);
   bakeSky(t, well);
-  well.paths = [walk(shape, '-x', config, random), walk(shape, '-y', config, random)];
+  well.paths = [
+    walk(shape, '-y', -0.6, config, random),
+    walk(shape, '-y', 0.6, config, random),
+    walk(shape, '-x', -0.2, config, random),
+    walk(shape, '+x', -0.4, config, random),
+  ];
   return well;
 }
 
-/** Water up to the waterline: its surface, and the two sides the cut lays open. */
+/** Water up to the waterline: its surface, and the side the cut lays open. */
 function fillPool(camera: View, well: Well): void {
   const { shape, waterline: z, depth, face } = well;
   const near = shape.pool;
   // a flooded terrace is covered too, as far back as the wall behind it
-  const far = -edgeOf(shape, Math.min(shape.tiers, Math.max(0, Math.ceil(z / shape.rise))));
-  const wide = near - far;
-  quad(camera, [far, far, z], [wide, 0, 0], [0, wide, 0], depth, face, Face.water);
-  // The sides are a hair behind the cut, so that stone cut through under water still shows as stone.
+  const far = edgeOf(shape, Math.min(shape.tiers, Math.max(0, Math.ceil(z / shape.rise))));
+  quad(camera, [-far, -far, z], [far * 2, 0, 0], [0, near + far, 0], depth, face, Face.water);
+  // The side is a hair behind the cut, so that stone cut through under water still shows as stone.
   const front = near - 1e-3;
-  const side = (from: number, to: number, bottom: number, top: number) => {
-    const tall: Vec3 = [0, 0, top - bottom];
-    quad(camera, [front, from, bottom], [0, to - from, 0], tall, depth, face, Face.pool);
-    quad(camera, [from, front, bottom], [to - from, 0, 0], tall, depth, face, Face.pool);
-  };
-  side(-near, near, -DEEP, Math.min(z, 0));
+  const side = (half: number, bottom: number, top: number) =>
+    quad(camera, [-half, front, bottom], [half * 2, 0, 0], [0, 0, top - bottom], depth, face, Face.pool);
+  side(near, -DEEP, Math.min(z, 0));
   for (let tier = 0; tier * shape.rise < z && tier < shape.tiers; tier++) {
-    side(-edgeOf(shape, tier + 1), near, tier * shape.rise, Math.min(z, (tier + 1) * shape.rise));
+    side(edgeOf(shape, tier + 1), tier * shape.rise, Math.min(z, (tier + 1) * shape.rise));
   }
 }
 
@@ -295,7 +298,7 @@ function mirrorStone(camera: View, well: Well): void {
       min: [min[0], min[1], 2 * z - max[2]],
       max: [max[0], max[1], 2 * z - Math.max(min[2], z)],
     };
-    drawBox(camera, box, mirror.depth, mirror.face, (axis) => [Face.x, Face.y, Face.none][axis]);
+    drawBox(camera, box, mirror.depth, mirror.face, (axis) => (axis === 2 ? Face.none : Face.wall));
   }
 }
 
@@ -304,12 +307,10 @@ function bakeSky(t: PixelTarget, well: Well): void {
   const count = 28;
   const map = new Float32Array(SKY_RES * SKY_RES);
   const normals: Record<number, Vec3> = {
-    [Face.x]: [1, 0, 0],
-    [Face.y]: [0, 1, 0],
-    [Face.cutX]: [1, 0, 0],
-    [Face.cutY]: [0, 1, 0],
+    [Face.wall]: [0, 1, 0],
+    [Face.cut]: [0, 1, 0],
   };
-  const total = new Float32Array(4);
+  let [totalWall, totalTop] = [0, 0];
   const p: Vec3 = [0, 0, 0];
   for (let k = 0; k < count; k++) {
     const up = Math.sqrt((k + 0.5) / count);
@@ -326,13 +327,11 @@ function bakeSky(t: PixelTarget, well: Well): void {
       place(t, i, well.face[i] ? well.depth[i] : groundDepth(t, i, well.base), p);
       if (!blocked(view, map, p)) well.sky[i] += facing;
     }
-    total[0] += toward[0] > 0 ? toward[0] : 0;
-    total[1] += toward[1] > 0 ? toward[1] : 0;
-    total[2] += toward[2];
+    totalWall += Math.max(0, toward[1]);
+    totalTop += toward[2];
   }
   for (let i = 0; i < well.sky.length; i++) {
-    const n = normals[well.face[i]];
-    well.sky[i] /= n ? total[n[0] ? 0 : 1] : total[2];
+    well.sky[i] /= normals[well.face[i]] ? totalWall : totalTop;
   }
 }
 
@@ -340,9 +339,8 @@ function bakeSky(t: PixelTarget, well: Well): void {
 function place(t: PixelTarget, i: number, d: number, out: Vec3): void {
   const cx = ((i % t.width) + 0.5 - t.originX) / t.scale;
   const cy = (Math.floor(i / t.width) + 0.5 - t.originY) / t.scale;
-  const v = cy * SIN + d * COS;
-  out[0] = (cx + v) / R2;
-  out[1] = (v - cx) / R2;
+  out[0] = cx;
+  out[1] = cy * SIN + d * COS;
   out[2] = d * SIN - cy * COS;
 }
 
@@ -354,43 +352,38 @@ function groundDepth(t: PixelTarget, i: number, z: number): number {
 
 /* ---------- people ---------- */
 
-/** One way down a wall from the rim to the water: down a flight, along the terrace, down the next. */
-function walk(shape: WellShape, side: Side, config: WellConfig, random: () => number): Path {
-  const half = unitOf(shape) / 2;
-  const middle = shape.ledge / 2;
-  const dry = Math.ceil(Math.max(0, config.water) / shape.rise);
+/**
+ * One way down a wall from the rim to the water, from `start` along it, -1 to 1. Every V stands over the top of the next bastion, so
+ * the way is a flight, a step out, and a flight again, left or right each time.
+ */
+function walk(shape: WellShape, side: Side, start: number, config: WellConfig, random: () => number): Path {
+  const { tiers, rise, stair, ledge } = shape;
+  const half = halfOf(shape);
+  const dry = Math.ceil(Math.max(0, config.water) / rise);
   const points: Vec3[] = [];
-  let u = -unitOf(shape) * Math.floor(edgeOf(shape, shape.tiers) / unitOf(shape) / 2);
-  points.push(pointOn(side, u, edgeOf(shape, shape.tiers) + 1.2, shape.tiers * shape.rise));
-  for (let tier = shape.tiers - 1; tier >= dry; tier--) {
-    const on = edgeOf(shape, tier) + shape.ledge + shape.stair / 2;
-    const reach = reachOf(shape, tier);
-    // the cut takes away everything past the pool
-    const fits = (to: number) => to >= -reach + 0.1 && to <= Math.min(reach, shape.pool) - 0.4;
-    let dir = random() < 0.5 ? -1 : 1;
-    if (!fits(u + dir * half)) dir = -dir;
+  // the cut takes away everything on the side walls past the pool
+  const cut = side[1] === 'x' ? shape.pool - 0.4 : Infinity;
+  const fits = (tier: number, j: number) =>
+    Math.abs(j) <= lastOf(shape, Math.max(0, tier)) && j * half < cut;
+  let j = Math.round(lastOf(shape, tiers - 1) * start);
+  if (!isTop(tiers - 1, j)) j++;
+  points.push(pointOn(side, j * half, edgeOf(shape, tiers) + 1.2, tiers * rise));
+  for (let tier = tiers - 1; tier >= dry; tier--) {
+    const on = edgeOf(shape, tier) + ledge + stair / 2;
+    const ways = [-1, 1].filter((way) => fits(tier, j + way) && fits(tier - 1, j + way));
+    const way = ways[Math.floor(random() * ways.length)] ?? -Math.sign(j);
     for (let s = 0; s <= 24; s++) {
-      const x = u + dir * half * (s / 24);
-      points.push(pointOn(side, x, on, tier * shape.rise + climb(shape, x)));
+      const u = (j + way * (s / 24)) * half;
+      points.push(pointOn(side, u, on, tier * rise + climb(shape, tier, u)));
     }
-    u += dir * half;
-    if (tier === dry) break;
-    // along the terrace to the top of the next flight
-    const next = [u - half, u + half].filter((to) => {
-      const below = reachOf(shape, tier - 1);
-      return Math.abs(to) <= below - half * 0.9 && to < shape.pool - 0.4;
-    });
-    const r = edgeOf(shape, tier) + middle;
-    points.push(pointOn(side, u, r, tier * shape.rise));
-    u = next.length ? next[Math.floor(random() * next.length)] : u - Math.sign(u) * half;
-    points.push(pointOn(side, u, r, tier * shape.rise));
+    j += way;
+    points.push(pointOn(side, j * half, edgeOf(shape, tier) + ledge / 2, tier * rise));
   }
-  points.push(pointOn(side, u, edgeOf(shape, dry) + middle * 0.6, dry * shape.rise));
   const at = [0];
   for (let i = 1; i < points.length; i++) {
     at.push(at[i - 1] + Math.hypot(...points[i].map((v, k) => v - points[i - 1][k])));
   }
-  return { points, at, length: at[at.length - 1] };
+  return { side, points, at, length: at[at.length - 1] };
 }
 
 function along(path: Path, s: number): Vec3 {
@@ -418,19 +411,19 @@ interface Person {
  */
 function people(well: Well, config: WellConfig, cloth: number, playhead: number): Person[] {
   if (config.spacing <= 0) return [];
-  return well.paths.flatMap((path, side) => {
+  return well.paths.flatMap((path, order) => {
     const round = path.length * 2;
     const count = Math.max(cloth, Math.round(round / config.spacing / cloth) * cloth);
     return Array.from({ length: count }, (_, i): Person => {
-      const s = (((i + 0.25 + side * 0.25 + playhead * cloth) / count) % 1) * round;
+      const s = (((i + 0.25 + order * 0.25 + playhead * cloth) / count) % 1) * round;
       const up = s > path.length;
       const here = up ? round - s : s;
       const at = along(path, here);
       const ahead = along(path, here + (up ? -0.2 : 0.2));
-      const left = ahead[0] - ahead[1] < at[0] - at[1];
+      const left = ahead[0] < at[0];
       // those coming up keep to the wall, so that nobody walks through anybody
-      const out = side === 0 ? 0 : 1;
-      at[out] += up ? -0.13 : 0.13;
+      const out = path.side[1] === 'x' ? 0 : 1;
+      at[out] += (up ? 0.13 : -0.13) * (path.side[0] === '-' ? -1 : 1);
       return {
         at,
         cloth: i % cloth,
@@ -448,8 +441,7 @@ function people(well: Well, config: WellConfig, cloth: number, playhead: number)
 export function sunAt(config: WellConfig, playhead: number): Vec3 {
   const turn = ((config.sun + config.swing * Math.sin(playhead * TAU)) * Math.PI) / 180;
   const up = (config.height * Math.PI) / 180;
-  // 45° is straight from the viewer in the engine's ground axes
-  const around = Math.PI / 4 - turn;
+  const around = Math.PI / 2 - turn;
   return [Math.cos(around) * Math.cos(up), Math.sin(around) * Math.cos(up), Math.sin(up)];
 }
 
@@ -466,7 +458,10 @@ export function drawWell(
   const view = lightView(sun, SUN_RES, well.shape);
   well.sunMap.fill(EMPTY);
   for (const box of well.boxes) drawBox(view, box, well.sunMap);
-  const crowd = people(well, config, colors.cloth.length, playhead);
+  // in the same order at both ends of the loop, or two people level with each other would swap
+  const crowd = people(well, config, colors.cloth.length, playhead).sort(
+    (a, b) => a.at[1] - b.at[1] || a.at[0] - b.at[0],
+  );
   for (const { at } of crowd) {
     const body: Box = {
       min: [at[0] - 0.13, at[1] - 0.13, at[2]],
@@ -523,25 +518,28 @@ function stonePixel(
   iy: number,
 ): number {
   const bayer = bayerAt(ix, iy) - 0.5;
-  const axis = face === Face.x || face === Face.cutX ? 0 : face === Face.top ? 2 : 1;
-  const cut = face === Face.cutX || face === Face.cutY;
+  const axis = face === Face.top ? 2 : 1;
   if (face === Face.pool) return tone(colors.water, 0.1 + 0.3 * smooth(-1.2, 0.6, p[2] - well.waterline), bayer);
   const facing = Math.max(0, sun[axis]);
   const lit = facing > 0 && !blocked(view, well.sunMap, p) ? facing : 0;
-  const light = 0.1 + 0.36 * sky + 0.72 * lit;
+  let light = 0.1 + 0.36 * sky + 0.72 * lit;
 
-  if (cut) {
+  if (face === Face.cut) {
     // strata, bending a little, and stones in the earth
-    const flat = axis === 0 ? p[1] : p[0];
+    const flat = p[0];
     const layer = noise(p[2] * 1.5 + noise(flat * 0.35, 3) * 1.4 + well.skin, 7);
     const rock = noise(flat * 2.2 + 40, p[2] * 2.6 + well.skin);
     return tone(colors.earth, light * (0.62 + 0.5 * layer) + (rock > 0.78 ? 0.14 : 0), bayer);
   }
-  const wide = axis === 0 ? p[1] : p[0];
+  const wide = p[0];
   const high = axis === 2 ? p[1] : p[2];
   const stain = noise(wide * 0.9 + well.skin, high * 1.3 + axis * 20);
   const grain = noise(wide * 3.4 + well.skin, high * 3.4 + axis * 30);
   const worn = (stain - 0.5) * 0.22 + (grain - 0.5) * 0.14;
+  // here and there a joint between two blocks, on the walls
+  const course = Math.floor(p[2] / 0.375);
+  const block = Math.floor(wide / 0.8 + hash(course, axis));
+  if (axis !== 2) light += (hash(block, course) - 0.5) * 0.12 * config.weather;
   if (stain * 0.7 + grain * 0.3 > 1 - config.weather * 0.4 + bayer * 0.05) {
     return tone(colors.patch, light, bayer);
   }
@@ -569,12 +567,11 @@ function waterPixel(
   const j = i + Math.round(wave * config.ripple);
   const face = well.mirror.face[j];
   let light = 0.62;
-  if (face === Face.x || face === Face.y) {
+  if (face === Face.wall) {
     const q: Vec3 = [0, 0, 0];
     place(t, j, well.mirror.depth[j], q);
     q[2] = 2 * well.waterline - q[2];
-    const axis = face === Face.x ? 0 : 1;
-    const lit = sun[axis] > 0 && !blocked(view, well.sunMap, q) ? sun[axis] : 0;
+    const lit = sun[1] > 0 && !blocked(view, well.sunMap, q) ? sun[1] : 0;
     light = 0.16 + 0.55 * lit;
   }
   // a glint on the crests that the sun reaches
@@ -595,9 +592,9 @@ const POT = ['..pp..', '.pppp.', '.pppp.', '..pp..'];
 function drawPerson(t: PixelTarget, person: Person, colors: WellColors, dark: boolean): void {
   const { at, cloth, pot, stride, left } = person;
   const { scale, width, height, zb, pix } = t;
-  const sx = Math.round(t.originX + ((at[0] - at[1]) / R2) * scale);
-  const sy = Math.round(t.originY + (((at[0] + at[1]) / R2) * SIN - at[2] * COS) * scale);
-  const foot = ((at[0] + at[1]) / R2) * COS + at[2] * SIN;
+  const sx = Math.round(t.originX + at[0] * scale);
+  const sy = Math.round(t.originY + (at[1] * SIN - at[2] * COS) * scale);
+  const foot = at[1] * COS + at[2] * SIN;
   const pose = POSES[stride ? 0 : 1];
   const rows = pot ? [...POT, ...pose] : pose;
   rows.forEach((row, line) => {
