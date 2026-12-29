@@ -40,6 +40,7 @@ import {
   groupingParam,
   pilotParam,
   seriesKeyOf,
+  thumbUrl,
   UNLABELLED,
   withGrouping,
   type Day,
@@ -49,13 +50,25 @@ import {
   type LedgerSort,
   type Timeline,
 } from './model.ts';
+import { StarIcon } from './icons.tsx';
+import {
+  extendRun,
+  shouldStar,
+  starred,
+  withToggled,
+  type Names,
+  type Run,
+  type StarChange,
+} from './selection.ts';
+import { Sheet, type CellClick } from './sheet.tsx';
 
 const fileUrl = (name: string) => `/output/${encodeURIComponent(name)}`;
-const thumbUrl = (name: string) => `/thumbs/${encodeURIComponent(name)}`;
 const seriesUrl = (key: string) => seriesHref(seriesId(key));
 
 const PRELOAD_OFFSETS = [1, -1, 2, -2, 3, -3];
 const PRELOAD_CACHE_MAX = 16;
+/** One shared empty selection, so clearing an empty one changes nothing. */
+const NONE: Names = new Set();
 
 type Progress = { done: number; total: number };
 
@@ -118,47 +131,24 @@ const PILOT_COMMAND = 'npm run tag:output -- --pilot 300';
 const SHORTCUTS: Shortcut[] = [
   [['→', 'j'], 'next export'],
   [['←', 'k'], 'previous export'],
-  [[']', '⇧→'], 'next day'],
-  [['[', '⇧←'], 'previous day'],
+  [[']', '⇧→'], 'next day · ⇧→ in the loupe'],
+  [['[', '⇧←'], 'previous day · ⇧← in the loupe'],
   [['↓', '↑'], 'next / previous day · rows in the sheet'],
   [['Home', 'End'], 'first / last of the day'],
   [['g'], 'toggle contact sheet'],
-  [['↵'], 'open selection in loupe'],
-  [['esc'], 'close sheet · back to ledger in series mode'],
+  [['drag'], 'select in the sheet · with ⇧, add to the selection'],
+  [['⌘ click', '⇧ click'], 'add or remove one render'],
+  [['⇧→', '⇧←', '⇧↓', '⇧↑'], 'extend the selection in the sheet'],
+  [['↵'], 'open current in loupe'],
+  [['esc'], 'clear selection · then close sheet, or back to ledger in series mode'],
   [['space'], 'play / pause video'],
-  [['s'], 'star as keeper'],
+  [['s'], 'star as keeper · or star / un-star the selection'],
   [['S'], 'keepers only'],
   [['v'], 'group by day / by series'],
   [['n'], 'sort ledger: recent / count'],
   [['c'], 'copy file path'],
   [['o'], 'reveal in Finder'],
 ];
-
-function StarIcon({ filled }: { filled: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="13"
-      height="13"
-      fill={filled ? 'currentColor' : 'none'}
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-    </svg>
-  );
-}
-
-function PlayIcon() {
-  return (
-    <svg viewBox="0 0 8 8" width="8" height="8" fill="currentColor" aria-hidden="true">
-      <polygon points="1 0 8 4 1 8" />
-    </svg>
-  );
-}
 
 /** The filename, with a sketch prefix set apart from the stamp. */
 function FileName({ item }: { item: Item }) {
@@ -226,102 +216,6 @@ function Loupe({
         tabIndex={-1}
         onClick={() => onStep(1)}
       />
-    </div>
-  );
-}
-
-function SheetCell({
-  item,
-  selected,
-  kept,
-  onSelect,
-  onOpen,
-}: {
-  item: Item;
-  selected: boolean;
-  kept: boolean;
-  onSelect: () => void;
-  onOpen: () => void;
-}) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (selected) ref.current?.scrollIntoView({ block: 'nearest' });
-  }, [selected]);
-  return (
-    <button
-      ref={ref}
-      type="button"
-      className="lt-cell"
-      aria-label={item.name}
-      aria-current={selected || undefined}
-      tabIndex={-1}
-      onClick={onSelect}
-      onDoubleClick={onOpen}
-    >
-      <img
-        src={`${thumbUrl(item.name)}${attempt > 0 ? `?retry=${attempt}` : ''}`}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        onError={() => {
-          // The cache may still be building; try again shortly, twice.
-          if (attempt < 2) setTimeout(() => setAttempt(attempt + 1), 5000);
-        }}
-      />
-      {selected && (
-        <span className="lt-sign lt-sign-current">
-          <Mark on />
-        </span>
-      )}
-      {kept && (
-        <span className="lt-sign lt-sign-kept">
-          <StarIcon filled />
-        </span>
-      )}
-      {item.kind === 'video' && (
-        <span className="lt-sign lt-sign-video">
-          <PlayIcon />
-        </span>
-      )}
-    </button>
-  );
-}
-
-function Sheet({
-  day,
-  currentName,
-  keepers,
-  gridRef,
-  onSelect,
-  onOpen,
-}: {
-  day: Day;
-  currentName: string;
-  keepers: Set<string>;
-  gridRef: React.RefObject<HTMLDivElement | null>;
-  onSelect: (name: string) => void;
-  onOpen: (name: string) => void;
-}) {
-  return (
-    <div className="lt-sheet">
-      <div
-        className="lt-sheet-grid"
-        ref={gridRef}
-        role="listbox"
-        aria-label={`Contact sheet · ${day.label}`}
-      >
-        {day.items.map((item) => (
-          <SheetCell
-            key={item.name}
-            item={item}
-            selected={item.name === currentName}
-            kept={keepers.has(item.name)}
-            onSelect={() => onSelect(item.name)}
-            onOpen={() => onOpen(item.name)}
-          />
-        ))}
-      </div>
     </div>
   );
 }
@@ -434,10 +328,13 @@ export function LightTable() {
   const [names, setNames] = useState<string[] | null>(null);
   const [root, setRoot] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [keepers, setKeepers] = useState<Set<string>>(new Set());
+  const [savedStars, setSavedStars] = useState<Names>(NONE);
+  const [waitingStars, setWaitingStars] = useState<readonly StarChange[]>([]);
+  const keepers = useMemo(() => starred(savedStars, waitingStars), [savedStars, waitingStars]);
   const [keepersOnly, setKeepersOnly] = useState(false);
   const [cursorName, setCursorName] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [picked, setPicked] = useState<Names>(NONE);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [broken, setBroken] = useState<Set<string>>(new Set());
@@ -449,6 +346,8 @@ export function LightTable() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const sheetAnchor = useRef<string | null>(null);
+  const run = useRef<Run | null>(null);
+  const starQueue = useRef<Promise<void>>(Promise.resolve());
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const preloads = useRef(new Map<string, HTMLImageElement>());
 
@@ -480,7 +379,7 @@ export function LightTable() {
           if (cancelled) return;
           setRoot(index.root);
           setNames(index.files);
-          setKeepers(new Set(kept));
+          setSavedStars(new Set(kept));
           setAttributions(sketches);
         },
       )
@@ -566,7 +465,17 @@ export function LightTable() {
   const day: Day | undefined =
     current && active ? active.days[active.dayOf[current.index]!] : undefined;
 
+  // Selected renders are always ones on the sheet: `s` never reaches a render out of sight.
+  const selected: Names = useMemo(() => {
+    if (!sheetOpen || picked.size === 0 || !day) return NONE;
+    const here = day.items.filter((i) => picked.has(i.name));
+    return here.length === picked.size ? picked : new Set(here.map((i) => i.name));
+  }, [sheetOpen, picked, day]);
+
   // ---------- effects ----------
+
+  // Another day, series, grouping or filter is another sheet.
+  useEffect(() => setPicked(NONE), [mode, keepersOnly, day?.key]);
 
   useEffect(() => {
     if (cursorName) history.replaceState(null, '', `#${encodeURIComponent(cursorName)}`);
@@ -638,10 +547,10 @@ export function LightTable() {
 
   // ---------- actions ----------
 
-  const showFlash = (message: string) => {
+  const showFlash = (message: string, ms = 1500) => {
     setFlash(message);
     clearTimeout(flashTimer.current);
-    flashTimer.current = setTimeout(() => setFlash(null), 1500);
+    flashTimer.current = setTimeout(() => setFlash(null), ms);
   };
 
   const step = (delta: number) => {
@@ -670,7 +579,24 @@ export function LightTable() {
 
   const toggleSheet = (open: boolean) => {
     if (open) sheetAnchor.current = cursorName;
+    else setPicked(NONE);
     setSheetOpen(open);
+  };
+
+  /** Moves the current render and takes everything it passes into the selection. */
+  const extendBy = (delta: number) => {
+    if (!day || !current) return;
+    const order = day.items.map((i) => i.name);
+    const at = order.indexOf(current.name);
+    const to = order[Math.min(Math.max(at + delta, 0), order.length - 1)]!;
+    run.current = extendRun(order, run.current, selected, current.name, to);
+    setPicked(run.current.result);
+    setCursorName(to);
+  };
+
+  const onCellClick = ({ name, toggle }: CellClick) => {
+    setCursorName(name);
+    setPicked(toggle ? withToggled(selected, name) : NONE);
   };
 
   const toggleMode = () => {
@@ -680,7 +606,7 @@ export function LightTable() {
     if (mode === 'day') {
       setMode('sketch');
       setLedgerOpen(true);
-      setSheetOpen(false);
+      toggleSheet(false);
       // R9: most exports are unlabelled, so entering from one would open the ledger on its last
       // row. Start on the first series instead, whenever there is one.
       if (current && sketchOf && sketchNames && sketchOf(current.name) === null) {
@@ -704,34 +630,44 @@ export function LightTable() {
     setLedgerOpen(false);
   };
 
-  const toggleKeeper = (name: string) => {
-    const nowKept = !keepers.has(name);
-    const next = new Set(keepers);
-    if (nowKept) next.add(name);
-    else next.delete(name);
-    setKeepers(next);
-    fetch('/api/keepers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, kept: nowKept }),
-    })
-      .then((r) => {
-        if (!r.ok) throw new Error(`${r.status}`);
-      })
-      .catch(() => {
-        setKeepers(keepers);
-        showFlash('star not saved');
-      });
+  /** Star or un-star renders in one action, shown at once and taken back whole if it fails. */
+  const setStars = (names: readonly string[], nowKept: boolean) => {
+    const change: StarChange = { names, kept: nowKept };
+    setWaitingStars((waiting) => [...waiting, change]);
+
     // Un-starring the focused export while in keepers-only mode removes it
     // from the stream — move to the nearest keeper so the loupe never blanks.
-    if (!nowKept && keepersOnly && cursorName === name && full) {
+    let movedTo: string | null | undefined;
+    if (!nowKept && keepersOnly && cursorName !== null && names.includes(cursorName) && full) {
+      const next = starred(keepers, [change]);
       const keptItems = full.items.filter((i) => next.has(i.name));
-      const fullIndex = full.items.findIndex((i) => i.name === name);
+      const fullIndex = full.items.findIndex((i) => i.name === cursorName);
       const after = keptItems.find((i) => i.index > fullIndex);
       const before = [...keptItems].reverse().find((i) => i.index < fullIndex);
-      setCursorName((after ?? before)?.name ?? null);
+      movedTo = (after ?? before)?.name ?? null;
+      setCursorName(movedTo);
     }
+
+    // One request at a time, so they reach the server in the order they were made.
+    starQueue.current = starQueue.current.then(async () => {
+      try {
+        const res = await fetch('/api/keepers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ names, kept: nowKept }),
+        });
+        if (!res.ok) throw new Error(`${res.status}`);
+        setSavedStars((saved) => starred(saved, [change]));
+      } catch {
+        showFlash(names.length === 1 ? 'star not saved' : `${names.length} stars not saved`, 4000);
+        if (movedTo !== undefined) setCursorName((now) => (now === movedTo ? cursorName : now));
+      }
+      setWaitingStars((waiting) => waiting.filter((c) => c !== change));
+    });
   };
+
+  const toggleKeeper = (name: string) => setStars([name], !keepers.has(name));
+  const toggleSelected = () => setStars([...selected], shouldStar(selected, keepers));
 
   const toggleKeepersOnly = () => {
     if (!keepersOnly) {
@@ -775,11 +711,12 @@ export function LightTable() {
   // ---------- keyboard ----------
 
   /** The sheet as it was before the last key, when that key was `g`. */
-  const beforeG = useRef<{ open: boolean; anchor: string | null } | null>(null);
+  const beforeG = useRef<{ open: boolean; anchor: string | null; picked: Names } | null>(null);
   useJumpHere(() => {
     if (!beforeG.current) return;
     setSheetOpen(beforeG.current.open);
     sheetAnchor.current = beforeG.current.anchor;
+    setPicked(beforeG.current.picked);
   });
 
   const onKey = (e: KeyboardEvent) => {
@@ -845,6 +782,12 @@ export function LightTable() {
       }
       return;
     }
+    if (sheetOpen && e.shiftKey && e.key.startsWith('Arrow')) {
+      handled();
+      const by = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? 1 : sheetColumns();
+      extendBy(e.key === 'ArrowRight' || e.key === 'ArrowDown' ? by : -by);
+      return;
+    }
     switch (e.key) {
       case 'ArrowRight':
         handled();
@@ -888,17 +831,20 @@ export function LightTable() {
         break;
       case 'g':
         handled();
-        beforeG.current = { open: sheetOpen, anchor: sheetAnchor.current };
+        beforeG.current = { open: sheetOpen, anchor: sheetAnchor.current, picked: selected };
         toggleSheet(!sheetOpen);
         break;
       case 'Enter':
         if (sheetOpen) {
           handled();
-          setSheetOpen(false);
+          toggleSheet(false);
         }
         break;
       case 'Escape':
-        if (sketchView) {
+        if (selected.size > 0) {
+          handled();
+          setPicked(NONE);
+        } else if (sketchView) {
           // From the sheet or the loupe, back to the ledger on this group.
           handled();
           setSheetOpen(false);
@@ -917,7 +863,10 @@ export function LightTable() {
         break;
       case 's':
         handled();
-        if (current) toggleKeeper(current.name);
+        if (selected.size > 0) {
+          // A held key must not flip the whole selection over and over.
+          if (!e.repeat) toggleSelected();
+        } else if (current) toggleKeeper(current.name);
         break;
       case 'S':
         handled();
@@ -968,6 +917,7 @@ export function LightTable() {
   const thumbsBuilding = progress && progress.total > 0 && progress.done < progress.total;
   // Ledger and the missing-labels note replace the per-file chrome.
   const listView = showLedger || sketchMissing;
+  const starsNext = shouldStar(selected, keepers);
   const seriesLink = sketchView && day && day.key !== UNLABELLED;
   const unlabelledCount = ledgerRows.find((r) => r.key === UNLABELLED)?.count ?? 0;
 
@@ -998,7 +948,18 @@ export function LightTable() {
           {showLedger && !keepersEmpty && (
             <span className="sys-label">sort: {SORT_LABEL[sort]}</span>
           )}
-          {current && !keepersEmpty && !listView && (
+          {selected.size > 0 && !keepersEmpty && !listView ? (
+            <>
+              <Button className="lt-star" title="s" onClick={toggleSelected}>
+                <StarIcon filled={!starsNext} />
+                {starsNext ? 'Star' : 'Un-star'} {formatCount(selected.size)}
+              </Button>
+              <span className="sys-label">
+                {formatCount(selected.size)} selected ·{' '}
+                {formatCount([...selected].filter((n) => keepers.has(n)).length)} starred
+              </span>
+            </>
+          ) : current && !keepersEmpty && !listView ? (
             <>
               <Button
                 className="lt-star"
@@ -1010,7 +971,7 @@ export function LightTable() {
               </Button>
               <FileName item={current} />
             </>
-          )}
+          ) : null}
           <span className="sys-label lt-flash" role="status">
             {flash}
           </span>
@@ -1078,11 +1039,15 @@ export function LightTable() {
             day={day}
             currentName={current.name}
             keepers={keepers}
+            selected={selected}
             gridRef={gridRef}
-            onSelect={setCursorName}
+            onClick={onCellClick}
+            onSelect={setPicked}
+            onClear={() => setPicked(NONE)}
+            onDragEnd={setCursorName}
             onOpen={(name) => {
               setCursorName(name);
-              setSheetOpen(false);
+              toggleSheet(false);
             }}
           />
         ) : current ? (

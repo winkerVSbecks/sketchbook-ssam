@@ -12,6 +12,8 @@
 
 import { applyAccept, seriesOf, type AttributionFile, type FileAttribution } from './attribution';
 
+export const thumbUrl = (name: string) => `/thumbs/${encodeURIComponent(name)}`;
+
 export type Item = {
   name: string;
   /** lowercase extension without the dot, e.g. "png" */

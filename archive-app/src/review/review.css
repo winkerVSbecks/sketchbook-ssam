@@ -139,6 +139,7 @@
   inset: 0;
   overflow-y: auto;
   padding: var(--sys-gutter);
+  user-select: none;
 }
 .lt-sheet-grid {
   display: grid;
@@ -166,7 +167,23 @@
 .lt-cell[aria-current] {
   outline: 2px solid currentColor;
 }
-/* Each sign keeps its own corner: current, keeper, video. */
+/* A selected render steps back into a mat; its ticked corner says so again. */
+.lt-cell[aria-selected='true'] {
+  padding: 0.5rem;
+}
+.lt-cell[aria-selected='true'] img {
+  border: var(--sys-hairline);
+}
+/* The selection rectangle, placed while it is dragged. */
+.lt-marquee {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  border: 1px solid var(--sys-fg);
+  pointer-events: none;
+}
+/* Each sign keeps its own corner: current, keeper, selected, video. */
 .lt-sign {
   position: absolute;
   display: grid;
@@ -182,6 +199,10 @@
 .lt-sign-kept {
   top: 0;
   right: 0;
+}
+.lt-sign-selected {
+  bottom: 0;
+  left: 0;
 }
 .lt-sign-video {
   right: 0;
