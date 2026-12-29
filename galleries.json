@@ -1,0 +1,16 @@
+{
+  "galleries": [
+    {
+      "id": "january",
+      "title": "January",
+      "entries": [
+        { "path": "/found-compositions/", "date": "2027-01-01" },
+        { "path": "sketches/nalee/sketches/chrome", "date": "2027-01-02" },
+        { "path": "sketches/jali/de-bruijn", "date": "2027-01-03" },
+        { "path": "sketches/jali/hankin", "date": "2027-01-03" },
+        { "path": "sketches/jali/pointillist", "date": "2027-01-04" },
+        { "path": "sketches/jali/pointillist-sun", "date": "2027-01-04" }
+      ]
+    }
+  ]
+}
