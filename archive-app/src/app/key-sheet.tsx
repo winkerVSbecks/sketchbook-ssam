@@ -37,15 +37,21 @@ export function KeySheet({ place, onClose }: { place: string | null; onClose: ()
   const everywhere = [{ keys: search, action: 'search everything' }, ...EVERYWHERE];
   return (
     <Dialog title="Keys" onClose={onClose}>
-      {own.length > 0 && (
-        <Table
-          caption={place ?? undefined}
-          columns={COLUMNS}
-          rows={own.map(([keys, action]) => ({ keys, action }))}
-          rowKey={rowKey}
-        />
-      )}
-      <Table caption="Everywhere" columns={COLUMNS} rows={everywhere} rowKey={rowKey} />
+      <div className="key-tables">
+        {own.length > 0 && (
+          <div>
+            <Table
+              caption={place ?? undefined}
+              columns={COLUMNS}
+              rows={own.map(([keys, action]) => ({ keys, action }))}
+              rowKey={rowKey}
+            />
+          </div>
+        )}
+        <div>
+          <Table caption="Everywhere" columns={COLUMNS} rows={everywhere} rowKey={rowKey} />
+        </div>
+      </div>
     </Dialog>
   );
 }

@@ -42,6 +42,12 @@ body {
   display: flex;
   gap: var(--sys-axis);
 }
+/* With the band's own tightening, one line down to 900px. */
+@media (max-width: 70rem) {
+  .masthead-tools > .sys-button {
+    padding-inline: var(--sys-axis);
+  }
+}
 
 /* ---------- place ---------- */
 
@@ -111,11 +117,46 @@ body {
   flex-wrap: wrap;
   gap: 0.25rem;
 }
-/* The two tables of the key sheet line up. */
-.companion .sys-dialog .sys-table th:first-child {
+/* The place's keys beside those that work everywhere, so the sheet fits a laptop's
+   window: Renders alone has sixteen. */
+.sys-dialog:has(.key-tables > div + div) {
+  width: min(64rem, calc(100% - 2 * var(--sys-gutter)));
+}
+.key-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  overflow: clip;
+}
+/* The shorter table closes with a rule; the longer one's falls on the frame. */
+.key-tables > div {
+  margin-bottom: -1px;
+}
+.key-tables .sys-table tbody tr:last-child td {
+  border-bottom: var(--sys-hairline);
+}
+.key-tables > div + div {
+  border-left: var(--sys-hairline);
+}
+/* The dialog's frame is the tables' outline. */
+.key-tables .sys-table {
+  border: 0;
+}
+.key-tables .sys-table caption {
+  padding-top: 0.5rem;
+}
+.key-tables .sys-table th {
+  border-top: var(--sys-hairline);
+}
+.key-tables .sys-table th:first-child {
   width: 8.5rem;
 }
-/* Renders alone has sixteen keys. */
-.companion .sys-dialog .sys-table :is(th, td) {
+.key-tables .sys-table :is(th, td) {
   padding-block: 0.25rem;
+}
+/* One under the other, the second needs its rule on top instead. */
+@media (max-width: 51rem) {
+  .key-tables > div + div {
+    border-top: var(--sys-hairline);
+    border-left: 0;
+  }
 }

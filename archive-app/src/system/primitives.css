@@ -168,6 +168,19 @@
   margin-right: calc(-1 * var(--sys-axis));
 }
 
+/* Half a desktop window: the padding of the links alone holds them apart, so the
+   counts stay on the line. */
+@media (max-width: 70rem) {
+  .sys-masthead,
+  .sys-nav ul,
+  .sys-masthead-counts {
+    column-gap: 0;
+  }
+  .sys-wordmark {
+    font-size: 1.5rem;
+  }
+}
+
 /* ---------- placard, rail ---------- */
 
 .sys-placard {
@@ -711,6 +724,17 @@ button.sys-count-bar {
   /* With nothing in it to focus the dialog takes focus itself, and it needs no
      ring to be seen. */
   outline: none;
+}
+/* A dialog taller than the window says so: macOS hides its own bar until used. */
+.sys-dialog::-webkit-scrollbar {
+  width: 11px;
+}
+.sys-dialog::-webkit-scrollbar-track {
+  border: var(--sys-hairline);
+  border-left: 0;
+}
+.sys-dialog::-webkit-scrollbar-thumb {
+  background: var(--sys-fg);
 }
 /* No scrim: the page behind keeps its black and white. */
 .sys-dialog::backdrop {
