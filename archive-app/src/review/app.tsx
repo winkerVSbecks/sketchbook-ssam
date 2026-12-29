@@ -20,16 +20,14 @@ import {
   Code,
   EmptyState,
   formatCount,
-  Frame,
   KeyHint,
   List,
   Mark,
   Numeral,
   Placard,
-  Table,
   TextLink,
-  type Column,
 } from '../system/index.ts';
+import { usePlaceKeys, type Shortcut } from '../app/keys.ts';
 import type { AttributionFile, FileAttribution } from './attribution.ts';
 import {
   buildLedger,
@@ -111,9 +109,7 @@ const SORT_LABEL: Record<LedgerSort, string> = { recent: 'most recent', count: '
 
 const PILOT_COMMAND = 'npm run tag:output -- --pilot 300';
 
-type Shortcut = [keys: string[], action: string];
-
-/** Rows for the `?` overlay. The keys of a row are alternatives. */
+/** Rows for the app's `?` sheet. The keys of a row are alternatives. */
 const SHORTCUTS: Shortcut[] = [
   [['→', 'j'], 'next export'],
   [['←', 'k'], 'previous export'],
@@ -131,16 +127,6 @@ const SHORTCUTS: Shortcut[] = [
   [['n'], 'sort ledger: recent / count'],
   [['c'], 'copy file path'],
   [['o'], 'reveal in Finder'],
-  [['?'], 'shortcuts'],
-];
-
-const SHORTCUT_COLUMNS: Column<Shortcut>[] = [
-  {
-    key: 'keys',
-    label: 'Key',
-    render: ([keys]) => keys.map((k) => <KeyHint key={k} keys={[k]} />),
-  },
-  { key: 'action', label: 'Does', render: ([, action]) => action },
 ];
 
 function StarIcon({ filled }: { filled: boolean }) {
@@ -177,28 +163,6 @@ function FileName({ item }: { item: Item }) {
       {item.prefix && `${item.prefix} · `}
       {rest}
     </span>
-  );
-}
-
-function Help({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    else if (!open && d.open) d.close();
-  }, [open]);
-  return (
-    <dialog
-      ref={ref}
-      className="lt-help sys-on-paper"
-      onClose={onClose}
-      aria-label="Keyboard shortcuts"
-    >
-      <Frame title="Keys">
-        <Table columns={SHORTCUT_COLUMNS} rows={SHORTCUTS} rowKey={([, action]) => action} />
-      </Frame>
-    </dialog>
   );
 }
 
@@ -461,6 +425,7 @@ function Note({ children }: { children: ReactNode }) {
 
 export function LightTable() {
   const pilotThreshold = usePilotThreshold();
+  usePlaceKeys(SHORTCUTS);
   const [names, setNames] = useState<string[] | null>(null);
   const [root, setRoot] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -468,7 +433,6 @@ export function LightTable() {
   const [keepersOnly, setKeepersOnly] = useState(false);
   const [cursorName, setCursorName] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [broken, setBroken] = useState<Set<string>>(new Set());
@@ -786,11 +750,6 @@ export function LightTable() {
       e.target.tabIndex >= 0
     )
       return;
-    if (helpOpen) {
-      // The native dialog closes itself on Escape; `?` toggles too.
-      if (e.key === '?') setHelpOpen(false);
-      return;
-    }
     const handled = () => e.preventDefault();
     if (e.key === 'v') {
       handled();
@@ -798,10 +757,7 @@ export function LightTable() {
       return;
     }
     if (sketchMissing) {
-      if (e.key === '?') {
-        handled();
-        setHelpOpen(true);
-      } else if (e.key === 'S') {
+      if (e.key === 'S') {
         // The keepers-empty note (shown over this one) promises `S` returns to everything.
         handled();
         toggleKeepersOnly();
@@ -840,10 +796,6 @@ export function LightTable() {
         case 'S':
           handled();
           toggleKeepersOnly();
-          break;
-        case '?':
-          handled();
-          setHelpOpen(true);
           break;
       }
       return;
@@ -932,10 +884,6 @@ export function LightTable() {
       case 'o':
         handled();
         reveal();
-        break;
-      case '?':
-        handled();
-        setHelpOpen(true);
         break;
     }
   };
@@ -1037,9 +985,6 @@ export function LightTable() {
           {pilotThreshold !== null && (
             <span title="Pilot answers, not the real labels">pilot · ≥ {pilotThreshold}</span>
           )}
-          <Button aria-label="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)}>
-            ?
-          </Button>
         </div>
       </header>
 
@@ -1104,8 +1049,6 @@ export function LightTable() {
           />
         ) : null}
       </main>
-
-      <Help open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

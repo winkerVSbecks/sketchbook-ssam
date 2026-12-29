@@ -267,26 +267,6 @@
   text-align: right;
 }
 
-/* ---------- shortcuts ---------- */
-
-.lt-help {
-  padding: 0;
-  border: 0;
-  outline: none;
-}
-.lt-help::backdrop {
-  background: none;
-}
-.lt-help .sys-table {
-  border: 0;
-}
-.lt-help .sys-table :is(th, td) {
-  padding-block: 0.25rem;
-}
-.lt-help .sys-keys + .sys-keys {
-  margin-left: 0.25rem;
-}
-
 /* ---------- pilot: hand-labelling sheet ---------- */
 
 .lt-pilot {
