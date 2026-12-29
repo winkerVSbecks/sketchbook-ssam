@@ -1,772 +1,417 @@
-/* The Atlas — the Flat File system as a card catalogue.
-   Same tokens as the archive and the Light Table: Gallery White, Ink, Pencil,
-   Hairline, Unprimed. Chrome owns no hue; the sketches supply all the color.
-   Three fixed columns (ledger · set · drawer), each scrolling on its own. */
-:root {
-  color-scheme: light;
-  --bg: #fff;
-  --fg: #111;
-  --muted: #767676;
-  --hairline: rgba(0, 0, 0, 0.08);
-  --img-bg: #f4f4f3;
-  --bar-h: 52px;
-  --ledger-w: 300px;
-  --drawer-w: 380px;
-  --sheet: 72px;
-}
-* {
-  box-sizing: border-box;
-}
-html {
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-html,
-body,
-#root {
+/* Works, on the companion's design system (../system). Every rule hangs off an
+   `atlas-` class, so this sheet can share a page with any other place's. */
+.atlas {
+  --sys-size-numeral: clamp(4.5rem, 7vw, 7rem);
+  --atlas-bar: 3rem;
+  --atlas-ledger: 21rem;
+  --atlas-drawer: 26rem;
+  --atlas-sheet: 4.75rem;
+  --atlas-plate: 11rem;
+
+  position: relative;
   height: 100%;
-}
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  font-size: 15px;
-  line-height: 1.5;
-  background: var(--bg);
-  color: var(--fg);
-  font-variant-numeric: tabular-nums;
   overflow: hidden;
+  display: grid;
+  grid-template: var(--atlas-bar) minmax(0, 1fr) / var(--atlas-ledger) minmax(0, 1fr);
 }
-::selection {
-  background: var(--fg);
-  color: var(--bg);
+.atlas[data-drawer='true'] {
+  grid-template-columns: var(--atlas-ledger) minmax(0, 1fr) var(--atlas-drawer);
 }
-button {
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: 0;
-  padding: 0;
+.atlas p,
+.atlas dl,
+.atlas dd {
   margin: 0;
-  text-align: inherit;
-  cursor: pointer;
-}
-:focus-visible {
-  outline: 2px solid var(--fg);
-  outline-offset: 2px;
-}
-img {
-  display: block;
-}
-code {
-  font:
-    0.75rem/1.4 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
-}
-.quiet {
-  color: var(--muted);
-}
-.label {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  color: var(--muted);
 }
 
-/* Scrollbars belong to the system too: thin, hairline-weight. */
-.ledger,
-.set,
-.drawer {
+/* Each column scrolls on its own. */
+.atlas-ledger,
+.atlas-set,
+.atlas-drawer {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
-}
-
-/* ---------- frame ---------- */
-.app {
-  height: 100dvh;
-  display: grid;
-  grid-template-rows: var(--bar-h) minmax(0, 1fr);
-  grid-template-columns: var(--ledger-w) minmax(0, 1fr);
-  grid-template-areas:
-    'bar bar'
-    'ledger set';
-}
-.app.has-drawer {
-  grid-template-columns: var(--ledger-w) minmax(0, 1fr) var(--drawer-w);
-  grid-template-areas:
-    'bar bar bar'
-    'ledger set drawer';
+  scrollbar-color: var(--sys-fg) var(--sys-bg);
 }
 
 /* ---------- bar ---------- */
-.bar {
-  grid-area: bar;
+.atlas-bar {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 1.5rem;
-  padding: 0 1.5rem;
-  border-bottom: 1px solid var(--hairline);
+  gap: 0.5rem;
+  padding-right: var(--sys-axis);
+  border-bottom: var(--sys-hairline);
 }
-.bar-brand {
-  font-weight: 600;
-}
-.bar-brand .quiet {
-  font-weight: 400;
-}
-.search {
-  margin-left: auto;
-  width: 15rem;
+.atlas-bar input {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  padding: 0 var(--sys-gutter);
+  color: inherit;
+  background: none;
   border: 0;
-  border-bottom: 1px solid var(--hairline);
   border-radius: 0;
-  padding: 0.25rem 0;
-  font: inherit;
-  font-size: 0.875rem;
-  color: var(--fg);
-  background: transparent;
   outline: none;
+  font: inherit;
+  font-variation-settings: inherit;
 }
-.search::placeholder {
-  color: var(--muted);
+.atlas-bar input::placeholder {
+  color: inherit;
+  opacity: 1;
 }
-.search:focus {
-  border-bottom-color: var(--fg);
-}
-.search::-webkit-search-cancel-button {
+.atlas-bar input::-webkit-search-cancel-button {
   display: none;
 }
-.help-btn {
-  width: 1.5rem;
-  height: 1.5rem;
-  font-size: 0.875rem;
-  color: var(--muted);
-  transition: color 0.15s ease;
-}
-.help-btn:hover {
-  color: var(--fg);
+.atlas-bar input:focus {
+  color: var(--sys-inverse-fg);
+  background: var(--sys-inverse-bg);
 }
 
 /* ---------- ledger ---------- */
-.ledger {
-  grid-area: ledger;
-  border-right: 1px solid var(--hairline);
-  padding: 1rem 1.25rem 3rem;
+.atlas-ledger {
+  border-right: var(--sys-hairline);
+  padding: 1rem 1rem 3rem;
 }
-.lsec {
-  margin-top: 1.75rem;
+.atlas-section {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 2rem;
 }
-.lsec > .label {
+.atlas-ledger .atlas-section {
+  gap: 0;
+}
+.atlas-ledger .atlas-section > :first-child {
   margin-bottom: 0.5rem;
 }
-.fold {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  letter-spacing: inherit;
-  transition: color 0.15s ease;
+.atlas-ledger .sys-count-bar {
+  grid-template-columns: minmax(0, 1fr) 3.5rem 4rem;
 }
-.fold:hover {
-  color: var(--fg);
+.atlas :is(.atlas-ledger, .atlas-drawer) .sys-row {
+  font-size: var(--sys-size-label);
 }
-.fold path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.fold-count {
-  margin-left: 0.25rem;
-  font-weight: 400;
-}
-.lrow {
-  width: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 3rem minmax(1.75rem, auto);
-  align-items: start;
-  gap: 0.5rem;
-  padding: 0.125rem 0;
-  font-size: 0.8125rem;
-  line-height: 1.35;
-}
-.lrow-label {
-  text-decoration: underline;
-  text-decoration-color: transparent;
-  text-underline-offset: 3px;
-  transition: text-decoration-color 0.15s ease;
-}
-/* The row's total as a faint bar; with a pick active, the share of the pick
-   that falls in this row is inked over it (a cross-tab, read at a glance). */
-.lrow-track {
-  grid-column: 2;
-  position: relative;
-  height: 3px;
-  margin-top: 0.5em;
-}
-.lrow-bar,
-.lrow-part {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  background: var(--fg);
-}
-.lrow-bar {
-  opacity: 0.2;
-  transition: opacity 0.15s ease;
-}
-.lrow-part {
-  opacity: 0.9;
-}
-.lrow.has-part .lrow-bar {
-  opacity: 0.1;
-}
-.lrow-of {
-  color: var(--fg);
-}
-.lrow-count {
-  grid-column: 3;
-  text-align: right;
-  white-space: nowrap;
-  color: var(--muted);
-}
-.lrow:hover .lrow-label {
-  text-decoration-color: var(--fg);
-}
-.lrow:hover .lrow-bar {
-  opacity: 0.45;
-}
-.lrow.is-active .lrow-label {
-  font-weight: 600;
-}
-.lrow.is-active .lrow-bar {
-  opacity: 0.9;
-}
-.lrow.is-active .lrow-count {
-  color: var(--fg);
+.atlas-fold {
+  margin: 0;
+  font: inherit;
 }
 
-.irow {
-  width: 100%;
-  display: block;
-  padding: 0.375rem 0;
-  border-top: 1px solid var(--hairline);
-  font-size: 0.8125rem;
-  line-height: 1.35;
-}
-.irow-kind {
-  font-weight: 400;
-  color: var(--muted);
-}
-.irow-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  text-decoration: underline;
-  text-decoration-color: transparent;
-  text-underline-offset: 3px;
-  transition: text-decoration-color 0.15s ease;
-}
-.irow:hover .irow-title {
-  text-decoration-color: var(--fg);
-}
-.irow.is-active .irow-title {
-  font-weight: 600;
-}
-
-/* Sketches per month: the corpus in ink; once a set is picked the corpus
-   drops to a ghost and the set's own months stand in ink over it. */
-.hist {
-  position: relative;
-  padding-bottom: 1.125rem;
-}
-.hist-bars {
+.atlas-hist-bars {
   display: flex;
-  align-items: stretch;
-  gap: 1px;
-  height: 3.5rem;
+  height: 5rem;
+  border-bottom: var(--sys-hairline);
 }
-.hist-col {
+.atlas-hist-bars button {
   position: relative;
   flex: 1 1 0;
   min-width: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
-.hist-col:disabled {
+.atlas-hist-bars button:disabled {
   cursor: default;
 }
-.hist-all,
-.hist-set {
+.atlas-hist-all,
+.atlas-hist-part {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: auto 1px 0;
   min-height: 1px;
-  background: var(--fg);
 }
-.hist-all {
-  opacity: 0.7;
-  transition: opacity 0.15s ease;
+.atlas-hist-all {
+  border: var(--sys-hairline);
+  border-bottom: 0;
 }
-.hist:has(.hist-set) .hist-all {
-  opacity: 0.12;
+.atlas-hist-part {
+  background: currentColor;
 }
-.hist-col:not(:disabled):hover .hist-all {
-  opacity: 1;
-}
-.hist-col.is-active .hist-all {
-  opacity: 1;
-}
-.hist-col.is-active::after {
+/* The mark of the chosen month, under its bar. */
+.atlas-hist-bars button[aria-pressed='true']::after {
   content: '';
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -4px;
-  height: 1px;
-  background: var(--fg);
+  top: calc(100% + 4px);
+  left: calc(50% - 0.25rem);
+  width: 0.5rem;
+  height: 0.5rem;
+  background: var(--sys-ink);
 }
-.hist-years {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1rem;
-  font-size: 0.75rem;
-  color: var(--muted);
+.atlas-hist-years {
+  position: relative;
+  height: 1.25rem;
+  margin-top: 0.875rem;
+  font: 400 var(--sys-size-label) / 1.25rem var(--sys-label);
 }
-.hist-years span {
+.atlas-hist-years span {
   position: absolute;
-  top: 0;
 }
 
 /* ---------- set ---------- */
-.set {
-  grid-area: set;
-  padding: 0 2rem 4rem;
+.atlas-set {
+  padding: 1.5rem var(--sys-gutter) 4rem;
 }
-.set-head {
-  padding: 1.5rem 0 0.75rem;
+.atlas-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.5rem 2.5rem;
+  margin-bottom: 1.5rem;
 }
-.set-title {
-  margin: 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
+.atlas-head-text {
+  flex: 1 1 20rem;
+}
+.atlas-head-text > :is(h1, p) {
+  padding-left: var(--sys-axis);
+}
+.atlas-head h1 {
+  margin: 0.25rem 0 0;
+  font-size: var(--sys-size-title);
+  font-weight: 400;
+  line-height: 1.25;
   text-wrap: balance;
 }
-.set-meta {
-  margin: 0.25rem 0 0;
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-.set-body {
-  margin: 0.75rem 0 0;
-  max-width: 68ch;
-  font-size: 0.9375rem;
-}
-.set-tools {
-  display: flex;
-  flex-wrap: wrap;
-  row-gap: 0.75rem;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 1.5rem;
-  margin-top: 1.25rem;
-}
-.seg {
-  display: flex;
-  flex-wrap: wrap;
-  white-space: nowrap;
-  align-items: baseline;
-  gap: 1rem;
-  font-size: 0.875rem;
-}
-.seg button {
-  white-space: nowrap;
-  color: var(--muted);
-  padding-bottom: 2px;
-  border-bottom: 1px solid transparent;
-  transition: color 0.15s ease;
-}
-.seg button:hover {
-  color: var(--fg);
-}
-.seg button[aria-pressed='true'] {
-  color: var(--fg);
-  font-weight: 500;
-  border-bottom-color: var(--fg);
-}
-
-/* Groups run full width; a group too small to fill a row sits beside its
-   neighbours instead, so a sparse grouping stays a sheet, not a ladder. */
-.groups {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 2.5rem;
-  animation: set-in 0.32s cubic-bezier(0.16, 1, 0.3, 1);
-}
-@keyframes set-in {
-  from {
-    opacity: 0.25;
-  }
-}
-.group {
-  flex: 1 1 100%;
-  min-width: 0;
+.atlas-head-text > p {
+  max-width: 64ch;
   margin-top: 0.5rem;
 }
-.group.is-small {
-  flex: 0 0 auto;
-}
-/* A small group is exactly as wide as its own sketches. */
-.group.is-small .thumbs {
-  grid-template-columns: repeat(var(--n), var(--sheet));
-}
-.group.is-small .thumbs.is-plates {
-  grid-template-columns: repeat(var(--n), 10.5rem);
-}
-.group-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
+.atlas-tools {
+  flex: 1 0 100%;
+  min-width: 0;
   display: flex;
-  gap: 0.625rem;
-  align-items: baseline;
-  margin: 0 0 0.625rem;
-  padding: 0.75rem 0 0.375rem;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  border-bottom: 1px solid var(--hairline);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: saturate(180%) blur(8px);
-  -webkit-backdrop-filter: saturate(180%) blur(8px);
-}
-@supports not (backdrop-filter: blur(1px)) {
-  .group-head {
-    background: var(--bg);
-  }
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
 }
 
-.thumbs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, var(--sheet));
-  gap: 6px;
-  padding-bottom: 1rem;
+.atlas-tools > * {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
-.thumbs.is-plates {
-  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
-  gap: 1.25rem 1rem;
+
+/* Groups run full width; one too small to fill a row sits beside its
+   neighbours, so a sparse grouping stays a sheet, not a ladder. */
+.atlas-groups {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 2rem;
 }
-.thumb {
-  position: relative;
-  display: block;
+.atlas-group {
+  flex: 1 1 100%;
   min-width: 0;
 }
-.thumb img {
+.atlas-group[data-small='true'] {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.atlas-group-head {
+  position: sticky;
+  top: -1.5rem; /* the column's own padding */
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  background: var(--sys-bg);
+}
+.atlas-group-head .sys-rail {
+  flex: 1;
+}
+.atlas-group-head .sys-placard {
+  text-transform: none;
+}
+
+.atlas-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--atlas-sheet));
+  gap: 0.5rem;
+  padding: 3px 0 1.5rem; /* the selected outline clears the heading */
+}
+.atlas-thumbs[data-plates='true'] {
+  grid-template-columns: repeat(auto-fill, minmax(var(--atlas-plate), 1fr));
+  gap: 1.5rem 1rem;
+}
+/* A small group is as wide as its own sketches. */
+.atlas-group[data-small='true'] .atlas-thumbs {
+  grid-template-columns: repeat(var(--n), var(--atlas-sheet));
+}
+.atlas-group[data-small='true'] .atlas-thumbs[data-plates='true'] {
+  grid-template-columns: repeat(var(--n), var(--atlas-plate));
+}
+
+/* ---------- tile ---------- */
+.atlas-tile {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: 0;
+  text-align: left;
+  font: 400 var(--sys-size-label) / 1.25rem var(--sys-text);
+  font-variation-settings: inherit;
+}
+button.atlas-tile {
+  /* Clear of the sticky heading when the selection scrolls into view. */
+  scroll-margin: 4.5rem 0 0.75rem;
+  cursor: pointer;
+}
+.atlas-tile img {
+  display: block;
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
-  background: var(--img-bg);
-  transition: opacity 0.2s ease;
+  border: 1px solid var(--sys-ink);
 }
-.thumb:hover img {
-  opacity: 0.65;
+.atlas-tile[data-selected='true'] {
+  outline: 2px solid var(--sys-ink);
+  outline-offset: 1px;
 }
-.thumb.is-selected img {
-  outline: 2px solid var(--fg);
-  outline-offset: 2px;
-  opacity: 1;
+.atlas-tile-plate {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.25rem;
+  font-family: var(--sys-label);
 }
-.thumb-cap {
+.atlas-tile-line {
   display: block;
-  margin-top: 0.375rem;
-  font-size: 0.75rem;
-  white-space: nowrap;
+  padding: 0 0.25rem;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-tile-line:last-child {
+  padding-bottom: 0.25rem;
 }
 
 /* ---------- drawer ---------- */
-.drawer {
-  grid-area: drawer;
-  border-left: 1px solid var(--hairline);
-  padding: 1.25rem 1.375rem 3rem;
+.atlas-drawer {
+  padding: 1rem 1rem 3rem;
+  background: var(--sys-bg);
+  border-left: var(--sys-hairline);
 }
-.drawer-head {
+.atlas-drawer > p,
+.atlas-section > p {
+  padding: 0 var(--sys-axis);
+}
+.atlas-drawer > p {
+  margin-top: 1rem;
+}
+.atlas-drawer-head {
   display: flex;
-  justify-content: space-between;
   align-items: flex-start;
+  justify-content: space-between;
   gap: 1rem;
   margin-bottom: 0.75rem;
 }
-.drawer-title {
+.atlas-drawer-head h2 {
   margin: 0;
-  font-size: 0.9375rem;
-  font-weight: 500;
-  letter-spacing: -0.005em;
+  padding-left: var(--sys-axis);
+  font-size: var(--sys-size-lead);
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
-.drawer-sub {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-.icon-btn {
-  flex: none;
-  width: 1.5rem;
-  height: 1.5rem;
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  transition: color 0.15s ease;
-}
-.icon-btn:hover {
-  color: var(--fg);
-}
-.icon-btn path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-.drawer-hero img {
-  width: 100%;
-  object-fit: contain;
-  background: var(--img-bg);
-}
-.drawer-desc {
-  margin: 0.875rem 0 0.75rem;
-  font-size: 0.875rem;
-}
-.drawer-notable {
-  margin: 0.75rem 0 0;
-  font-size: 0.8125rem;
-}
-.drawer-quiet {
-  margin: 0;
-  font-size: 0.8125rem;
-  color: var(--muted);
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.chip {
-  font-size: 0.75rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--hairline);
-  transition: border-color 0.15s ease;
-}
-.chip:hover {
-  border-color: var(--fg);
-}
-.facts {
-  display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr);
-  gap: 0.125rem 0.75rem;
-  margin: 0.875rem 0 0;
-  font-size: 0.8125rem;
-}
-.facts > div {
-  display: contents;
-}
-.facts dt {
-  color: var(--muted);
-}
-.facts dd {
-  margin: 0;
-}
-.dsec {
-  margin-top: 1.5rem;
-}
-.dsec > .label {
-  margin-bottom: 0.5rem;
-}
-.dsec-head {
+.atlas-drawer .sys-frame-footer {
   display: flex;
   justify-content: space-between;
-  gap: 1rem;
 }
-.dsec-head button {
-  color: inherit;
-  letter-spacing: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--hairline);
-  text-underline-offset: 3px;
-  transition:
-    color 0.15s ease,
-    text-decoration-color 0.15s ease;
+.atlas-hero,
+.atlas-hero img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
-.dsec-head button:hover {
-  color: var(--fg);
-  text-decoration-color: var(--fg);
+.atlas-hero:focus-visible {
+  outline: 2px solid var(--sys-ink);
+  outline-offset: -4px;
 }
-.kin {
-  list-style: none;
+.atlas-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: 0.75rem;
+}
+.atlas-section .atlas-actions {
   margin: 0;
-  padding: 0;
+  padding: 0 var(--sys-axis);
+}
+.atlas-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 1rem;
+}
+.atlas-tags button {
+  padding: 0 var(--sys-axis);
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: 1px solid var(--sys-ink);
+  font: 400 var(--sys-size-label) / 1.375rem var(--sys-label);
+  cursor: pointer;
+}
+.atlas .atlas-facts {
+  margin-top: 1rem;
+  border: var(--sys-hairline);
+}
+.atlas-facts > div {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  align-items: baseline;
+  padding: 0.25rem var(--sys-axis);
+}
+.atlas-facts > div + div {
+  border-top: var(--sys-hairline);
+}
+.atlas-kin,
+.atlas-near {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.75rem 0.5rem;
 }
-.kin button {
-  display: block;
-  width: 100%;
-  min-width: 0;
-}
-.kin img {
-  width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
-  background: var(--img-bg);
-  transition: opacity 0.2s ease;
-}
-.kin button:hover img {
-  opacity: 0.65;
-}
-.kin-name,
-.kin-shared {
-  display: block;
-  font-size: 0.75rem;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.kin-name {
-  margin-top: 0.25rem;
-}
-.kin-shared {
-  color: var(--muted);
-}
-.kin-row {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
-}
-.kin-thumb {
-  display: block;
-}
-.kin-thumb img {
-  width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
-  background: var(--img-bg);
-  transition: opacity 0.2s ease;
-}
-button.kin-thumb:hover img {
-  opacity: 0.65;
-}
-.kin-thumb.is-current img {
-  outline: 2px solid var(--fg);
-  outline-offset: 2px;
-}
-.copy {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.75rem;
-  padding: 0.375rem 0.5rem;
-  margin-bottom: 4px;
-  background: var(--img-bg);
-  border-radius: 3px;
-}
-.copy code {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.copy-state {
-  flex: none;
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-.copy:hover .copy-state {
-  color: var(--fg);
+.atlas-near {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-/* Desktop only, but a narrow window should not crush the set: below this the
-   drawer floats over it instead of taking a column. */
-@media (max-width: 1180px) {
-  .app.has-drawer {
-    grid-template-columns: var(--ledger-w) minmax(0, 1fr);
-    grid-template-areas:
-      'bar bar'
-      'ledger set';
+/* A narrower window keeps the set whole: the drawer lies over it. */
+@media (max-width: 1240px) {
+  .atlas[data-drawer='true'] {
+    grid-template-columns: var(--atlas-ledger) minmax(0, 1fr);
   }
-  .app.has-drawer .set {
-    padding-right: calc(var(--drawer-w) + 2rem);
+  .atlas[data-drawer='true'] .atlas-set {
+    padding-right: calc(var(--atlas-drawer) + var(--sys-gutter));
   }
-  .drawer {
-    position: fixed;
-    top: var(--bar-h);
-    right: 0;
-    bottom: 0;
-    width: var(--drawer-w);
-    background: var(--bg);
-    z-index: 5;
+  .atlas-drawer {
+    position: absolute;
+    inset: var(--atlas-bar) 0 0 auto;
+    width: var(--atlas-drawer);
+    z-index: 2;
   }
 }
 
 /* ---------- shortcuts ---------- */
-.help {
-  border: 1px solid var(--hairline);
-  padding: 1.5rem 1.75rem;
-  color: var(--fg);
-  font-size: 0.875rem;
-}
-.help:focus,
-.help:focus-visible {
+.atlas-help {
+  padding: 0 0 1rem;
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: var(--sys-hairline);
   outline: none;
 }
-.help::backdrop {
-  background: rgba(255, 255, 255, 0.85);
+.atlas-help::backdrop {
+  background: none;
 }
-.help table {
-  border-collapse: collapse;
+.atlas-help dl {
+  padding: 1rem var(--sys-axis) 0;
 }
-.help th {
-  text-align: left;
-  font-weight: 400;
-  padding: 0.25rem 2rem 0.25rem 0;
-  white-space: nowrap;
-}
-.help td {
+.atlas-help dl > div {
+  display: grid;
+  grid-template-columns: 8rem 1fr;
   padding: 0.25rem 0;
 }
-kbd {
-  font: inherit;
-  font-size: 0.75rem;
-  background: var(--img-bg);
-  padding: 0.1em 0.5em;
-  border-radius: 3px;
-}
-.kbd-alt {
-  margin-left: 0.375rem;
-}
 
-/* ---------- empty ---------- */
-.empty {
-  margin: 1rem 0;
-  color: var(--muted);
-  max-width: 65ch;
-}
-.empty code {
-  background: var(--img-bg);
-  padding: 0.1em 0.35em;
-  border-radius: 3px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-  }
+.atlas-none {
+  height: 100%;
+  padding: var(--sys-gutter);
 }

@@ -7,6 +7,7 @@
  * metrics, plus the src/colors systems it imports; a synthesis pass adds named clusters, cross-series threads, and
  * opportunity insights. This module only types and derives — it never fetches.
  */
+import type { Catalogue, CatalogueNode } from './catalogue.ts';
 
 export type Vision = {
   bg: string;
@@ -103,11 +104,6 @@ export type AtlasData = {
   colorSystems: ColorSystem[];
 };
 
-/** Base node width in world units; height follows the sketch's aspect. */
-export const NODE_W = 64;
-
-export const nodeH = (n: Pick<AtlasNode, 'w' | 'h'>) => Math.round((NODE_W * n.h) / n.w);
-
 /** Cloudinary transform for a sized thumb of the archived render. */
 export const thumbUrl = (url: string, w: number) =>
   url.replace('/upload/', `/upload/w_${w},q_auto,f_auto/`);
@@ -115,9 +111,10 @@ export const thumbUrl = (url: string, w: number) =>
 export const runCommand = (id: string) => `VITE_SKETCH="${id}" npm run dev`;
 
 /** Every-term substring match over the node's searchable text. */
-export function matchesQuery(n: AtlasNode, query: string): boolean {
+export function matchesQuery(n: CatalogueNode, query: string): boolean {
   const hay = [
     n.id,
+    n.plate,
     n.name,
     n.seriesLabel ?? '',
     n.description,
@@ -162,23 +159,29 @@ export type LedgerPick =
   | { kind: 'month'; month: string }
   | { kind: 'tag'; field: TagField; tag: string };
 
-export type GroupBy = 'cluster' | 'series' | 'month' | 'system';
+export type GroupBy = 'cluster' | 'series' | 'month' | 'system' | 'year';
 
-export type Group = { key: string; label: string; nodes: AtlasNode[] };
+export type Group = {
+  key: string;
+  label: string;
+  nodes: CatalogueNode[];
+  /** the series the whole group belongs to; only when grouped by series */
+  home?: CatalogueNode['home'];
+};
 
 /** Sentinel group for sketches that use no src/colors system. */
 export const NO_SYSTEM = '—';
 
-const byCreated = (a: AtlasNode, b: AtlasNode) =>
-  a.created.localeCompare(b.created) || a.id.localeCompare(b.id);
+/** Plate numbers run oldest to newest. */
+const byPlate = (a: CatalogueNode, b: CatalogueNode) => a.plate.localeCompare(b.plate);
 
 /** Threads and insights are ordered sequences: their order is the content. */
 export const isSequence = (pick: LedgerPick) => pick.kind === 'thread' || pick.kind === 'insight';
 
 /** The sketches a pick stands for, in display order. */
-export function nodesFor(data: AtlasData, pick: LedgerPick): AtlasNode[] {
+export function nodesFor(data: Catalogue, pick: LedgerPick): CatalogueNode[] {
   const byId = (ids: string[]) =>
-    ids.map((id) => data.nodes.find((n) => n.id === id)).filter((n): n is AtlasNode => !!n);
+    ids.map((id) => data.nodes.find((n) => n.id === id)).filter((n): n is CatalogueNode => !!n);
   switch (pick.kind) {
     case 'all':
       return data.nodes;
@@ -199,25 +202,28 @@ export function nodesFor(data: AtlasData, pick: LedgerPick): AtlasNode[] {
 
 /**
  * Group a set for the centre column. Clusters keep the synthesis order,
- * series run by first sketch, months run newest first (so the opening sheet
- * ends on what is current), colour systems by each sketch's first-imported
+ * series run by first sketch, months and years run newest first (so the opening
+ * sheet ends on what is current), colour systems by each sketch's first-imported
  * system, busiest first, with the sketches outside src/colors last.
  */
-export function groupNodes(data: AtlasData, nodes: AtlasNode[], by: GroupBy): Group[] {
+export function groupNodes(data: Catalogue, nodes: CatalogueNode[], by: GroupBy): Group[] {
   const groups = new Map<string, Group>();
-  const add = (key: string, label: string, n: AtlasNode) => {
+  const add = (key: string, label: string, n: CatalogueNode, home?: Group['home']) => {
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { key, label, nodes: [] }));
+    if (!g) groups.set(key, (g = { key, label, nodes: [], home }));
     g.nodes.push(n);
   };
-  const sorted = nodes.slice().sort(byCreated);
-  for (const n of by === 'month' ? sorted.reverse() : sorted) {
+  const sorted = nodes.slice().sort(byPlate);
+  for (const n of by === 'month' || by === 'year' ? sorted.reverse() : sorted) {
     if (by === 'cluster') {
       add(n.cluster, data.clusters.find((c) => c.key === n.cluster)?.name ?? n.cluster, n);
     } else if (by === 'series') {
-      add(n.seriesLabel ?? 'one-offs', n.seriesLabel ?? 'one-offs', n);
+      const label = n.seriesLabel ?? 'one-offs';
+      add(label, label, n, n.seriesLabel ? n.home : undefined);
     } else if (by === 'month') {
       add(n.date, n.date.replace('-', '.'), n);
+    } else if (by === 'year') {
+      add(String(n.year), String(n.year), n);
     } else {
       const key = n.colorSystems.find((k) => data.colorSystems.some((s) => s.key === k));
       const name = data.colorSystems.find((s) => s.key === key)?.name;
@@ -290,7 +296,7 @@ export const DEFAULT_VIEW: ViewState = {
   query: '',
 };
 
-const GROUPS: GroupBy[] = ['cluster', 'series', 'month', 'system'];
+const GROUPS: GroupBy[] = ['cluster', 'series', 'month', 'system', 'year'];
 const TAG_FIELDS: TagField[] = ['concepts', 'techniques', 'forms'];
 
 function pickToString(p: LedgerPick): string | null {
@@ -356,3 +362,6 @@ export function viewFromHash(hash: string): ViewState {
     query: p.get('q') ?? '',
   };
 }
+
+export const sameView = (a: ViewState, b: ViewState) => viewToHash(a) === viewToHash(b);
+export const samePick = (a: LedgerPick, b: LedgerPick) => pickToString(a) === pickToString(b);
