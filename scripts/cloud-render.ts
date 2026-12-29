@@ -15,8 +15,8 @@ import { mkdirSync, readdirSync, existsSync, openSync, appendFileSync } from 'no
 import { join } from 'node:path';
 import * as lockfile from 'proper-lockfile';
 import { chromium } from 'playwright-core';
-// The Vite child-process lifecycle is shared with the archive site's play
-// button — see scripts/vite-runner.ts.
+// The Vite child-process lifecycle is shared with the Companion's Play
+// buttons — see scripts/vite-runner.ts.
 import {
   PROJECT_ROOT,
   RUNNER_DIR as CLOUD_DIR,

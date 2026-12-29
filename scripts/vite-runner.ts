@@ -7,7 +7,7 @@
  * running a known sketch, rotatable on demand:
  *
  *   scripts/cloud-render.ts            headless renders in the web sandbox
- *   archive-app/src/runner/plugin.ts   the archive site's play button
+ *   archive-app/src/runner/plugin.ts   the Companion's Play buttons
  *
  * They share one PID record (.cloud-render/vite.pid) so they cooperate over
  * the port instead of racing for it.
