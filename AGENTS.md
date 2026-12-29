@@ -174,7 +174,7 @@ A tracked file at the repo root holds named, ordered sets of sketches. Edit it a
 ```
 
 - `id` is lower-case letters, digits and hyphens. `path` is a sketch, a folder (the sketches directly in it) or a standalone page (`/found-compositions/`), at most once per gallery. The shape and its checks are in `archive-app/src/galleries/model.ts`.
-- `gallery.html?set=<id>` on the root dev server opens a set live: `npm run dev -- --open "/gallery.html?set=january"`. `VITE_GALLERY` (a comma-separated list of paths) still works for a one-off set.
+- `gallery.html?set=<id>` on the root dev server opens a set: `npm run dev -- --open "/gallery.html?set=january"`. Each sketch draws its first frame and stops; click its label to see it move. `VITE_GALLERY` (a comma-separated list of paths) still works for a one-off set.
 - Both ways of editing are safe together: the app re-reads the file before every write, asks when a text changed underneath it, and refuses to write to a file it cannot read. After a hand edit, `npm run format -- galleries.json`.
 - A renamed or deleted sketch shows as missing. Correct its path by hand.
 - Captions are stored and copied only. Nothing here posts.

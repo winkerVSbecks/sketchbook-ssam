@@ -1,4 +1,4 @@
-import type { Sketch, SketchSettings } from 'ssam';
+import { Wrap, type Sketch, type SketchSettings } from 'ssam';
 
 type SsamSketchModule = {
   sketch: Sketch<'2d' | 'webgl' | 'webgl2' | 'webgpu'>;
@@ -48,6 +48,10 @@ if (galleryMode) {
   const style = document.createElement('style');
   style.textContent = '.tp-dfwv { display: none !important; }';
   document.head.appendChild(style);
+
+  // One still per cell: ssam draws the first frame at the end of its setup, and
+  // `run` only starts the loop after it. A page of loops is slow to look at.
+  Wrap.prototype.run = () => {};
 }
 
 const importedModule: SsamSketchModule = await import(
