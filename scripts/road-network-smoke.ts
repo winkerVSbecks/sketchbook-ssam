@@ -1,0 +1,108 @@
+/**
+ * The route finder: every route it returns has to be a real one, no crossing visited twice, and the
+ * shortest that uses its street. Small networks are checked against a list of every route.
+ *
+ * Run: npx tsx scripts/road-network-smoke.ts
+ */
+import assert from 'node:assert/strict';
+import {
+  createNetwork,
+  distancesFrom,
+  findRoutes,
+  type Network,
+} from '../src/sketches/road-network/routes';
+import { cut, distinct, layLanes, sortAcross } from '../src/sketches/road-network/bundle';
+import type { Vec2 } from '../src/sketches/city-map/packing';
+import { layArea } from '../src/sketches/city-map/postal';
+
+let state = 11;
+const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
+
+/** The shortest route along every street, by walking all of them. */
+function listAll({ nodes, edges, at }: Network, A: number, B: number) {
+  const best = edges.map(() => Infinity);
+  const visited = nodes.map(() => false);
+  const path: number[] = [];
+  const step = (n: number, length: number) => {
+    if (n === B) return path.forEach((e) => (best[e] = Math.min(best[e], length)));
+    visited[n] = true;
+    for (const e of at[n]) {
+      const next = edges[e].a === n ? edges[e].b : edges[e].a;
+      if (visited[next]) continue;
+      path.push(e);
+      step(next, length + edges[e].length);
+      path.pop();
+    }
+    visited[n] = false;
+  };
+  step(A, 0);
+  return best;
+}
+
+function checkRoutes(network: Network, A: number, B: number, longest = Infinity) {
+  const routes = findRoutes(network, A, B, longest);
+  routes.forEach((route, i) => {
+    if (!route) return;
+    assert.equal(route.nodes[0], A);
+    assert.equal(route.nodes[route.nodes.length - 1], B);
+    assert.equal(new Set(route.nodes).size, route.nodes.length, 'a crossing is visited twice');
+    assert.ok(route.edges.includes(i), 'the route misses its street');
+    route.edges.forEach((e, k) => {
+      const { a, b } = network.edges[e];
+      assert.deepEqual([a, b].sort(), [route.nodes[k], route.nodes[k + 1]].sort());
+    });
+    const length = route.edges.reduce((sum, e) => sum + network.edges[e].length, 0);
+    assert.ok(Math.abs(length - route.length) < 1e-6 * length, 'the length is wrong');
+    assert.ok(route.length <= longest + 1e-6);
+  });
+  return routes;
+}
+
+for (let round = 0; round < 60; round++) {
+  // a wobbly 4 by 4 grid with a fifth of its streets missing
+  const spots = Array.from({ length: 16 }, (_, i): Vec2 => [
+    (i % 4) * 100 + uniform() * 50,
+    Math.floor(i / 4) * 100 + uniform() * 50,
+  ]);
+  const lines: Vec2[][] = [];
+  spots.forEach((p, i) => {
+    if (i % 4 < 3 && uniform() > 0.2) lines.push([p, spots[i + 1]]);
+    if (i < 12 && uniform() > 0.2) lines.push([p, spots[i + 4]]);
+  });
+  const network = createNetwork(lines, 1);
+  const [A, B] = [0, network.nodes.length - 1];
+  const truth = listAll(network, A, B);
+  checkRoutes(network, A, B).forEach((route, i) =>
+    assert.ok(
+      route ? Math.abs(route.length - truth[i]) < 1e-6 : truth[i] === Infinity,
+      `round ${round}, street ${i}: ${route?.length} is not ${truth[i]}`,
+    ),
+  );
+}
+
+// a real area, where only the routes themselves can be checked
+const { streets, metres } = layArea('M9A', 1080, 0);
+const network = createNetwork(
+  streets.filter((s) => s.rank < 2).map((s) => s.points),
+  8 / metres,
+);
+const far = distancesFrom(network, 0);
+const B = far.indexOf(Math.max(...far));
+const near = checkRoutes(network, 0, B, far[B] * 1.1).filter(Boolean).length;
+const wide = checkRoutes(network, 0, B, far[B] * 1.5).filter(Boolean).length;
+assert.ok(near > 5 && wide > near, `${near} streets within 10%, ${wide} within 50%`);
+
+// side by side, the lines have to stay near the streets: no corner may shoot off the page
+const bundle = sortAcross(network, distinct(findRoutes(network, 0, B, far[B] * 1.06)));
+for (const lanes of ['kept', 'packed'] as const) {
+  const width = 200;
+  const lines = layLanes(network, bundle, (p) => p, width / bundle.length, lanes);
+  assert.equal(lines.length, bundle.length);
+  for (const [x, y] of lines.flat()) {
+    assert.ok(x > -width * 2 && x < 1080 + width * 2 && y > -width * 2 && y < 1080 + width * 2);
+  }
+}
+const half = cut([[0, 0], [10, 0], [10, 10]], 0.75); // prettier-ignore
+assert.deepEqual(half, [[0, 0], [10, 0], [10, 5]]); // prettier-ignore
+
+console.log(`road-network smoke: ok (${near} streets within 10%, ${wide} within 50%)`);
