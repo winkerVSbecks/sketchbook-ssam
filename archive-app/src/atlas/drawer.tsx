@@ -1,5 +1,6 @@
 /** The right column: one sketch, what is known of it, and the ways on from it. */
 import { useCallback, useEffect, useState } from 'react';
+import { AddToGallery } from '../galleries/add-to-gallery.tsx';
 import { Button, Frame, List, Rail, Row, TextLink } from '../system/index.ts';
 import type { CatalogueNode } from './catalogue.ts';
 import { data, kinOf, nodesById, systemUses } from './corpus.ts';
@@ -90,6 +91,7 @@ export function Drawer(props: DrawerProps) {
         >
           {runner.busy === 'starting' ? 'Starting' : 'Play'}
         </Button>
+        <AddToGallery path={node.id} />
         <TextLink href={seriesHref(node.home.id)}>
           Series {node.home.label} {node.home.id}
         </TextLink>
