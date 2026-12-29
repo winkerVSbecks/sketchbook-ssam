@@ -28,8 +28,8 @@ const POLL_MS = 2000;
 /** `hint` says what a click on the row does. */
 const STATUS: Record<ServiceState, { icon: Icon; color: Color; hint: string; hintIcon?: Icon }> = {
   off: { icon: Icon.Circle, color: Color.SecondaryText, hint: 'Start', hintIcon: Icon.Play },
-  starting: { icon: Icon.CircleProgress50, color: Color.Yellow, hint: 'Starting' },
-  running: { icon: Icon.CircleFilled, color: Color.Green, hint: 'Open', hintIcon: Icon.Globe },
+  starting: { icon: Icon.CircleProgress50, color: Color.Yellow, hint: 'Stop', hintIcon: Icon.Stop },
+  running: { icon: Icon.CircleFilled, color: Color.Green, hint: 'Stop', hintIcon: Icon.Stop },
   external: { icon: Icon.CircleFilled, color: Color.Green, hint: 'Open', hintIcon: Icon.Globe },
 };
 
@@ -117,29 +117,25 @@ export default function Servers() {
     />
   );
 
-  // A row has one click, so Stop lives in the card's action panel. The first action
-  // here is what Enter runs, so Stop must never lead.
+  // A row has one click: the switch. A server started in a terminal can't be stopped
+  // from here, so its row opens it instead. Opening the others is in the action panel.
+  const rowAction = (row: (typeof rows)[number]) => {
+    const { service, state } = row;
+    if (state === 'off' || state === 'external') return visitAction(row);
+    return (
+      <Action
+        title={`Stop ${service.title}`}
+        icon={Icon.Stop}
+        onAction={() => power(service, 'off')}
+      />
+    );
+  };
+
   return (
     <Widget.List
       isLoading={!states}
       layout={Widget.List.Layout.Rows}
-      actions={
-        <ActionPanel>
-          <ActionPanel.Section>{rows.map(visitAction)}</ActionPanel.Section>
-          <ActionPanel.Section>
-            {rows
-              .filter(({ state }) => state === 'running' || state === 'starting')
-              .map(({ service }) => (
-                <Action
-                  key={service.name}
-                  title={`Stop ${service.title}`}
-                  icon={Icon.Stop}
-                  onAction={() => power(service, 'off')}
-                />
-              ))}
-          </ActionPanel.Section>
-        </ActionPanel>
-      }
+      actions={<ActionPanel>{rows.map(visitAction)}</ActionPanel>}
     >
       {rows.map((row) => {
         const { icon, color, hint, hintIcon } = STATUS[row.state];
@@ -150,7 +146,7 @@ export default function Servers() {
             title={row.service.title}
             icon={{ source: icon, tintColor: color }}
             accessories={[{ text: hint, icon: hintIcon }]}
-            actions={<ActionPanel>{visitAction(row)}</ActionPanel>}
+            actions={<ActionPanel>{rowAction(row)}</ActionPanel>}
           />
         );
       })}

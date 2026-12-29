@@ -23,11 +23,12 @@ from Raycast's Root Search.
 2. One column, Stop in the action panel: fits any width, but Stop is hidden.
 3. Every click toggles, Open in the action panel: opening is the more common wish.
 
-## Revision, 2026-12-28: one column
+## Revision, 2026-12-28: one column of switches
 
-After seeing the two columns, Varun asked for one. A click starts a server that is off (it opens when
-ready) and opens one that is running. Stop is in the action panel (approach 2). This replaces the
-right column and `BROWSER=none` below.
+After trying the two columns, Varun asked for one, and then for the row itself to be the switch
+(approach 3): Stop hidden in the action panel read as broken. A click starts a server (its page opens
+when ready) or stops it. Opening a running one is in the action panel. A server started in a terminal
+can only be opened, so its row does that. This replaces the two columns and `BROWSER=none` below.
 
 ## Design
 
