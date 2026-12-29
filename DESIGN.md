@@ -1,195 +1,215 @@
 ---
-name: Sketchbook (ssam)
-description: Gallery-quiet chrome for a generative-art archive — the sketches supply all the color
+name: Sketchbook Companion
+description: Black, white and one hairline — the chrome of a working archive, where the sketches supply all the colour
 colors:
-  gallery-white: "#ffffff"
-  ink: "#111111"
-  pencil: "#767676"
-  hairline: "#00000014"
-  unprimed: "#f4f4f3"
+  ink-black: '#000000'
+  gallery-white: '#ffffff'
+  tube-black: '#030712'
+  tube-rule: '#ffffff33'
 typography:
-  display:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
-    fontSize: "clamp(2rem, 1.55rem + 1.6vw, 3rem)"
-    fontWeight: 600
-    lineHeight: 1.2
-    letterSpacing: "-0.02em"
-  title:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
-    fontSize: "0.9375rem"
-    fontWeight: 500
-    letterSpacing: "-0.005em"
-  body:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
-    fontSize: "15px"
+  numeral:
+    fontFamily: "'MEK Sans', monospace"
+    fontSize: 'clamp(4.5rem, 11vw, 10rem)'
     fontWeight: 400
-    lineHeight: 1.5
+    lineHeight: 0.9
+  identity:
+    fontFamily: "'MEK Sans', monospace"
+    fontSize: '1.875rem'
+    fontWeight: 400
+    lineHeight: '2.8125rem'
+  title:
+    fontFamily: "'Recursive', monospace"
+    fontSize: '1.75rem'
+    fontWeight: 400
+    lineHeight: '2.375rem'
+  subtitle:
+    fontFamily: "'Recursive', monospace"
+    fontSize: '1.375rem'
+    fontWeight: 400
+    lineHeight: '2rem'
+  lead:
+    fontFamily: "'Recursive', monospace"
+    fontSize: '1.125rem'
+    fontWeight: 400
+    lineHeight: '1.75rem'
+  body:
+    fontFamily: "'Recursive', monospace"
+    fontSize: '1rem'
+    fontWeight: 400
+    lineHeight: '1.625rem'
+    fontVariation: "'MONO' 0.5, 'CASL' 0"
   label:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
-    fontSize: "0.8125rem"
-    fontWeight: 500
-    letterSpacing: "0.04em"
-    fontFeature: "tabular-nums"
+    fontFamily: "'Departure Mono', monospace"
+    fontSize: '0.875rem'
+    fontWeight: 400
+    lineHeight: '1.25rem'
+    letterSpacing: '0.1em'
+  code:
+    fontFamily: "'Departure Mono', monospace"
+    fontSize: '0.75rem'
+    fontWeight: 400
+    lineHeight: '1rem'
 rounded:
-  none: "0px"
-  code: "3px"
+  none: '0px'
 spacing:
-  caption: "0.2rem"
-  inline: "0.5rem"
-  caption-top: "0.75rem"
-  heading: "1.5rem"
-  page: "2rem"
-  section: "4rem"
-  masthead: "5rem"
+  axis: '0.5rem'
+  gutter: '1.5rem'
+  rail: '2rem'
+  section: '9rem'
 components:
-  year-header:
-    backgroundColor: "{colors.gallery-white}"
-    textColor: "{colors.pencil}"
-    typography: "{typography.label}"
-    padding: "1rem 0 0.75rem"
-  thumb-image:
-    backgroundColor: "{colors.unprimed}"
-    rounded: "{rounded.none}"
-  meta-link:
-    textColor: "{colors.ink}"
-  icon-button:
-    textColor: "{colors.pencil}"
-  icon-button-hover:
-    textColor: "{colors.ink}"
+  masthead:
+    backgroundColor: '{colors.tube-black}'
+    textColor: '{colors.gallery-white}'
+  placard:
+    backgroundColor: '{colors.ink-black}'
+    textColor: '{colors.gallery-white}'
+    typography: '{typography.label}'
+    padding: '0.25rem 0.5rem'
+  button:
+    backgroundColor: '{colors.gallery-white}'
+    textColor: '{colors.ink-black}'
+    typography: '{typography.label}'
+    rounded: '{rounded.none}'
+    padding: '0.5rem 1rem'
+  button-hover:
+    backgroundColor: '{colors.ink-black}'
+    textColor: '{colors.gallery-white}'
 ---
 
-# Design System: Sketchbook (ssam)
+# Design System: Sketchbook Companion
+
+The Companion (`npm run companion`) is the one local app over the work. This file says how it looks and why. The values live in `archive-app/src/system/tokens.css`, the parts in `primitives.tsx` and `primitives.css` beside it, and every part is on show at `/styleguide`. If this file and the code disagree, the code is right: fix this file.
+
+The look comes from the colophon of Varun's own site, varun.ca. Where the two differ, the site's code wins, except for the differences noted below.
 
 ## 1. Overview
 
-**Creative North Star: "The Flat File"**
+**Creative North Star: "The Specimen Drawer"**
 
-The artist's flat-file drawer: prints stored systematically, labeled in pencil, retrieved by date. This is a working archive, not an exhibition — chronology over curation, completeness over spectacle. The chrome exists to hold the work flat and findable, then get out of the way. Every visible decision (white ground, hairline dividers, pencil-gray labels, square prints on a uniform grid) comes from that drawer, not from web-portfolio convention.
+A drawer of numbered specimens: each work in a ruled frame, with a catalogue number and a printed label. Black ink on white paper, one line weight, everything lined up on one edge. The chrome is plain and firm so that it never has to be soft: it holds its place by being exact, not by fading into grey.
 
-The system is deliberately voiceless where the work is loud. The interface owns no hue, no shadow, no display typeface — the sketches (370+ and growing) supply all the color and all the personality on any page. Density is generous but systematic: one grid rule (`repeat(auto-fill, minmax(280px, 1fr))`, 4rem gutters) applied uniformly, the same anti-compositional stance the sketches themselves take. It explicitly rejects the generative-art genre look (dark neon, glitch, terminal chrome), the template portfolio (heroes, badges, eyebrow labels), social-feed dynamics (masonry, infinite scroll), and art-world solemnity (splash screens, ubiquitous fade-ins).
+**Key characteristics:**
 
-**Key Characteristics:**
-- Achromatic chrome; all color is borrowed from the artwork
-- One systematic grid, square 1:1 prints, uniform 4rem gutters
-- System font stack — no typographic voice competing with the work
-- Hairlines (1px, 8% black) as the only structural line
-- Metadata set in pencil-gray with tabular numerals
-- Refined and restrained interaction: quiet at rest, legible on touch
+- Three inks: black, white, and the near-black of the masthead band. No grey.
+- Solid 1px hairlines. No shadows, gradients or rounded corners.
+- Three typefaces, each with one job, at one weight.
+- Hover and focus invert to white on black, at once.
+- Every sketch has a plate number and every series a catalogue number.
+- All colour and motion comes from the work.
 
 ## 2. Colors
 
-Five achromatic values, named for studio materials; the palette's entire job is to disappear behind the sketches.
-
-### Primary
-- **Ink** (#111111): All reading text — the masthead, sketch names, links. The color of anything that must be read, and the hover destination for every interactive element.
-
-### Neutral
-- **Gallery White** (#ffffff): The ground. Body background, sticky year-header backing. Pure white, never tinted — any warmth would argue with the sketches.
-- **Pencil** (#767676): Metadata only — dates, sketch counts, year markers, resting icon states. The label written lightly in the drawer's corner. Never used for body prose.
-- **Hairline** (rgba(0,0,0,0.08) / #00000014): The 1px structural line — year-header underline, resting link underlines. The only divider the system owns.
-- **Unprimed** (#f4f4f3): Image placeholder ground while thumbnails load, and inline-code background. The unpainted canvas beneath a print.
+- **Ink Black** (#000000): all text, all rules, every fill.
+- **Gallery White** (#FFFFFF): the ground of every place. Never tinted.
+- **Tube Black** (#030712): the masthead band, and the current place's fill in navigation on paper. On the band the inks swap, and rules are white at 20%.
 
 ### Named Rules
-**The Borrowed Color Rule.** The interface owns no hue. Every drop of color on any page arrives inside a sketch thumbnail. Introducing a chromatic accent into the chrome — even one — is prohibited.
 
-**The Pencil Rule.** Pencil (#767676) is a metadata voice, not a text color. Dates, counts, year markers, resting icons: yes. Sentences someone must read: never — those are Ink.
+**The Borrowed Color Rule.** The interface owns no hue. Every drop of colour on a page arrives inside a sketch or a render.
+
+**The No Grey Rule.** Nothing is dimmed to show that it matters less. Rank is size and placement. An unavailable control is struck through. A placeholder is set in full ink.
+
+**The Pair Rule.** Colour a component with `--sys-fg`, `--sys-bg` and `--sys-hairline`, never with a hex value. A surface (`sys-on-paper`, `sys-on-tube`) sets the pair, and inverting swaps it, so whatever is nested inside flips too.
 
 ## 3. Typography
 
-**Display Font:** System stack (-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif)
-**Body Font:** Same system stack
-**Label Font:** Same, with `font-variant-numeric: tabular-nums`
+Three voices, served from `archive-app/src/system/fonts/` so the app makes no request for type:
 
-**Character:** One family, native to the machine, chosen precisely because it has no voice of its own. Hierarchy is carried entirely by size, weight (400/500/600), and the Ink/Pencil color split — never by a second typeface.
+- **Recursive** speaks: titles, prose, rows, commands. Proportions are half-mono (`MONO 0.5`) for prose and fully mono (`MONO 1`) for code.
+- **Departure Mono** labels: placards, buttons, navigation, captions, table headers, counts and catalogue numbers.
+- **MEK Sans** announces: the wordmark, and the one large numeral that heads a place.
 
 ### Hierarchy
-- **Display** (600, fluid clamp(2rem, 1.55rem + 1.6vw, 3rem), -0.02em): The masthead "Sketchbook" only. One per page.
-- **Set heading** (600, 1.5rem, -0.015em): Atlas only — the name of the current set. One per view.
-- **Title** (500, 0.9375rem, -0.005em): Sketch names in captions. Single line, ellipsized — the drawer label, not a headline.
-- **Body** (400, 15px, 1.5): Prose and the empty state. Always Ink.
-- **Label** (500, 0.8125rem, +0.04em, tabular-nums): Sticky year markers. Related metadata voices: `.meta` byline at 0.875rem, `.date` at 0.75rem — all Pencil, all tabular.
+
+| Step     | Face           | Size / line     | Used for                              |
+| -------- | -------------- | --------------- | ------------------------------------- |
+| Numeral  | MEK Sans       | 4.5–10rem / 0.9 | the count that heads a place          |
+| Identity | MEK Sans       | 30 / 45px       | the wordmark                          |
+| Title    | Recursive      | 28 / 38px       | the name of what is on screen         |
+| Subtitle | Recursive      | 22 / 32px       | a heading inside it                   |
+| Lead     | Recursive      | 18 / 28px       | a section's opening sentence          |
+| Text     | Recursive      | 16 / 26px       | prose; rows are 16 / 24px             |
+| Label    | Departure Mono | 14 / 20px       | placards, buttons, navigation, counts |
+| Code     | Departure Mono | 12 / 16px       | plate and catalogue numbers           |
+
+Use the `--sys-type-*` tokens, which are whole `font` values.
 
 ### Named Rules
-**The Tabular Rule.** Every numeral in the interface — dates, years, counts — is set `tabular-nums`. Numbers in an archive are data; they align in columns.
 
-## 4. Elevation
+**The One Weight Rule.** Everything is weight 400. The shipped Recursive has no bold or italic, and none is faked.
 
-Flat, absolutely. There is not a single `box-shadow` in the system and none may be added. Depth is conveyed two ways only: the 1px Hairline where structure needs a line, and the sticky section header, whose translucent white backing (rgba(255,255,255,0.88) with `backdrop-filter: saturate(180%) blur(8px)`, solid-white fallback where unsupported) is the system's one act of layering — prints pass visibly beneath the drawer label. Prints in a flat file don't cast shadows.
+**The Label Rule.** Placards, buttons, table headers and field names are upper case and tracked 0.1em. Navigation and captions are upper case and not tracked. Prose and sketch names in rows keep their own case.
 
-### Named Rules
-**The Hairline Rule.** If a boundary needs marking, it gets a 1px hairline (rgba(0,0,0,0.08)). Not a shadow, not a background shift, not a thicker border.
+**The Catalogue Rule.** A sketch is `P0446` and a series is `S012`, always in Departure Mono, so numbers line up in columns. They are counted by first commit date and can shift, so show them but never store them.
+
+## 4. Elevation and layout
+
+Flat. Nothing casts a shadow, and nothing is blurred or see-through. A dialog lies over the page with its own border and no scrim, so the page behind keeps its black and white.
+
+**The Grid Edge Rule.** Boxes (frames, placards, lists, tables) sit on the page's grid edge. Bare text sits one axis (0.5rem) in, which lines it up with the text inside the boxes.
+
+**The Hairline Rule.** A boundary is one solid 1px line. Neighbours share a line rather than each drawing one.
+
+**The Rail Rule.** A section opens with a rail: its placard, with the hairline running on to the right edge.
+
+These are desktop screens. They must hold at 1440 and 900px wide. Works puts its drawer over the set below 1240px.
 
 ## 5. Components
 
-Refined and restrained: visible but polite, readable at rest, subtle emphasis on interaction. Hover states shift along existing axes (opacity, Pencil→Ink) — nothing moves, grows, or glows.
+Import from `archive-app/src/system/index.ts` and put `className="sys"` on the root of the screen. If a part is missing, add it to the system and the style guide, not to one place.
 
-### Thumb Card (signature component)
-- **Structure:** Square thumbnail link above a caption block; no box, no border, no card surface — the print IS the card.
-- **Image:** 1:1 aspect, `object-fit: cover`, Unprimed (#f4f4f3) ground while loading, `loading="lazy"`, corners square (0px).
-- **Hover:** Whole image eases to 65% opacity (0.2s ease) — lifting the print slightly off the stack.
-- **Caption:** 0.75rem above; name (Title style, ellipsized) with icon actions right-aligned on the same row, date (0.75rem Pencil, tabular) beneath.
+- **Masthead, Nav:** the Tube Black band: wordmark, places, live counts (new renders, queued days), search and `?`. The app draws it. A place does not.
+- **Placard, Rail:** a filled black label, alone or opening a section.
+- **Frame:** one work in a window: a 17px title bar with a double rule and two boxes, the work fitted and never cropped, an optional footer.
+- **ContactSheet, Specimen:** many works in shared frames, each with a caption of code and title.
+- **List, Row:** ruled rows with an optional code cell on the left and a count or action on the right.
+- **Table:** a full grid of hairlines. A row with a link is one target and inverts whole.
+- **CountBar:** label, outlined bar, count. The filled part is the share that belongs to the current pick.
+- **Button, ToggleGroup, Field, Setting, TextInput:** ruled boxes. The name of a field fills while you type in it.
+- **Panel, Dialog:** a titled window of settings, in the page or over it.
+- **Numeral, PlateNumber, KeyHint, Code, EmptyState:** the large count, a catalogue number, keys, a command to copy, and what a place says when it has nothing to show.
+- **LinkThrough, Wipe:** the way through to more (`See all from the first →`).
 
-### Section Header (year / series)
-- **Style:** Sticky at top (z-index via `--z-sticky`), Label typography in Pencil, translucent white backing (rgba(255,255,255,0.88) + backdrop blur, solid fallback), Hairline underline.
-- **Contents:** The section label left (`2026`, or `nalee · 23`); quiet cross-navigation right — year-jump links plus a `top` link on the year view, an `index` link on the series view. Links are Pencil with hairline underlines, Ink on hover.
-- **Role:** The drawer divider — it indexes, it never announces.
+### States
 
-### Masthead
-- **Structure:** The Section Header grammar at full scale — Display title left, Pencil metadata right (`By Varun Vachhar · 372 sketches · Updated Jul 2, 2026`), sharing one baseline, closed by a full-width Hairline. Beneath it a toolbar row: View Toggle left, Filter Input pinned right.
-- **Responsive:** Below 640px the metadata drops its separators and stacks as a three-line colophon; the filter input stretches full width.
-- **Role:** The drawer front — it names the archive once, in the same rule the drawer dividers follow, then hands the page to the prints.
+- **Hover and keyboard focus** swap ink and ground at once, with no ring and no fade.
+- **Current** in navigation and option groups holds the fill. Keyboard focus there adds an underline, so "chosen" and "here" stay distinct.
+- **Current** in rows and count bars is a 6px filled square, because those invert whole under the pointer.
+- **A focused work** has its frame or mat filled. The picture itself is never tinted, faded or inverted.
+- In Windows high contrast, where fills are dropped, focus gets an outline.
 
-### View Toggle
-- **Style:** `By year · By series` in the masthead toolbar; current view is plain Ink (weight 500, `aria-current`), the other an Ink hairline-underline link. A drawer label, not a tab bar.
+### Motion
 
-### Series Index
-- **Style:** A wrapping inline list at the top of the series view — alphabetical series names (Ink hairline-underline links) each followed by a Pencil tabular count. Reads like a book's index page; `one-offs` closes the list.
+Two things move: a link-through label fills from the left, and a count bar changes width, both over 350ms with `cubic-bezier(0.25, 1, 0.5, 1)` (`--sys-motion`). The mat closing round a focused specimen uses the same timing. `prefers-reduced-motion` turns all of it off.
 
-### Filter Input (the only client JavaScript)
-- **Style:** Bare text input — Ink text on transparent, single Hairline bottom border that turns Ink on focus, placeholder in Pencil (#767676, ≥4.5:1). Result count (`64 of 372`) in Pencil tabular beside it — hidden while empty, and placed on the input's open side on desktop so the field never shifts under the caret. The native search-cancel ✕ is suppressed (it is the one hue the platform injects); Escape clears, `/` focuses.
-- **Contract:** Mounted by `filter.js` into a hidden placeholder — without JavaScript it never appears and every navigation path still works. The same file quietly marks cards whose thumbnail fails to load (`image unavailable` in Pencil on the Unprimed ground).
+### Where it differs from varun.ca on purpose
 
-### Links (meta / prose)
-- **Style:** Ink text, underlined; the underline sits at Hairline strength, offset 3px.
-- **Hover:** Underline darkens to Ink. The text itself never changes color.
+- Command chips move to the next line whole, because a break inside `--dry-run` misreads.
+- Works in a contact sheet are fitted, not cropped to a square.
+- Focused navigation adds the underline; on the site, focus and current look the same.
 
-### Icon Buttons
-- **Style:** 14px stroke icons (inline SVG, 2px stroke, round caps), Pencil at rest.
-- **Hover:** Color eases to Ink (0.15s). No background, no circle, no tooltip chrome; `aria-label` carries the name.
+## 6. Other surfaces
 
-### Empty State
-- **Style:** One Pencil sentence with the fix inline as code (Unprimed background, 3px radius — the system's only rounded corner). No illustration, no sad icon.
+- **Sketch chrome (`src/ui`)** keeps the older "Flat File" look: near-black ink, pencil grey, the system font, set in the `theme` of `src/ui/types.ts`. It is drawn on a canvas over the art, and the rules above do not apply to it.
+- **Terminal desktop (`src/tui`)** takes its theme from a sketch's own palette.
+- **`gallery.html`** runs dark (#111 page, black cells, 12px gaps) because live sketches are shown against black. It is a utility and borrows nothing else.
 
-### Dev Gallery Cell (secondary surface — product register)
-- **Style:** `gallery.html` runs dark (#111 page, #000 cells, #eee text) because live sketches render against black in a screen context. Square iframe cells, 12px gutters, bottom overlay label (11px, 65% black scrim). Utilitarian by design; it borrows nothing from the archive system except restraint.
-
-### Atlas (secondary surface — local tool, card catalogue)
-`npm run atlas` (`archive-app/src/atlas/`, port 5182, never deployed). The Flat File system turned into a working catalogue: same five values, same system stack, same hairlines, but laid out for looking things up rather than for presentation. Desktop only.
-- **Structure:** Three fixed columns under a 52px bar, each scrolling on its own, nothing to pan or zoom. The **ledger** (300px, left) is the overview. The **set** (centre) is whatever the ledger has picked. The **drawer** (380px, right) is one sketch, and it exists only while a sketch is selected. Below 1180px the drawer floats over the set and the set reserves its width. Columns are divided by Hairlines only.
-- **Ledger rows:** Ink label (0.8125rem; names wrap and never truncate), a 3px Ink count bar at 20% opacity in a 3rem track, and a Pencil tabular count. The active row is weight 600 with its bar at 90%. When a pick is active, every other list inks the pick's share over its faint bar (10%) and prefixes the count (`4 / 53`). That cross-tab is the ledger's job. Threads and Insights fold behind a chevron row (remembered in `localStorage`) and open when one of their rows is picked. Insight rows are two-line clamped titles, with the kind trailing in Pencil after a non-breaking `·`, never above the title.
-- **Made histogram:** One 1px-gapped Ink column per month from the first sketch to the last, gaps included, 3.5rem tall, with January year labels beneath in Pencil. With a pick active, the corpus drops to 12% and the pick's months stand in Ink over it. Each column is a button that picks that month.
-- **Set:** A heading (600, 1.5rem, -0.015em, balanced; the Atlas's one step between Title and Display), then a Pencil meta line that leads with the pick's kind (`cluster · 41 sketches · 9 series`, never as an eyebrow above the heading), the pick's prose in Ink at a 68ch measure, and a toolbar. The toolbar's segmented controls (Group by · Sheet/Plates) are plain text buttons: Pencil at rest, Ink weight 500 with a 1px Ink underline when pressed.
-- **Groups:** Section Header grammar (sticky, translucent white backing, Hairline underline, Label type, Pencil count). Sheet thumbs are a fixed 72px square at a 6px gap. Plates are `minmax(10.5rem, 1fr)` with a 0.75rem caption, and threads and insights number their plates in order. A group of five or fewer (two in Plates) shrinks to its own width and sits beside its neighbours, so a sparse grouping stays a sheet, not a ladder. Selected is a 2px Ink outline offset 2px; hover is the Thumb Card's 65% opacity.
-- **Drawer:** Title-style name, Pencil date, the image at its own aspect on Unprimed, Ink description, then tag chips. Chips are 0.75rem text in a 1px Hairline box with square corners, the border going Ink on hover, and each chip picks its tag. Below the chips, a Pencil/Ink facts list, the run command and file path as Unprimed 3px-radius copy rows, related sketches from other series as a 3-column thumb grid captioned with name plus one shared tag, then the sketch's thread and colour-system neighbours as 5-up thumb rows.
-- **Motion:** The Atlas's one authored moment: when a pick replaces the set, the groups ease in from 25% opacity over 0.32s (`cubic-bezier(0.16, 1, 0.3, 1)`). It is the only motion beyond the sanctioned hover transitions, and `prefers-reduced-motion` removes all of it.
-- **State:** The whole view (pick, grouping, size, selection, search) lives in the URL hash. A new pick pushes history; selection and search replace it. Keyboard-first, with `?` listing the shortcuts in a Hairline dialog over a flat 85% white scrim (no blur).
-
-## 6. Do's and Don'ts
+## 7. Do's and Don'ts
 
 ### Do:
-- **Do** edit `archive-app/src/` (the React SSG workspace: `style.css`, `components.tsx`, `pages.tsx`, `islands/filter.ts`), then run `npm run archive:site`. Everything under `archive-app/dist/` is generated output (gitignored) — direct edits will be overwritten. The data is `archive-app/archive.json`.
-- **Do** keep every numeral tabular (The Tabular Rule) and every metadata voice in Pencil (The Pencil Rule).
-- **Do** keep thumbnails square (1:1, `object-fit: cover`, 400×400 Cloudinary transform) and corners at 0px everywhere except inline code (3px).
-- **Do** hold hover states to the two sanctioned moves: image opacity → 0.65, icon/underline Pencil → Ink.
-- **Do** keep the grid rule uniform: `repeat(auto-fill, minmax(280px, 1fr))` with 4rem gutters, applied identically to every year section.
-- **Do** edit the Atlas in `archive-app/src/atlas/` (`app.tsx` renders, `model.ts` holds picks, grouping and URL state as pure functions, `atlas.css` the tokens). Its data is `archive-app/atlas.json`, rebuilt by `scripts/atlas/assemble.ts`. The Atlas's sheet keeps its own fixed 72px thumb; the archive grid rule above does not apply to it.
+
+- **Do** use the tokens and primitives, and look at `/styleguide` first.
+- **Do** say what is there and what to run. Commands are shown to copy, never run from a button.
+- **Do** keep every control reachable by keyboard and list a place's keys in the shared `?` sheet.
+- **Do** check a change at 1440 and 900px wide, with the keyboard as well as the pointer.
 
 ### Don't:
-- **Don't** introduce any hue into the chrome — no accent color, ever (The Borrowed Color Rule). PRODUCT.md: "Color belongs to the work."
-- **Don't** reach for **creative-coder maximalism** — dark neon backgrounds, glitch/CRT/terminal aesthetics, cursor trails. The archive stays Gallery White.
-- **Don't** build **template-portfolio** grammar — hero sections, card surfaces with borders and shadows, badges, eyebrow labels. The thumb card has no box; keep it that way.
-- **Don't** add **social-feed dynamics** — masonry layouts, infinite scroll, view counts, engagement chrome. Year sections with a uniform grid, nothing else.
-- **Don't** indulge **art-world pretension** — splash screens, slow fade-ins on everything, scroll-jacking. Content is visible immediately; motion stays at the two hover transitions.
-- **Don't** add box-shadows, gradients, or glassmorphism. If a boundary needs marking, it's a 1px hairline (The Hairline Rule).
-- **Don't** set body prose in Pencil (#767676) — prose is Ink. (Pencil itself sits at ≈4.5:1, but it is a label voice, not a reading voice.)
-- **Don't** add a second typeface or a webfont. The system stack's silence is the choice.
+
+- **Don't** add a hue, a grey or an opacity to the chrome.
+- **Don't** add shadows, gradients, blur or rounded corners.
+- **Don't** add a fourth typeface, a second weight, or fake bold.
+- **Don't** crop, fade or filter a sketch to show a state.
+- **Don't** reach for **creative-coder maximalism**: dark neon, glitch or CRT effects, cursor trails. The pixel faces are labels, not a retro theme.
+- **Don't** build **template-portfolio** grammar: heroes, badges, floating cards.
+- **Don't** add **social-feed dynamics**: masonry, view counts, engagement chrome.
+- **Don't** indulge **art-world pretension**: splash screens, fade-ins, scroll-jacking.
