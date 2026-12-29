@@ -53,3 +53,13 @@
   font-size: 2rem;
   line-height: 1.25;
 }
+.sys-guide-narrow {
+  max-width: 34.5rem;
+}
+.sys-guide-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 3rem;
+  padding: 1.5rem var(--sys-axis);
+}

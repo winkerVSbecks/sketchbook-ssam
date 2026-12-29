@@ -83,6 +83,10 @@
 /* Windows high contrast drops backgrounds, and the inversion with them. */
 @media (forced-colors: active) {
   .sys-invert:focus-visible,
+  .sys-specimen:focus-visible,
+  .sys-link-through:focus-visible,
+  .sys-field:has(input:focus-visible),
+  .sys-setting:has(input:focus-visible),
   .sys-table tr:has(:focus-visible) {
     outline: 2px solid Highlight;
   }
@@ -299,6 +303,96 @@ button.sys-row {
   flex: none;
 }
 
+/* ---------- contact sheet ---------- */
+
+/* The outline is the sheet's left edge and closes a short last row. */
+.sys-sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--sys-sheet-min, 14rem)), 1fr));
+  row-gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  outline: var(--sys-hairline);
+  outline-offset: -1px;
+}
+.sys-sheet > li {
+  min-width: 0;
+  border: var(--sys-hairline);
+  border-left: 0;
+}
+.sys-specimen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  color: var(--sys-fg);
+  background: none;
+  border: 0;
+  text-align: left;
+  text-decoration: none;
+  outline: none;
+}
+button.sys-specimen {
+  cursor: pointer;
+}
+.sys-specimen-mat {
+  display: block;
+  padding: var(--sys-axis);
+  overflow: clip;
+}
+.sys-specimen-mat:has(> .sys-wipe) {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+.sys-specimen-mat > :is(img, video, canvas) {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  clip-path: inset(0);
+  transition: clip-path var(--sys-motion);
+}
+.sys-specimen-caption {
+  display: flex;
+  margin-top: auto;
+  padding: 0 var(--sys-axis);
+  border-top: 1px solid var(--sys-rule);
+  font: var(--sys-type-caption);
+  text-transform: uppercase;
+  -webkit-font-smoothing: antialiased;
+}
+.sys-specimen-code {
+  flex: none;
+  min-width: 2rem;
+  padding: 4px var(--sys-axis) 4px 0;
+  border-right: var(--sys-hairline);
+  font-size: 0.75rem;
+}
+.sys-specimen-code .sys-plate-number {
+  font: inherit;
+}
+.sys-specimen-title {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0 4px var(--sys-axis);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+:is(a, button).sys-specimen:is(:hover, :focus-visible) > .sys-specimen-caption {
+  --sys-hairline: 1px solid currentColor;
+  color: var(--sys-bg);
+  background: var(--sys-fg);
+}
+.sys-specimen:focus-visible > .sys-specimen-mat:not(:has(> .sys-wipe)) {
+  background: var(--sys-fg);
+}
+.sys-specimen:focus-visible > .sys-specimen-mat > :is(img, video, canvas) {
+  clip-path: inset(8px 8px 0);
+}
+
 /* ---------- table ---------- */
 
 .sys-table {
@@ -453,6 +547,158 @@ button.sys-count-bar {
 .sys-link:is(:hover, :focus-visible) > .sys-code {
   outline: 1px solid var(--sys-bg);
   outline-offset: -1px;
+}
+
+.sys-link-through {
+  color: inherit;
+  text-decoration: none;
+  outline: none;
+}
+.sys-wipe {
+  position: relative;
+  display: inline-block;
+  font: var(--sys-type-label);
+  letter-spacing: var(--sys-tracking);
+  text-transform: uppercase;
+  -webkit-font-smoothing: antialiased;
+}
+.sys-wipe > span {
+  display: block;
+  padding: 4px var(--sys-axis);
+}
+.sys-wipe > span + span {
+  position: absolute;
+  inset: 0;
+  color: var(--sys-bg);
+  background: var(--sys-fg);
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--sys-motion);
+}
+:is(a, button):is(:hover, :focus-visible) .sys-wipe > span + span {
+  clip-path: inset(0);
+}
+
+/* ---------- fields and settings ---------- */
+
+.sys-field-name {
+  display: flex;
+  align-items: center;
+  padding: var(--sys-axis);
+  border-right: var(--sys-hairline);
+  font: var(--sys-type-label);
+  letter-spacing: var(--sys-tracking);
+  text-transform: uppercase;
+  -webkit-font-smoothing: antialiased;
+}
+.sys-input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--sys-axis);
+  color: var(--sys-fg);
+  caret-color: currentColor;
+  background: var(--sys-bg);
+  border: 0;
+  border-radius: 0;
+  font: var(--sys-type-row);
+}
+.sys-input::placeholder {
+  color: inherit;
+  opacity: 1;
+}
+/* Inside a named row the name shows the focus, so the input needs no ring. */
+:is(.sys-field, .sys-setting:has(> label)) .sys-input {
+  outline: none;
+}
+:is(.sys-field, .sys-setting):has(.sys-input:focus-visible) > .sys-field-name {
+  color: var(--sys-bg);
+  background: var(--sys-fg);
+}
+.sys-field {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  border: var(--sys-hairline);
+}
+.sys-field > .sys-button {
+  padding-inline: var(--sys-axis);
+  border-width: 0 0 0 1px;
+}
+
+/* ---------- panel, dialog ---------- */
+
+.sys-panel {
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: var(--sys-hairline);
+}
+.sys-panel .sys-frame-title {
+  margin: 0;
+  font: inherit;
+}
+/* Rows share these columns, so every name and control lines up. */
+.sys-panel-body {
+  display: grid;
+  grid-template-columns: minmax(2.5rem, auto) minmax(6rem, auto) minmax(0, 1fr);
+}
+.sys-panel-body > * {
+  grid-column: 1 / -1;
+}
+.sys-panel-body > * + * {
+  border-top: var(--sys-hairline);
+}
+.sys-panel-body > p {
+  margin: 0;
+  padding: 0.75rem var(--sys-axis);
+  text-wrap: pretty;
+}
+.sys-panel-body > p + p {
+  padding-top: 0;
+  border-top: 0;
+}
+.sys-setting {
+  display: grid;
+  grid-template-columns: subgrid;
+}
+.sys-setting-code {
+  display: grid;
+  place-items: center;
+  padding: 0 var(--sys-axis);
+  border-right: var(--sys-hairline);
+  font: var(--sys-type-code);
+  -webkit-font-smoothing: antialiased;
+}
+.sys-setting > .sys-field-name:first-child {
+  grid-column: span 2;
+}
+.sys-setting-control {
+  min-width: 0;
+}
+.sys-setting .sys-toggle {
+  display: grid;
+  border: 0;
+}
+.sys-setting .sys-input {
+  line-height: 1.25rem;
+}
+.sys-panel-actions {
+  display: flex;
+  justify-content: flex-end;
+  border-top: var(--sys-hairline);
+}
+.sys-panel-actions > .sys-button {
+  border-width: 0 0 0 1px;
+}
+.sys-dialog {
+  width: min(34.5rem, calc(100% - 2 * var(--sys-gutter)));
+  max-height: calc(100% - 2 * var(--sys-gutter));
+  padding: 0;
+  color: var(--sys-fg);
+  background: var(--sys-bg);
+  border: 0;
+}
+/* No scrim: the page behind keeps its black and white. */
+.sys-dialog::backdrop {
+  background: none;
 }
 
 .sys-keys {

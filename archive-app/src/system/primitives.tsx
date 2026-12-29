@@ -1,4 +1,11 @@
-import type { ButtonHTMLAttributes, AnchorHTMLAttributes, MouseEvent, ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
+import type {
+  AnchorHTMLAttributes,
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  MouseEvent,
+  ReactNode,
+} from 'react';
 import { catalogueNumber, formatCount } from './format.ts';
 
 const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
@@ -210,6 +217,55 @@ export function Row({ code, meta, children, current, href, onNavigate, onClick }
   );
 }
 
+// ---------- contact sheet ----------
+
+/** Specimens in shared frames. Set `--sys-sheet-min` for the narrowest column. */
+export function ContactSheet({ label, children }: { label?: string; children: ReactNode }) {
+  return (
+    <ul className="sys-sheet" role="list" aria-label={label}>
+      {children}
+    </ul>
+  );
+}
+
+export type SpecimenProps = {
+  code?: ReactNode;
+  title: ReactNode;
+  /** One image, video or canvas; or a `Wipe` for the cell that leads to more. */
+  children: ReactNode;
+  href?: string;
+  onNavigate?: Navigate;
+  onClick?: () => void;
+};
+
+/** Hover fills the caption. Keyboard focus fills the mat round the work too. */
+export function Specimen({ code, title, children, href, onNavigate, onClick }: SpecimenProps) {
+  const body = (
+    <>
+      <span className="sys-specimen-mat">{children}</span>
+      <span className="sys-specimen-caption">
+        {code !== undefined && <span className="sys-specimen-code">{code}</span>}
+        <span className="sys-specimen-title">{title}</span>
+      </span>
+    </>
+  );
+  return (
+    <li>
+      {href !== undefined ? (
+        <a className="sys-specimen" href={href} onClick={followWith(href, onNavigate)}>
+          {body}
+        </a>
+      ) : onClick ? (
+        <button type="button" className="sys-specimen" onClick={onClick}>
+          {body}
+        </button>
+      ) : (
+        <div className="sys-specimen">{body}</div>
+      )}
+    </li>
+  );
+}
+
 // ---------- table ----------
 
 export type Column<T> = {
@@ -372,6 +428,132 @@ export function TextLink({ className, href, onNavigate, ...rest }: TextLinkProps
       onClick={followWith(href, onNavigate)}
       {...rest}
     />
+  );
+}
+
+/** A label that fills from the left when the link or button around it is hovered. */
+export function Wipe({ children }: { children: ReactNode }) {
+  return (
+    <span className="sys-wipe">
+      <span>{children}</span>
+      <span aria-hidden="true">{children}</span>
+    </span>
+  );
+}
+
+/** The way through to more (`See the proofs →`). The one link that moves. */
+export function LinkThrough({ className, href, onNavigate, children, ...rest }: TextLinkProps) {
+  return (
+    <a
+      className={cx('sys-link-through', className)}
+      href={href}
+      onClick={followWith(href, onNavigate)}
+      {...rest}
+    >
+      <Wipe>{children}</Wipe>
+    </a>
+  );
+}
+
+/** A borderless input for a `Setting`; use `Field` for one that stands alone. */
+export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  return <input type="text" className={cx('sys-input', className)} {...rest} />;
+}
+
+export type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
+  label: string;
+  /** Usually a submit `Button`, set flush at the end of the row. */
+  action?: ReactNode;
+};
+
+/** One ruled row: name, input, action. The name fills while you type. */
+export function Field({ label, action, id, ...rest }: FieldProps) {
+  const ownId = useId();
+  return (
+    <div className="sys-field">
+      <label className="sys-field-name" htmlFor={id ?? ownId}>
+        {label}
+      </label>
+      <TextInput id={id ?? ownId} {...rest} />
+      {action}
+    </div>
+  );
+}
+
+export type SettingProps = {
+  code?: ReactNode;
+  label: string;
+  /** The id of the input inside, when there is one to name. */
+  htmlFor?: string;
+  children: ReactNode;
+};
+
+/** A row of a `Panel`: code, name, then a `ToggleGroup` or `TextInput`. */
+export function Setting({ code, label, htmlFor, children }: SettingProps) {
+  const Name = htmlFor === undefined ? 'span' : 'label';
+  return (
+    <div className="sys-setting">
+      {code !== undefined && <span className="sys-setting-code">{code}</span>}
+      <Name className="sys-field-name" htmlFor={htmlFor}>
+        {label}
+      </Name>
+      <div className="sys-setting-control">{children}</div>
+    </div>
+  );
+}
+
+// ---------- panel, dialog ----------
+
+export type PanelProps = {
+  title: string;
+  /** Text (`<p>`) and `Setting` rows, ruled apart. */
+  children: ReactNode;
+  /** Buttons, set flush right in the last row. */
+  actions?: ReactNode;
+};
+
+/** A titled window of settings, in the page. */
+export function Panel({ title, children, actions }: PanelProps) {
+  const titleId = useId();
+  return (
+    <section className="sys-panel" aria-labelledby={titleId}>
+      <div className="sys-frame-bar">
+        <i className="sys-frame-box" />
+        <span className="sys-frame-rule" />
+        <h2 className="sys-frame-title" id={titleId}>
+          {title}
+        </h2>
+        <span className="sys-frame-rule" />
+        <i className="sys-frame-box" />
+      </div>
+      <div className="sys-panel-body">{children}</div>
+      {actions && <div className="sys-panel-actions">{actions}</div>}
+    </section>
+  );
+}
+
+/** A `Panel` over the page. Render it to open it; Escape asks to close it. */
+export function Dialog({ onClose, ...panel }: PanelProps & { onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  // A layout effect closes the dialog while it is still in the page, which is what
+  // lets the browser hand focus back to the control that opened it.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="sys-dialog"
+      aria-label={panel.title}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <Panel {...panel} />
+    </dialog>
   );
 }
 
