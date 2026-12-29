@@ -778,6 +778,14 @@ export function LightTable() {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // Enter on a focused link follows it.
     if (e.key === 'Enter' && e.target instanceof HTMLAnchorElement) return;
+    // Enter and Space press a focused button. Only one the Tab key reaches: a click also leaves
+    // focus on a sheet cell or a step area, where both keys keep their shortcut.
+    if (
+      (e.key === 'Enter' || e.key === ' ') &&
+      e.target instanceof HTMLButtonElement &&
+      e.target.tabIndex >= 0
+    )
+      return;
     if (helpOpen) {
       // The native dialog closes itself on Escape; `?` toggles too.
       if (e.key === '?') setHelpOpen(false);
