@@ -323,9 +323,16 @@ button.atlas-tile {
   height: 100%;
   object-fit: contain;
 }
-.atlas-hero:focus-visible {
-  outline: 2px solid var(--sys-ink);
-  outline-offset: -4px;
+/* If the image fails, its text stands here in the page's own ink. */
+.atlas-hero {
+  color: inherit;
+  text-decoration: none;
+  outline: none;
+}
+/* Focus is drawn on the paper round the frame, so no picture can hide it. */
+.atlas-drawer .sys-frame:has(.atlas-hero:focus-visible) {
+  outline: 3px solid var(--sys-ink);
+  outline-offset: 3px;
 }
 .atlas-actions {
   display: flex;
