@@ -3,7 +3,8 @@
  * posts. Read-only but for starring a keeper. Renders show as thumbnails; an original file loads
  * only when it is opened in the viewer.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { usePlaceKeys, type Shortcut } from '../app/keys.ts';
 import { useCopy } from '../atlas/drawer.tsx';
 import { runCommand, thumbUrl } from '../atlas/model.ts';
 import { useRunner, type Runner } from '../atlas/runner.ts';
@@ -323,12 +324,19 @@ function SeriesView({ series }: { series: SeriesSummary }) {
   );
 }
 
+/** All of them answer in the viewer: open a plate or render first. */
+const SHORTCUTS: Shortcut[] = [
+  [['→', 'j'], 'next plate or render, once one is open'],
+  [['←', 'k'], 'previous plate or render'],
+  [['s'], 'star the open render as keeper'],
+  [['space'], 'play / pause video'],
+  [['esc'], 'close the open plate or render'],
+];
+
 export function SeriesPage({ id }: { id: string }) {
+  usePlaceKeys(SHORTCUTS);
   const { loaded, retry } = useSeries(id);
   const name = id.replace(/^sketches\//, '');
-  useEffect(() => {
-    document.title = `${name} · Sketchbook`;
-  }, [name]);
   return (
     <main className="sys series">
       {loaded.state === 'ready' && <SeriesView series={loaded.series} />}
