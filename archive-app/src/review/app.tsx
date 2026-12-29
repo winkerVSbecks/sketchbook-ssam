@@ -28,7 +28,7 @@ import {
   Placard,
   TextLink,
 } from '../system/index.ts';
-import { usePlaceKeys, type Shortcut } from '../app/keys.ts';
+import { useJumpHere, usePlaceKeys, type Shortcut } from '../app/keys.ts';
 import { seriesHref } from '../app/router.ts';
 import type { AttributionFile, FileAttribution } from './attribution.ts';
 import {
@@ -535,13 +535,26 @@ export function LightTable() {
     [active],
   );
 
-  // Initial position: the URL hash if it names a real file, else the first
-  // export of the most recent dated day.
+  /** The first export of the first series, or undefined when nothing is labelled. */
+  const firstLabelled = (from: string[]): Item | undefined => {
+    if (!sketchOf) return undefined;
+    // Unlabelled always sorts last, so the first group is a series if any is.
+    const first = buildSketchTimeline(from, sketchOf, sort).days[0];
+    return first && first.key !== UNLABELLED ? first.items[0] : undefined;
+  };
+
+  // Initial position: the URL hash if it names a real file, else the first series when the
+  // address opens on the ledger, else the first export of the most recent dated day.
   useEffect(() => {
     if (!full || cursorName !== null || full.items.length === 0) return;
     const fromHash = decodeURIComponent(window.location.hash.slice(1));
     if (fromHash && full.items.some((i) => i.name === fromHash)) {
       setCursorName(fromHash);
+      return;
+    }
+    const labelled = mode === 'sketch' && names ? firstLabelled(names) : undefined;
+    if (labelled) {
+      setCursorName(labelled.name);
       return;
     }
     const latestDated = [...full.days].reverse().find((d) => d.key !== 'undated') ?? full.days[0];
@@ -669,11 +682,10 @@ export function LightTable() {
       setLedgerOpen(true);
       setSheetOpen(false);
       // R9: most exports are unlabelled, so entering from one would open the ledger on its last
-      // row. Start on the first series instead, whenever a labelled group exists (Unlabelled
-      // always sorts last, so the first group is labelled if any is).
+      // row. Start on the first series instead, whenever there is one.
       if (current && sketchOf && sketchNames && sketchOf(current.name) === null) {
-        const first = buildSketchTimeline(sketchNames, sketchOf, sort).days[0];
-        if (first && first.key !== UNLABELLED && first.items[0]) setCursorName(first.items[0].name);
+        const first = firstLabelled(sketchNames);
+        if (first) setCursorName(first.name);
       }
     } else {
       setMode('day');
@@ -762,7 +774,16 @@ export function LightTable() {
 
   // ---------- keyboard ----------
 
+  /** The sheet as it was before the last key, when that key was `g`. */
+  const beforeG = useRef<{ open: boolean; anchor: string | null } | null>(null);
+  useJumpHere(() => {
+    if (!beforeG.current) return;
+    setSheetOpen(beforeG.current.open);
+    sheetAnchor.current = beforeG.current.anchor;
+  });
+
   const onKey = (e: KeyboardEvent) => {
+    beforeG.current = null;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // Enter on a focused link follows it.
     if (e.key === 'Enter' && e.target instanceof HTMLAnchorElement) return;
@@ -867,6 +888,7 @@ export function LightTable() {
         break;
       case 'g':
         handled();
+        beforeG.current = { open: sheetOpen, anchor: sheetAnchor.current };
         toggleSheet(!sheetOpen);
         break;
       case 'Enter':

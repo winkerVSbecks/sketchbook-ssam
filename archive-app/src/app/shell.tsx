@@ -2,7 +2,7 @@
 import { Suspense, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { EmptyState } from '../system/index.ts';
 import { KeySheet } from './key-sheet.tsx';
-import { currentPlaceKeys, keyAction } from './keys.ts';
+import { currentPlaceKeys, jumpHere, keyAction } from './keys.ts';
 import { Masthead } from './masthead.tsx';
 import { useNavigation } from './navigation.ts';
 import { Palette } from './palette.tsx';
@@ -65,7 +65,8 @@ export function Shell() {
     e.stopImmediatePropagation();
     if (action.kind !== 'jump') setSheet(action.kind);
     // Already there: keep the place as it is.
-    else if (action.href !== window.location.pathname) navigate(action.href);
+    else if (action.href === window.location.pathname) jumpHere();
+    else navigate(action.href);
   };
   const onKeyRef = useRef(onKey);
   onKeyRef.current = onKey;

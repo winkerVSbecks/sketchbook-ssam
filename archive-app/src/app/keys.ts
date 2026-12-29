@@ -4,7 +4,7 @@
  * A place calls `usePlaceKeys(SHORTCUTS)` with a constant list. It does not handle `?` or draw a
  * sheet of its own: the app does both. A place that lists `/` keeps it for its own search.
  */
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 /** The keys of a row are alternatives, unless the row says they are pressed in order. */
 export type Shortcut = [keys: string[], action: string];
@@ -34,6 +34,26 @@ export const useCurrentPlaceKeys = (): readonly Shortcut[] =>
     listeners.add(changed);
     return () => listeners.delete(changed);
   }, currentPlaceKeys);
+
+// ---------- jumping to the place already on screen ----------
+
+const jumpHereListeners = new Set<() => void>();
+
+/** Tells the place that the `g` it has just acted on was the start of a jump to itself. */
+export function jumpHere(): void {
+  for (const undo of jumpHereListeners) undo();
+}
+
+/** For a place where `g` alone does something: takes that back when `g` turns out to be a jump. */
+export function useJumpHere(undo: () => void): void {
+  const latest = useRef(undo);
+  latest.current = undo;
+  useEffect(() => {
+    const listener = () => latest.current();
+    jumpHereListeners.add(listener);
+    return () => void jumpHereListeners.delete(listener);
+  }, []);
+}
 
 // ---------- which key does what ----------
 
