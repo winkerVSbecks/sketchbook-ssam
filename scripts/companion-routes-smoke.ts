@@ -5,7 +5,13 @@
  */
 import assert from 'node:assert/strict';
 
-import { matchRoute, redirectFor } from '../archive-app/src/app/router';
+import {
+  hrefOf,
+  inAppHref,
+  matchRoute,
+  redirectFor,
+  seriesHref,
+} from '../archive-app/src/app/router';
 
 assert.deepEqual(matchRoute('/'), { key: 'desk' });
 assert.deepEqual(matchRoute('/renders'), { key: 'renders' });
@@ -13,6 +19,7 @@ assert.deepEqual(matchRoute('/renders/'), { key: 'renders' });
 assert.deepEqual(matchRoute('/renders/pilot'), { key: 'pilot' });
 assert.deepEqual(matchRoute('/works'), { key: 'works' });
 assert.deepEqual(matchRoute('/posts'), { key: 'posts' });
+assert.deepEqual(matchRoute('/styleguide'), { key: 'styleguide' });
 assert.deepEqual(matchRoute('/series/nalee'), { key: 'series', id: 'nalee' });
 assert.deepEqual(matchRoute('/series/sketches/nalee'), { key: 'series', id: 'sketches/nalee' });
 assert.deepEqual(matchRoute('/series/a%20b'), { key: 'series', id: 'a b' });
@@ -43,5 +50,23 @@ for (const current of [
 ]) {
   assert.equal(redirect(current), null, current);
 }
+
+assert.equal(hrefOf('renders'), '/renders');
+assert.equal(hrefOf('series'), null);
+assert.deepEqual(matchRoute(seriesHref('a b/c#d')), { key: 'series', id: 'a b/c#d' });
+
+/** Which links the app follows itself, seen from Works. */
+const follow = (href: string, from = 'http://localhost/works#sel=a') =>
+  inAppHref(new URL(href, from), new URL(from));
+
+assert.equal(follow('/series/nalee'), '/series/nalee');
+assert.equal(follow('/renders#a.png'), '/renders#a.png');
+assert.equal(follow('/works'), '/works');
+assert.equal(follow('/pilot'), '/renders/pilot');
+// The browser's: a jump within the page, a file, another site, another scheme.
+assert.equal(follow('#q=dots'), null);
+assert.equal(follow('/output/a.png'), null);
+assert.equal(follow('https://github.com/works'), null);
+assert.equal(follow('vscode://file/works'), null);
 
 console.log('companion routes: ok');

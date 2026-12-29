@@ -1,42 +1,39 @@
+import { useLiveCounts } from '../desk/live-counts.ts';
+import { Button, Masthead as Band } from '../system/index.ts';
 import type { RouteKey } from './router.ts';
+import { NAV, PLACES } from './routes.tsx';
 
-type NavItem = { href: string; label: string; keys: RouteKey[] };
+export type MastheadProps = {
+  current: RouteKey | null;
+  onSearch: () => void;
+  onKeys: () => void;
+};
 
-/** Series has no index of its own, so it is reached from Works and Renders. */
-const NAV: NavItem[] = [
-  { href: '/', label: 'Desk', keys: ['desk'] },
-  { href: '/renders', label: 'Renders', keys: ['renders', 'pilot'] },
-  { href: '/works', label: 'Works', keys: ['works', 'series'] },
-  { href: '/posts', label: 'Posts', keys: ['posts'] },
-];
-
-/**
- * Plain links, so moving between places loads a fresh page: each place keeps
- * its own global stylesheet and reads its address once, on load.
- */
-export function Masthead({ current }: { current: RouteKey | null }) {
+/** The band every place shares. Its links are routed by the app, like any other link. */
+export function Masthead({ current, onSearch, onKeys }: MastheadProps) {
+  const counts = useLiveCounts();
   return (
-    <header
-      className="masthead"
-      // The places listen for keys on `window`; Enter on a link here is not theirs.
+    <div
+      className="masthead sys-on-tube"
+      // The places listen for keys on `window`; these two press what is focused here.
       onKeyDown={(e) => {
-        if (e.key === 'Enter') e.stopPropagation();
+        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
       }}
     >
-      <a className="masthead-mark" href="/">
-        Sketchbook Companion
-      </a>
-      <nav className="masthead-nav" aria-label="Places">
-        {NAV.map(({ href, label, keys }) => (
-          <a
-            key={href}
-            href={href}
-            aria-current={current && keys.includes(current) ? 'page' : undefined}
-          >
-            {label}
-          </a>
-        ))}
-      </nav>
-    </header>
+      <Band
+        wordmark="Sketchbook"
+        places={NAV}
+        current={(current && PLACES[current].within) ?? current ?? undefined}
+        counts={counts}
+      />
+      <div className="masthead-tools">
+        <Button title="Search everything (/ or ⌘K)" onClick={onSearch}>
+          Search
+        </Button>
+        <Button aria-label="Keys (?)" onClick={onKeys}>
+          ?
+        </Button>
+      </div>
+    </div>
   );
 }

@@ -2,7 +2,8 @@
  * Addresses of the companion: which place a path shows, and where the old
  * Light Table and Atlas addresses now live. Pure, so it can be tested in Node.
  */
-export type RouteKey = 'desk' | 'renders' | 'pilot' | 'works' | 'series' | 'posts';
+export type RouteKey =
+  'desk' | 'renders' | 'pilot' | 'works' | 'series' | 'posts' | 'styleguide';
 
 export type Route = {
   key: RouteKey;
@@ -18,7 +19,15 @@ const PATHS: Record<string, RouteKey> = {
   '/renders/pilot': 'pilot',
   '/works': 'works',
   '/posts': 'posts',
+  '/styleguide': 'styleguide',
 };
+
+/** Where a place lives; null for `series`, which needs an id. */
+export const hrefOf = (key: RouteKey): string | null =>
+  Object.keys(PATHS).find((path) => PATHS[path] === key) ?? null;
+
+export const seriesHref = (id: string): string =>
+  `/series/${id.split('/').map(encodeURIComponent).join('/')}`;
 
 const trimSlash = (pathname: string) => pathname.replace(/\/+$/, '') || '/';
 
@@ -52,4 +61,15 @@ export function redirectFor({ pathname, search, hash }: Address): string | null 
   if (ATLAS_HASH.test(hash)) return `/works${search}${hash}`;
   if (RENDER_HASH.test(hash)) return `/renders${search}${hash}`;
   return null;
+}
+
+/** The in-app address a link leads to, or null when the browser should follow it itself. */
+export function inAppHref(link: URL, current: URL): string | null {
+  if (link.origin !== current.origin) return null;
+  const { pathname, search, hash } = link;
+  const moved = redirectFor(link);
+  if (!moved && !matchRoute(pathname)) return null;
+  // A jump within the page is the browser's: it also tells the place its hash changed.
+  if (hash && pathname === current.pathname && search === current.search) return null;
+  return moved ?? `${pathname}${search}${hash}`;
 }
