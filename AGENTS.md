@@ -149,7 +149,7 @@ Follow them instead of reconstructing the steps:
 
 ### Galleries (`galleries.json`)
 
-A tracked file at the repo root holds named, ordered sets of sketches. Edit it at `/galleries`, with "Add to gallery" on a sketch, or by hand; Varun commits it.
+A tracked file at the repo root holds named, ordered sets of sketches. Edit it at `/galleries`, with "Add to gallery" in the Works drawer or on a Series page (which adds its latest sketch), or by hand; Varun commits it.
 
 ```json
 {
