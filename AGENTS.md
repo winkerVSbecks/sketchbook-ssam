@@ -9,6 +9,7 @@ Everything from there on is reference: what the tools are and where things live.
 - Run a sketch: `VITE_SKETCH="sketches/<sketch_path>" npm run dev`
 - Build: `npm run build`
 - Preview: `npm run preview`
+- Browse, review and plan the work: `npm run companion` (the [Companion](#companion-the-one-local-app), :5180)
 - Verify: `npm run test && npm run typecheck`
 - Format: `npm run format -- <files you changed>`
 
@@ -38,13 +39,17 @@ sweep: verified-but-uncommitted work is lost when a session is killed.
 
 ## Rendering has side effects outside the working tree
 
-`npm run archive`, `npm run cloud:render` and the archive site's play button
+`npm run archive`, `npm run cloud:render` and the Companion's Play buttons
 all spawn a **detached** Vite dev server on **:6173** (`scripts/vite-runner.ts`)
 and write `.cloud-render/vite.pid` (plus `vite.log`). That server outlives the
 command that started it.
 
 - **:5173 belongs to the human's `npm run dev`. Never start, stop, probe or
   kill anything on it.**
+- **:5180 is the Companion, and usually the human's too. :5190 and :5191 often
+  are as well.** Preview your own changes to it on :5193 or higher, as
+  [Companion](#companion-the-one-local-app) shows, and never signal a process
+  you did not start.
 - The runner only ever signals a process it recorded in
   `.cloud-render/vite.pid`. If :6173 is held by anything else it refuses and
   says so — do not "free the port" yourself.
@@ -87,9 +92,7 @@ Follow them instead of reconstructing the steps:
 
 ## Archive
 
-- `npm run archive` — incremental: renders only sketches whose last git commit changed (or new ones), uploads PNGs to Cloudinary, regenerates `archive-app/archive.json` + the site in `archive-app/dist/`.
-- `npm run archive:site` — regenerate the static site from existing `archive.json` only (no rendering or uploads). Useful for tweaking HTML/CSS.
-- `npm run archive:dev` — rebuild the site and serve it locally (opens the browser; `/` = by year, `/series/` = by series).
+- `npm run archive` — incremental: renders only sketches whose last git commit changed (or new ones), uploads PNGs to Cloudinary and records them in `archive-app/archive.json` (tracked), which the Companion reads. There is no public site: Works is where the archive is browsed.
 - `npm run archive:force` — re-render and re-upload every sketch.
 - `npm run archive -- --only <pattern>` — restrict to sketches whose id contains the pattern or starts with it as a folder prefix (`--only sketches/canvas-ui`, `--only canvas-ui`).
 - `npm run archive -- --dry-run` — print the plan without rendering.
@@ -98,35 +101,95 @@ Follow them instead of reconstructing the steps:
 
 ## Output attribution (`tag:output`)
 
-- `npm run tag:output` — incremental: labels each `output/` file with the sketch series that rendered it (git history shortlist, then TypeSafe's Jev picks from the archive renders) into `output/.review/sketches.json`. Skips stored files except `error` ones; exports younger than 3 days and videos without a thumbnail wait for a later run.
+- `npm run tag:output` — incremental: labels each `output/` file with the sketch series that rendered it (git history shortlist, then TypeSafe's Jev picks from the archive renders) into `output/.review/sketches.json`. Renders, Series pages and the Desk read it. Skips stored files except `error` ones; exports younger than 3 days and videos without a thumbnail wait for a later run.
 - Requires `TYPESAFE_API_KEY=<key>` in the repo-root `.env`. Calls a paid API: never run it (or `--pilot N`) without being asked.
 - Flags: `--threshold 0.x` and `--threshold-year YYYY=0.x` (stored; the run refuses without one), `--rethreshold` (re-apply to stored answers, no API), `--force` (re-tag everything), `--limit N`, `--pilot N` (scored sample into `pilot-*.json`, never `sketches.json`), `--pilot-report` (re-print it, no API).
-- Pilot workflow: `--pilot N`, hand-label at `/pilot` on the Light Table, `--pilot-report`, look at `/?pilot=<t>`, then the full run with the chosen `--threshold`.
+- Pilot workflow: `--pilot N`, hand-label at `/renders/pilot` in the Companion, `--pilot-report`, look at `/renders?pilot=<t>`, then the full run with the chosen `--threshold`.
 
-## Light Table (output review)
+## Companion (the one local app)
 
-- `npm run review` — local-only, keyboard-first review of everything in `output/`, grouped by day (port 5180; `?` shows shortcuts). Loupe + `g` contact sheet; `s` stars keepers, `S` filters to them; `v` by day / by series (labels from `sketches.json`), `n` sorts the series ledger.
-- `/pilot` hand-labels the attribution pilot; `/?pilot=<t>` shows the stored pilot answers labelled at threshold `t` instead of `sketches.json`.
-- Source: `archive-app/src/review/` (client app + Vite dev-server plugin). Never part of the deployed archive build.
-- Cache/state: `output/.review/` (thumbnails + `keepers.json`, gitignored with `output/`). Thumbnails prewarm on server start (sharp for images, repo ffmpeg for video first-frames).
+`npm run companion` starts one local-only server on **:5180** with every view of the work. It replaced the Light Table, the Atlas and the public archive site. `npm run review` and `npm run atlas` are aliases that open it at `/renders` and `/works`; old `/pilot`, `/?pilot=<t>` and `/#…` links redirect.
+
+| Place     | Address        | What it is                                                                                |
+| --------- | -------------- | ----------------------------------------------------------------------------------------- |
+| Desk      | `/`            | what is new since the last visit, what has gone stale, the next posts, a year of activity |
+| Renders   | `/renders`     | keyboard-first review of everything in `output/`                                          |
+| Works     | `/works`       | card catalogue of every archived sketch                                                   |
+| Series    | `/series/<id>` | one series end to end; reached from Renders, Works, Posts and search (`/series/nalee`)    |
+| Posts     | `/posts`       | the batch to mark, the queue (`/posts#queue`) and what went out (`/posts#history`)        |
+| Galleries | `/galleries`   | named sets of sketches from `galleries.json`                                              |
+
+- **Keys everywhere:** `/` or `⌘K` searches places, series, sketches and days (on Works `/` searches the catalogue, so use `⌘K`); `g` then `d` `r` `w` `p` `l` jumps to Desk, Renders, Works, Posts or Galleries; `?` lists every key, the current place's first. A place lists its own keys with `usePlaceKeys` (`archive-app/src/app/keys.ts`) and never draws its own sheet.
+- **It shows and copies pipeline commands; it never runs them.** No page may render an archive, upload, call a paid API or schedule a post. Keep it that way. Play is the one thing it starts: the sketch server on :6173.
+- **To preview a change on another port**, run this from `archive-app/`: `BROWSER=none npx vite --config vite.companion.config.ts --port 5193 --strictPort`. `npm run companion -- --port <n>` does **not** pass the port on, and starts on :5180.
+- Source, under `archive-app/src/`: `app/` (masthead, router, search, keys; `routes.tsx` is the route table), one folder per place (`desk/`, `review/` is Renders, `atlas/` is Works, `series/`, `posts/`, `galleries/`), `data/` (the joined model behind `/api/status` and `/api/series/<id>`), `runner/` (Play), `system/` (the design system; style guide at `/styleguide`, rules in `DESIGN.md`). The server is `archive-app/vite.companion.config.ts`: dev server only, never built or deployed.
+- After changing it, also run `npx tsc -p archive-app`: the root `typecheck` covers only `src/` and what it imports. Tests are `scripts/companion-*-smoke.ts` and `scripts/galleries-smoke.ts`, under `npm run test`.
+- Opening the Desk or marking anything writes to the real `output/.review/`. When testing in a browser, intercept the writes (every `POST` to `/api/`).
+
+### Desk
+
+- Counts new renders since the last visit, and says in one line each what is behind: sketches to archive, the Atlas, series labels, the post queue. Each stale item has the command that fixes it, to copy.
+- The last visit is kept in `output/.review/desk-visit.json`. Loads less than an hour apart are one visit. Deleting it only restarts the count.
+
+### Renders
+
+- Loupe plus `g` contact sheet; `s` stars keepers, `S` filters to them; `v` groups by day or by series (labels from `sketches.json`), `n` sorts the series ledger. `/renders?by=series` opens on the ledger.
+- `/renders/pilot` hand-labels the attribution pilot; `/renders?pilot=<t>` shows the stored pilot answers labelled at threshold `t` instead of `sketches.json`.
+- State in `output/.review/` (gitignored with `output/`): thumbnails and `keepers.json`. Thumbnails prewarm on server start (sharp for images, repo ffmpeg for video first-frames).
+
+### Works
+
+- Three fixed columns, no pan or zoom. The ledger (left) holds a sketches-per-month histogram, clusters and colour systems with count bars (a pick fills its share on the other lists), and folded threads and insights. One pick at a time sets the centre, grouped by cluster, series, month, colour system or year (`1`–`5`), as Sheet or Plates (`p`). Selecting a sketch opens the drawer (right): Play, add to a gallery, its series, tags, the run command, kin across series, its thread and its colour system. Arrows move the selection, `esc` steps back, and the view lives in the URL hash.
+- Data: `archive-app/atlas.json` (tracked), from the pipeline in `scripts/atlas/`. Per-sketch code + vision records are agent-generated (tagging contracts in `scripts/atlas/tagging/`), color metrics are computed by `visual-metrics.ts`, `color-systems.ts` reads which `src/colors` system each sketch imports (and samples swatches per system), and `assemble.ts` deterministically rebuilds `atlas.json` (similarity edges, tag counts). After archiving new sketches, refresh it with the `atlas-synthesis` skill (`npx tsx scripts/atlas/synthesis.ts status` shows what is stale); see `scripts/atlas/README.md`.
+
+### Series
+
+- One series whole: its archived plates, every render by day with the keepers, kin, threads, colour systems, post history and the run command. Renders appear once `tag:output` has labelled them.
+- Plate numbers (`P0446`) and series numbers (`S012`) are counted by first commit date, so they can shift when an old sketch is archived late. Never store one as an id.
+
+### Galleries (`galleries.json`)
+
+A tracked file at the repo root holds named, ordered sets of sketches. Edit it at `/galleries`, with "Add to gallery" on a sketch, or by hand; Varun commits it.
+
+```json
+{
+  "galleries": [
+    {
+      "id": "january",
+      "title": "January",
+      "note": "optional, private",
+      "entries": [
+        {
+          "path": "sketches/jali/hankin",
+          "date": "2027-01-03",
+          "note": "optional, private",
+          "caption": "optional, text to reuse when posting"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `id` is lower-case letters, digits and hyphens. `path` is a sketch, a folder (the sketches directly in it) or a standalone page (`/found-compositions/`), at most once per gallery. The shape and its checks are in `archive-app/src/galleries/model.ts`.
+- `gallery.html?set=<id>` on the root dev server opens a set live: `npm run dev -- --open "/gallery.html?set=january"`. `VITE_GALLERY` (a comma-separated list of paths) still works for a one-off set.
+- Both ways of editing are safe together: the app re-reads the file before every write, asks when a text changed underneath it, and refuses to write to a file it cannot read. After a hand edit, `npm run format -- galleries.json`.
+- A renamed or deleted sketch shows as missing. Correct its path by hand.
+- Captions are stored and copied only. Nothing here posts.
 
 ## Social posts
 
 - **Scheduling publishes to Varun's public accounts. Only the `queue-posts` skill does it, through the Typefully MCP, and only after Varun says yes to the exact list in the current conversation.** Only social set `101486` (winkerVSbecks), and only X, Bluesky and Threads. The same login reaches work accounts: never use them.
-- Flow: `pick-posts` saves a batch, Varun marks it at `/posts` on the Light Table, then `queue-posts` schedules what was approved, one a day at noon Toronto.
+- Flow: `pick-posts` saves a batch, Varun marks it at `/posts` in the Companion, then `queue-posts` schedules what was approved, one a day at noon Toronto.
 - `npm run social -- <command>` never touches the network: `nearby` and `posted` (find repeats), `candidates` and `batch` (pick), `queue` (plan, and convert files with `--prepare`), `sent` (record). Usage is at the top of `scripts/social.ts`.
 - State lives in `output/.review/`: `posts.json`, `post-marks.json`, `post-alts.json`, `social-history.json`, `social-queue.json`, `outbox/`.
+- `/posts` also shows the queue as a calendar and what was sent, from those files alone: an edit made in Typefully does not show there.
 
-## Atlas (map of the work)
+## Raycast (the Companion from the launcher)
 
-- `npm run atlas` — local-only card catalogue of every archived sketch (port 5182; `?` shows shortcuts). Three fixed columns, no pan or zoom: the ledger (left) holds a sketches-per-month histogram, clusters and colour systems with count bars (a pick inks its share on the other lists), and folded threads and insights; one pick at a time sets the centre, which shows that set at one size grouped by cluster, series, month or colour system (`1`–`4`), Sheet or Plates (`p`); selecting a sketch opens the drawer (right) with tags, kin across series, its thread, its colour system and a copyable run command. Arrows move the selection, `/` searches, `esc` steps back; the view lives in the URL hash.
-- Source: `archive-app/src/atlas/` (pure client app, no server plugin). Never part of the deployed archive build. Data: `archive-app/atlas.json` (tracked).
-- Data pipeline: `scripts/atlas/` — per-sketch code + vision records are agent-generated (tagging contracts in `scripts/atlas/tagging/`), color metrics are computed by `visual-metrics.ts`, `color-systems.ts` reads which `src/colors` system each sketch imports (and samples swatches per system), and `assemble.ts` deterministically rebuilds `atlas.json` (similarity edges, tag counts). After archiving new sketches, refresh it with the `atlas-synthesis` skill (`npx tsx scripts/atlas/synthesis.ts status` shows what is stale); see `scripts/atlas/README.md`.
-
-## Raycast (local servers)
-
-- `raycast/*.sh` — script commands that start and stop Archive Site (:4173), Light Table (:5180) and Atlas (:5182) through `_service.sh`, which only signals process groups it recorded in `.raycast/`.
-- `raycast/extension/` — a private Raycast widget over the same scripts, with its own `node_modules` (not a workspace). `npm install && npm run dev` there loads it into Raycast; `npm run build` type-checks it. `src/services.ts` is covered by `scripts/raycast-widget-smoke.ts`; its table of ports must match the scripts. Keep at least one command in the manifest: the widget did not show in Manage Widgets until `stop-all` was added.
+- `raycast/toggle-companion.sh` starts the Companion (:5180), or stops it if Raycast started it, through `_service.sh`, which only signals process groups it recorded in `.raycast/`. `sketchbook-status.sh` shows whether it is up.
+- `raycast/extension/` — a private Raycast widget over the same scripts, with its own `node_modules` (not a workspace): a power row, then Desk, Renders, Works, Posts and Galleries, which start the server if it is off. `npm install && npm run dev` there loads it into Raycast; `npm run build` type-checks it. `src/services.ts` is covered by `scripts/raycast-widget-smoke.ts`; its port must match the script, and its places the masthead's (`archive-app/src/app/routes.tsx`). Keep at least one command in the manifest: the widget did not show in Manage Widgets until `stop-all` was added.
+- Stop All also stops a leftover Archive Site, Light Table or Atlas that the old scripts recorded.
 
 ## Canvas UI (sketch chrome)
 
@@ -170,6 +233,6 @@ ssam is a generative art framework — reference existing sketches when creating
 
 ## Design Context
 
-- `PRODUCT.md` (repo root) holds the design strategy: register, users, brand personality ("quiet, precise, systematic"), anti-references, and principles. `DESIGN.md` holds the visual system ("The Flat File": achromatic chrome, hairlines, tabular numerals).
-- Register split: the archive site is **brand** (design is the presentation of the art); dev tooling (`gallery.html`, sketch runner) is **product**.
-- The archive site is generated by the `archive-app` npm workspace (React SSG): everything in `archive-app/dist/` is build output (gitignored) — edit `archive-app/src/`, then run `npm run archive:site`. The data lives at `archive-app/archive.json` (tracked).
+- `PRODUCT.md` (repo root) holds the design strategy: register, users, brand personality ("quiet, precise, systematic"), anti-references, and principles. `DESIGN.md` holds the Companion's visual system: three inks, three typefaces, solid hairlines, hover by inversion. `src/ui` keeps the older "Flat File" look for sketch chrome.
+- Everything here is **product** register: the Companion, `gallery.html` and the sketch runner are local tools. The public face of the work is Varun's own site, whose colophon the Companion's look comes from.
+- `archive-app` is the Companion's npm workspace. It keeps the old name; nothing in it is built or deployed. Its data, `archive-app/archive.json` and `archive-app/atlas.json`, is tracked.
