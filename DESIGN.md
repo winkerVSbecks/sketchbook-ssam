@@ -176,6 +176,8 @@ Import from `archive-app/src/system/index.ts` and put `className="sys"` on the r
 - **Current** in navigation and option groups holds the fill. Keyboard focus there adds an underline, so "chosen" and "here" stay distinct.
 - **Current** in rows and count bars is a 6px filled square, because those invert whole under the pointer.
 - **A focused work** has its frame or mat filled. The picture itself is never tinted, faded or inverted.
+- **Selected** renders on the Renders contact sheet step back into a white mat inside their frame, with a tick bottom left. The picture gets smaller and is otherwise untouched.
+- **The other signs on that sheet** each keep their own corner, so one render can carry them all: current is a 2px outline and the filled square top left, starred is a star top right, a video has a play sign bottom right. Its cells do not change on hover or focus; the keyboard moves the current render instead.
 - In Windows high contrast, where fills are dropped, focus gets an outline.
 
 ### Motion
