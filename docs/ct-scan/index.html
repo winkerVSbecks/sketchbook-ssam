@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scanning an orange</title>
+<meta name="description" content="An interactive explainer of how a fruit is built from signed distance fields and then CT scanned in a shader. The orange is made step by step, from a ball to segments, juice sacs, oil glands and pips, with a live distance field and sliders at each step. Then a flat slice, an angled cut and an x-ray side by side, showing what one pixel reads in each, followed by voxels, rays and lighting. Black page like x-ray film. Also: SDF modelling and volume ray marching tutorial.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Barlow:wght@400;600&family=JetBrains+Mono&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#f1f3f2;--dim:#a9b0af;--film:#000;--plate:#141717;--wax:#ff6a4d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--film);color:var(--ink);font:17px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:600;line-height:1.05;margin:0 0 .5em;text-wrap:balance}
+h1{font-size:clamp(38px,7vw,52px)}h2{font-size:clamp(28px,4.5vw,36px)}
+p{margin:0 0 1em;max-width:62ch}
+section{padding:clamp(32px,5vw,72px) max(5vw,16px);display:grid;gap:clamp(20px,4vw,56px);max-width:1240px;margin:auto}
+@media(min-width:860px){section{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}}
+.alt{background:var(--plate)}
+canvas{display:block;width:100%;max-width:560px;margin-inline:auto;aspect-ratio:1;background:#000;touch-action:pan-y}
+#ray{cursor:crosshair;touch-action:none}#graph{aspect-ratio:2.6;max-width:560px}
+.three{display:grid;gap:44px 28px}@media(min-width:900px){.three{row-gap:0}}@media(min-width:900px){.three{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:900px){article{display:grid;grid-template-rows:subgrid;grid-row:span 6;gap:0}}article label{max-width:none}article>p:first-of-type{margin-bottom:14px}article pre{margin-top:16px}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media(min-width:900px){.pair{grid-template-columns:minmax(0,1fr)}}
+.said{display:flex;gap:12px;align-items:center;margin:12px 0 0;min-height:52px;line-height:1.3}.said i{flex:none;width:44px;height:44px;border:1px solid #59605f}
+.turn{cursor:grab}.probe{cursor:crosshair}
+nav{display:flex;flex-wrap:wrap;gap:4px 24px}nav a{min-height:44px;display:flex;align-items:center;font-weight:600;text-underline-offset:5px;text-decoration-color:var(--wax)}
+.wide{grid-template-columns:minmax(0,1fr)!important}.four{display:grid;gap:36px 28px}@media(min-width:600px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(min-width:1180px){.four{grid-template-columns:repeat(4,minmax(0,1fr))}}
+figure{margin:0}img{display:block;width:100%;height:auto}figcaption{padding-top:14px}figcaption p{margin-bottom:.6em}
+h3{font:600 24px/1.1 "Barlow Condensed","Arial Narrow",sans-serif;margin:0 0 .3em}figcaption>code{color:var(--wax)}
+html{scroll-behavior:smooth}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}@media(max-width:600px){pre{font-size:12px;padding:12px}}
+label{display:grid;grid-template-columns:1fr auto;gap:0 12px;max-width:560px;margin:14px auto 0;font-weight:600}
+output{color:var(--wax)}
+input[type=range]{grid-column:1/-1;width:100%;height:44px;margin:0;accent-color:var(--wax);font-size:16px}
+label.tick{display:flex;align-items:center;min-height:44px}
+.tick input{width:22px;height:22px;accent-color:var(--wax);margin:0}
+:focus-visible{outline:2px solid var(--wax);outline-offset:3px}
+pre{overflow-x:auto;background:#000;border:1px solid #333a39;padding:14px;margin:0 0 1em;font:13.5px/1.55 "JetBrains Mono",ui-monospace,monospace}
+.alt pre{background:#000}
+code{font:.88em "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}pre code{font-size:1em;overflow-wrap:normal}
+small,.note{color:var(--dim);font-size:15px}
+a{color:var(--ink)}
+#wait{text-align:center;color:var(--dim);padding:8px 16px;margin:0 auto}
+</style></head><body>
+<section>
+  <div><h1>How to scan an orange that isn’t there</h1>
+  <p>There is no mesh and no scan data. The orange is one function: give it a point in space, and it answers how dense the fruit is there. Everything else is asking that question in the right places.</p>
+  <p>You know signed distance fields from flat sketches. Two things change here. The field describes the inside as well as the outline, and the picture comes from adding up densities along rays, not from finding a surface.</p>
+  <p class="note">Every picture up to the other fruit is computed live. Drag the solid ones to turn them.</p>
+  <nav aria-label="Parts"><a href="#build">Build the orange</a><a href="#pictures">Three pictures</a><a href="#scan">Scan it</a><a href="#fruit">Other fruit</a></nav></div>
+  <div><canvas id="hero" class="turn"></canvas><label for="heroCut">Height of the cut <output></output><input id="heroCut" type="range" min="-0.9" max="1" step="0.01" value="0.12"></label></div>
+</section>
+<p id="wait" role="status">Scanning the orange…</p>
+
+<div class="alt"><section id="build">
+  <div><h2>Start with a ball</h2>
+  <p>The first shape is as plain as it gets: how far is this point from the centre, minus a radius. The orange line is where the answer is 0, the skin. Inside is negative, outside is positive, and each thin ring is one tenth further away.</p>
+<pre><code>let d = length(p) - 1.0;</code></pre>
+  <p>Tap or drag in the picture. The circle has the distance at that place as its radius, so it just touches the skin. That is all a distance field promises. Every picture up to the pips answers in the same way.</p>
+</div>
+  <div><canvas id="f1" class="probe"></canvas><label for="f1a">Radius <output></output><input id="f1a" type="range" min="0.3" max="1.1" step="0.01" value="0.9"></label></div>
+</section></div>
+
+<section>
+  <div><h2>Push the point, and the ball deforms</h2>
+  <p>This is the orange from the side. Nothing here moves a surface. Each move changes the point before it is measured, or the distance after.</p>
+<pre><code>let q = vec3f(p.x, p.y * 1.07, p.z);       // squash
+var d = length(q) - 1.0;
+d += 0.07 * exp(-rho * rho / 0.018);       // dent
+d -= (noise(p * 2.5) - 0.5) * 0.05;        // lumps</code></pre>
+  <p>Multiplying y by more than 1 makes the ball flatter. <code>rho</code> is the distance from the stem line, so the dent is a bell curve that only exists near it. Adding to a distance pulls the skin in, subtracting pushes it out.</p>
+  <p>Turn the lumps up and drag again: the circle no longer quite touches. The field has become an estimate. That would trip a renderer that leaps from surface to surface, but this one walks in small steps, so it does no harm.</p>
+</div>
+  <div><canvas id="f2" class="probe"></canvas><label for="f2a">Squash <output></output><input id="f2a" type="range" min="1" max="1.6" step="0.01" value="1.07"></label><label for="f2b">Dent <output></output><input id="f2b" type="range" min="0" max="0.5" step="0.01" value="0.2"></label><label for="f2c">Lumps <output></output><input id="f2c" type="range" min="0" max="0.6" step="0.01" value="0.05"></label></div>
+</section>
+
+<div class="alt"><section>
+  <div><h2>One field gives every layer of skin</h2>
+  <p>The peel, the pith and the flesh all follow the same outline, only deeper. No new shapes are needed. Add a number to the distance and the zero line slides inward.</p>
+<pre><code>peel  = body;
+pith  = body + 0.062;
+flesh = body + 0.155;  // roughly
+
+// a hollow skin
+shell = abs(body + depth) - thickness;</code></pre>
+  <p>The white line is the outside. Slide through 0.06 and 0.16 to see where pith and flesh begin. The last line of code is the other half of the trick: <code>abs</code> folds the inside over, which leaves a thin sheet. The husk of the physalis and the crown of the pomegranate are made that way.</p>
+</div>
+  <div><canvas id="f3" class="probe"></canvas><label for="f3a">Depth <output></output><input id="f3a" type="range" min="0" max="0.6" step="0.005" value="0.155"></label></div>
+</section></div>
+
+<section>
+  <div><h2>Walls that all pass through the middle</h2>
+  <p>Segments need walls. A wall is a flat half sheet that starts at the stem line and runs outward at some angle. The distance to it is the distance from the stem line times the sine of the angle between.</p>
+<pre><code>for (var k = 0.0; k &lt; count; k += 1.0) {
+  let edge = (k + uneven * random(k)) * TAU / count;
+  let turn = angle - edge;
+  let ahead = cos(turn) > 0.0;
+  let d = select(rho, abs(rho * sin(turn)), ahead);
+  wall = min(wall, d);
+}</code></pre>
+  <p>Behind the stem line the sheet has ended, so there the distance is just <code>rho</code>. The nearest wall wins. While looping, the code also notes which two walls the point lies between: that is the segment’s number, and it is used later to give each its own juice and pips.</p>
+  <p>Random angles make it a fruit and not a wheel. The walls also turn a little with height, so no cut looks like the next.</p>
+</div>
+  <div><canvas id="f4" class="probe"></canvas><label for="f4a">Walls <output></output><input id="f4a" type="range" min="3" max="16" step="1" value="11"></label><label for="f4b">Uneven <output></output><input id="f4b" type="range" min="0" max="1" step="0.01" value="0.55"></label><label for="f4c">Height <output></output><input id="f4c" type="range" min="-0.9" max="0.9" step="0.01" value="0"></label></div>
+</section>
+
+<div class="alt"><section>
+  <div><h2>Three cuts make a segment, and rounding makes it soft</h2>
+  <p>A segment is what is left after three demands: inside the pith, away from the walls, and away from the core. For distance fields “and” is <code>max</code>, since the worst answer decides. A minus sign turns a shape inside out, so “away from the core” is the core’s field, flipped.</p>
+<pre><code>var d = inner + 0.012;         // in the pith
+d = smax(d, 0.013 - wall, 0.09); // off the walls
+d = smax(d, column - rho, 0.07); // off the core</code></pre>
+  <p>Plain <code>max</code> leaves knife edges. <code>smax</code> is the same thing with a soft corner: where the two distances are close to equal it adds a little, which eats the corner away. Its last number says how close counts.</p>
+<pre><code>fn smax(a: f32, b: f32, k: f32) -> f32 {
+  let h = max(k - abs(a - b), 0.0) / k;
+  return max(a, b) + h * h * k * 0.25;
+}</code></pre>
+</div>
+  <div><canvas id="f5" class="probe"></canvas><label for="f5a">Cuts <output></output><input id="f5a" type="range" min="1" max="3" step="1" value="3"></label><label for="f5b">Rounding <output></output><input id="f5b" type="range" min="0" max="0.3" step="0.005" value="0.09"></label></div>
+</section></div>
+
+<section>
+  <div><h2>Eleven segments, one formula</h2>
+  <p>Here are the same three cuts in the round. Nothing was modelled eleven times. The function works out which wedge a point is in, and answers for that one.</p>
+  <p>Widen the gap to pull them apart, take the rounding to 0 to see the raw cuts, or hide them and look at the pips alone.</p>
+</div>
+  <div><canvas id="solidparts" class="turn"></canvas><label for="gap">Gap <output></output><input id="gap" type="range" min="0.005" max="0.12" step="0.001" value="0.03"></label><label for="soft">Rounding <output></output><input id="soft" type="range" min="0" max="0.25" step="0.005" value="0.09"></label><label class="tick" for="pips"><input id="pips" type="checkbox">Only the pips</label></div>
+</section>
+
+<div class="alt"><section>
+  <div><h2>Packed cells, from a grid gone wrong</h2>
+  <p>Hundreds of juice sacs cannot be placed by hand. Think of space as a grid of cubes with one point in the middle of each. Every place belongs to its nearest point. At first that only gives the cubes back. Now shake the points: the walls tilt, and the cubes become the packed, flat-sided cells you see in foam.</p>
+<pre><code>// 1. whose cell? try 27 cubes, keep the nearest point
+m = cube + 0.5 + (random(cube) - 0.5) * jitter;
+// 2. how far to the wall shared with neighbour n?
+let half = 0.5 * (m + n);
+wall = min(wall, dot(half - p, normalize(n - m)));</code></pre>
+  <p>A wall lies exactly half way between two points, at a right angle to the line that joins them. The second step measures to that, so the gap between sacs has an even width. The white rings are the points.</p>
+</div>
+  <div><canvas id="f6" class="probe"></canvas><label for="f6a">Shake <output></output><input id="f6a" type="range" min="0" max="1" step="0.01" value="0.95"></label></div>
+</section></div>
+
+<section>
+  <div><h2>Bend space and packed cells become juice sacs</h2>
+  <p>Juice sacs, pomegranate arils and the pores in an apple are all these packed cells, also known as Voronoi cells.</p>
+  <p>Real sacs are long and point at the middle. So the cells stay regular and the space they are cut from is bent. Keep the direction of a point, but raise its distance from the centre to a power below 1. Steps outward now count for less, so every cell comes out stretched along the radius.</p>
+<pre><code>let sac = cells(dir * pow(r, 0.42) * 7.4, 0.95);
+let juice = mix(0.22, 0.47, smoothstep(0.012, 0.055, sac.wall));</code></pre>
+  <p>At 1 there is no bend, and you get plain foam.</p></div>
+  <div><canvas id="sacs"></canvas><label for="bend">Power <output></output><input id="bend" type="range" min="0.15" max="1" step="0.01" value="0.42"></label></div>
+</section>
+
+<div class="alt"><section>
+  <div><h2>One small thing in every cell: oil glands</h2>
+  <p>The same cells also scatter things. Take only the direction of a point and scale it up by 21: that lays cells over the surface of a ball. Each cell then holds one gland, just under the skin.</p>
+<pre><code>let cell = cells(dir * 21.0, 0.8);
+let away = length(cell.from_) / 21.0;  // sideways
+let deep = body + 0.036;               // downward
+let gland = length(vec2f(away, deep * 0.8))
+          - 0.014 - 0.006 * cell.own.x;</code></pre>
+  <p>Sideways distance and depth make a little 2D space of their own, and a circle in it is a round pocket in the peel. <code>own</code> is a random number that belongs to the cell, so no two are the same size. This picture is a close-up of the peel, with rings five times finer.</p>
+  <p>Here the glands are cut out with <code>max(peel, -gland)</code>. The sketch paints them in as thinner tissue, because in a fruit they are full of oil and not air. The seeds of the pomegranate and the flowers of the fig are scattered the same way.</p>
+</div>
+  <div><canvas id="f7" class="probe"></canvas><label for="f7a">Depth <output></output><input id="f7a" type="range" min="0" max="0.09" step="0.001" value="0.036"></label><label for="f7b">Size <output></output><input id="f7b" type="range" min="0.004" max="0.034" step="0.001" value="0.017"></label></div>
+</section></div>
+
+<section>
+  <div><h2>Turn to face the segment, then place a pip</h2>
+  <p>A pip is a stretched ball. The work is in putting it in the right place eleven times. So turn the point about the stem until its own segment faces along x. Now every segment looks the same, and the pip can sit at one plain address.</p>
+<pre><code>let own = random(segment);
+if (own.x &lt; 0.55) {
+  let at = facing(p, middle) - vec3f(0.27, height, 0.0);
+  let pip = ellipsoid(at, vec3f(0.052, 0.105, 0.042));
+}</code></pre>
+  <p>One random number decides whether there is a pip at all, others shift it. The rings break at the walls because each segment only knows its own pips. No one sees that, since only the inside is ever painted.</p>
+</div>
+  <div><canvas id="f8" class="probe"></canvas><label for="f8a">Chance <output></output><input id="f8a" type="range" min="0" max="1" step="0.01" value="0.55"></label><label for="f8b">From the core <output></output><input id="f8b" type="range" min="0.1" max="0.7" step="0.01" value="0.27"></label></div>
+</section>
+
+<div class="alt"><section>
+  <div><h2>Paint tissue in layers, from the outside in</h2>
+  <p>A normal SDF scene keeps the nearest shape with <code>min()</code>. Anatomy works like painting. Start with air. Wherever the peel’s distance is negative, write the density of peel. Then pith over that, then segments, then juice, then pips. Later layers win.</p>
+<pre><code>fn lay(under: f32, d: f32, tissue: f32) -> f32 {
+  return mix(tissue, under, smoothstep(-soft, soft, d));
+}
+
+var x = lay(0.0, body, 0.6);        // peel
+x = lay(x, body + 0.062, 0.17);     // pith
+x = lay(x, segment - 0.011, 0.57);  // skin of a segment
+x = lay(x, segment, juice);         // what is in it
+x = lay(x, pip, 0.92);              // seed</code></pre>
+  <p>A thin skin costs nothing: lay the same shape twice, first slightly larger. Air is 0, a seed is about 0.9, and those numbers are all the scanner ever sees.</p></div>
+  <div><canvas id="layers"></canvas><label for="layer">Layers <output></output><input id="layer" type="range" min="1" max="5" step="1" value="3"></label>
+  <label for="layerY">Height of the slice <output></output><input id="layerY" type="range" min="-0.9" max="0.9" step="0.01" value="0.1"></label></div>
+</section></div>
+
+<section class="wide" id="pictures"><div><h2>Three pictures of the same orange</h2>
+  <p>You have the whole orange now, so why not just show it? For a flat slice you can. The other two need a ray, because of one question: how many places in the fruit does this pixel have to look at?</p>
+  <p>Tap any picture to choose a pixel. Below or beside it is the orange from the side, with every place that pixel reads.</p></div>
+  <div class="three"><article>
+    <h3>Flat slice: one place</h3><p>You look straight down at the cut. Each pixel sits on exactly one point of it, so it asks once. No ray, no voxels.</p>
+    <div class="pair"><canvas id="one" class="probe" tabindex="0" aria-label="Flat slice: one place. Arrow keys choose another pixel."></canvas><canvas id="oneside" role="img" aria-label="The same pixel seen from the side"></canvas></div>
+    <p class="said"><i id="oneink"></i><span id="onesaid"></span></p>
+    <div><label for="h1">Height of the cut <output></output><input id="h1" type="range" min="-0.8" max="0.95" step="0.01" value="0.12"></label></div>
+<pre><code>let p = vec3f(uv.x, height, uv.y);
+tone = orange(p);</code></pre></article><article>
+    <h3>Cut at an angle: the first thing it meets</h3><p>Now the camera is off to the side, and a pixel is a line of sight. First find where the line meets the cut. If there is fruit, that one answer fills the pixel. If the line misses the cut, it walks on until the peel stops it.</p>
+    <div class="pair"><canvas id="two" class="probe" tabindex="0" aria-label="Cut at an angle: the first thing it meets. Arrow keys choose another pixel."></canvas><canvas id="twoside" role="img" aria-label="The same pixel seen from the side"></canvas></div>
+    <p class="said"><i id="twoink"></i><span id="twosaid"></span></p>
+    <div><label for="h2">Height of the cut <output></output><input id="h2" type="range" min="-0.8" max="0.95" step="0.01" value="0.12"></label><label for="w2">Walk along the ray <output></output><input id="w2" type="range" min="0" max="1" step="0.01" value="1"></label></div>
+<pre><code>let t = (height - eye.y) / dir.y;
+let p = eye + dir * t;
+tone = orange(p);
+// air there? walk on from t</code></pre></article><article>
+    <h3>X-ray: everything on the line</h3><p>Same camera, same line, nothing cut away. The pixel stops at every step from one side to the other and adds up what it finds. A pip shows because it adds more.</p>
+    <div class="pair"><canvas id="three" class="probe" tabindex="0" aria-label="X-ray: everything on the line. Arrow keys choose another pixel."></canvas><canvas id="threeside" role="img" aria-label="The same pixel seen from the side"></canvas></div>
+    <p class="said"><i id="threeink"></i><span id="threesaid"></span></p>
+    <div><label for="w3">Walk along the ray <output></output><input id="w3" type="range" min="0" max="1" step="0.01" value="1"></label></div>
+<pre><code>for (var t = near; t &lt; far; t += dt) {
+  sum += orange(eye + dir * t) * dt;
+}
+tone = 1.0 - exp(-sum * strength);</code></pre></article></div>
+  <p>So a ray is only a list of places to look, in order. It comes from the camera and not from a lamp. The 3D pictures further down use the second kind, and let the fruit be a little see-through, which mixes in some of the third.</p></section>
+
+<div class="alt"><section id="scan">
+  <div><h2>The scan: ask once per voxel, then remember</h2>
+  <p>Voxels add nothing to the picture. All three above would look the same without them, only slower. They are a memory for answers.</p>
+  <p>The orange function is slow. Cells alone look at 152 neighbours. A ray needs hundreds of answers and there are a million rays, so the sketch asks once for each point of a 3D grid and stores the answers in a 3D texture. That is what a real scanner hands over too: a block of voxels.</p>
+<pre><code>let p = ((vec3f(id) + 0.5) / voxels * 2.0 - 1.0) * REACH;
+textureStore(volume, id, vec4f(anatomy(p)));</code></pre>
+  <p>After this a lookup is one texture read, whatever the fruit. The price is detail: anything thinner than a voxel is gone. The sketch uses 256 a side.</p></div>
+  <div><canvas id="voxels"></canvas><label for="vox">Voxels a side <output></output><input id="vox" type="range" min="4" max="8" step="0.5" value="5"></label></div>
+</section></div>
+
+<section>
+  <div><h2>Follow one ray</h2>
+  <p>Drag across the orange. The line is one ray, and one ray makes one pixel. It walks through in small steps and reads the density at each.</p>
+  <p>Two running numbers are all it carries. <b>Light</b>, the white line, is the brightness gathered so far. <b>Through</b>, the orange line, is how much of the view is still clear. Each step blocks a share of what is left and adds its own tone, like looking through a stack of tinted glass.</p>
+<pre><code>let alpha = 1.0 - exp(-density * opacity * dt);
+light   += through * alpha * tone;
+through *= 1.0 - alpha;</code></pre>
+  <p>The <code>exp</code> is the Beer–Lambert law, the same one real x-rays follow. It also means halving the step size changes the smoothness of the picture and not its brightness.</p></div>
+  <div><canvas id="ray" tabindex="0" aria-label="A ray through the orange. Arrow keys move it up and down and tilt it."></canvas>
+  <canvas id="graph" data-ratio="0.385"></canvas>
+  <label for="opac">Opacity <output></output><input id="opac" type="range" min="0.2" max="12" step="0.1" value="2.5"></label></div>
+</section>
+
+<div class="alt"><section>
+  <div><h2>One ray for every pixel</h2>
+  <p>Only add, and light nothing, and you get a radiograph: brightness is how much was in the way. This is the <b>x-ray</b> view in the sketch.</p>
+  <p>Low opacity lets the far side through and depth gets hard to read. High opacity hides the inside behind the peel. Real scan software lives with the same trade, and the way out is to give each density its own opacity: flesh nearly clear, seeds almost solid. That table is called a transfer function.</p>
+<pre><code>let body = smoothstep(0.08, 0.30, d) * flesh;
+let hard = smoothstep(0.66, 0.86, d) * seeds;</code></pre></div>
+  <div><canvas id="xray" class="turn"></canvas><label for="xflesh">Opacity <output></output><input id="xflesh" type="range" min="0.5" max="16" step="0.1" value="4"></label></div>
+</section></div>
+
+<section>
+  <div><h2>Light falls on change</h2>
+  <p>A cloud of densities has no surface to light. But where peel meets air, the density jumps. The direction it rises fastest, the gradient, points into the fruit, so its opposite works as a normal. Its length says how much of an edge there is.</p>
+<pre><code>let slope  = gradient(p);
+let edge   = length(slope);
+let normal = -slope / edge;
+
+let alpha = 1.0 - exp(-(body + hard + edge * surface) * dt);
+let lit   = ambient + max(dot(normal, light), 0.0);</code></pre>
+  <p>Using that length as extra opacity makes borders show up and even tissue fade. Slide to 0 and the pores in the peel sink back into fog.</p></div>
+  <div><canvas id="edge" class="turn"></canvas><label for="surf">Surface <output></output><input id="surf" type="range" min="0" max="3" step="0.05" value="1.6"></label></div>
+</section>
+
+<div class="alt"><section>
+  <div><h2>The slice reads the function, not the voxels</h2>
+  <p>To cut the fruit, find where the ray meets a flat plane and begin there. That first point is special: it sits still under the eye, and blurry voxels would show. So it goes back and asks the original function, once, for a sharp answer. Where there is fruit, that fills the pixel and the ray is done. Where the ray misses the cut, it walks through the voxels.</p>
+<pre><code>let t = (cut - eye.y) / dir.y;
+let face = anatomy(eye + dir * t);   // exact
+march(t, end);                       // voxels</code></pre>
+  <p>The half above the cut is walked too, but it only glows where its edges are seen side on. That is the ghost.</p></div>
+  <div><canvas id="cutface" class="turn"></canvas>
+  <label class="tick" for="sharp"><input id="sharp" type="checkbox" checked>Read the slice from the function</label>
+  <label for="ghost">Ghost <output></output><input id="ghost" type="range" min="0" max="3" step="0.05" value="0.9"></label></div>
+</section></div>
+
+<section>
+  <div><h2>Then make it a little worse</h2>
+  <p>A perfect slice looks like a diagram. A scan has faults, and they are most of the feeling. Speckle, because a detector counts a limited number of photons. Faint rings, because one bad detector pixel draws a circle while the fruit turns in front of it.</p>
+  <p>The last step is the <b>window</b>: which densities get the range from black to white. Radiologists move it all day. Squeeze it and pith and flesh pull apart while seeds burn out.</p>
+<pre><code>let v = density + speckle * grain + ring(length(p.xz)) * rings;
+let tone = (v - black) / (white - black);</code></pre></div>
+  <div><canvas id="film"></canvas>
+  <label for="grain">Speckle <output></output><input id="grain" type="range" min="0" max="2" step="0.05" value="0.6"></label>
+  <label for="rings">Rings <output></output><input id="rings" type="range" min="0" max="3" step="0.05" value="0.8"></label>
+  <label for="white">White at <output></output><input id="white" type="range" min="0.3" max="1.2" step="0.01" value="0.88"></label></div>
+</section>
+
+<div class="alt"><section class="wide" id="fruit"><div><h2>Other fruit, same moves</h2><p>All nine come from the moves above in another order.</p></div><div class="four"><figure><img src="pomegranate.webp" alt="Pomegranate cut open, with the top half as a ghost" loading="lazy" width="560" height="560"><figcaption><h3>Pomegranate</h3><p>Walls again, six above and three below a floor, but the point is shaken with noise first, so they come out crooked. Each packed cell is cut by a ball and becomes an aril, with a seed inside. The crown is a shell around the stem line whose top edge goes up and down in a zigzag.</p><code>abs(rho - flare) - 0.032</code></figcaption></figure><figure><img src="strawberry.webp" alt="Strawberry cut open, with the top half as a ghost" loading="lazy" width="560" height="560"><figcaption><h3>Strawberry</h3><p>A curve gives the radius at each height, and <code>rho</code> minus that curve is a turned shape, like on a lathe. Seeds step around it by the golden angle, each in a dimple cut with a ball, each with a fibre back to the middle.</p><code>angle = i * 2.39996</code></figcaption></figure><figure><img src="fig.webp" alt="Fig cut open, with the top half as a ghost" loading="lazy" width="560" height="560"><figcaption><h3>Fig</h3><p>A ball and a rod, joined with a soft <code>min</code>, make belly and neck. Cells on the direction give every flower a line to grow along. Its length and the place of its seed are random.</p><code>smin(belly, neck, 0.5)</code></figcaption></figure><figure><img src="nectarine.webp" alt="Nectarine cut open, with the top half as a ghost" loading="lazy" width="560" height="560"><figcaption><h3>Nectarine</h3><p>A bell curve in the angle presses in the seam. The stone is an egg, and the walls of packed cells are carved out of it as grooves. The egg without the grooves, a bit larger in places, is the air around it.</p><code>egg + groove</code></figcaption></figure></div></section></div>
+
+<section>
+  <div><h2>Try changing the sketch</h2>
+  <p>It lives in <code>src/sketches/ct-scan/</code>. <code>anatomy.wgsl.ts</code> holds the nine fruits, <code>scan.wgsl.ts</code> the scan and the rays, and <code>fruit.ts</code> the panel.</p></div>
+  <div><p><b>Easy.</b> Change a tissue’s number in <code>orange</code> and see which parts of the picture notice.</p>
+  <p><b>Medium.</b> Set the power for the sacs per segment, so that some are foam and some are needles.</p>
+  <p><b>Harder.</b> Grow a new fruit. A lychee is a bumpy skin, an air gap, flesh and one large pip: four calls to <code>lay</code>.</p>
+  <p class="note">This page uses the same orange in WebGL, with 160 voxels a side, so it runs on a phone. The sketch uses WebGPU.</p></div>
+</section>
+
+<script type="module">
+import { ok, scan, slice, solid, along, field, parts, distance } from './scan.js';
+{
+const $ = (id) => document.getElementById(id), num = (id) => +$(id).value;
+const show = (id, text) => { $(id).parentElement.querySelector('output').textContent = text; };
+const turn = [0.6, 0.66];
+const names = ['peel', 'pith', 'segments', 'juice sacs', 'pips'];
+let from = [-1.05, 0.42], to = [1.05, 0.05];
+const draws = {
+  hero() { show('heroCut', num('heroCut').toFixed(2)); solid($('hero'), { cut: num('heroCut'), turn }); },
+  layers() { show('layer', 'up to ' + names[num('layer') - 1]); show('layerY', num('layerY').toFixed(2)); slice($('layers'), { layers: num('layer'), y: num('layerY') }); },
+  sacs() { show('bend', num('bend').toFixed(2)); slice($('sacs'), { stretch: num('bend'), y: 0.1 }); },
+  voxels() { const n = Math.round(2 ** num('vox')); show('vox', n); slice($('voxels'), { voxels: n, y: 0.1 }); },
+  ray() {
+    show('opac', num('opac').toFixed(1));
+    const c = slice($('ray'), { mode: 1 }), w = c.canvas.width, k = w / 560;
+    const px = ([x, y]) => [(x / 1.08 * 0.5 + 0.5) * w, (0.5 - y / 1.08 * 0.5) * w];
+    const [a, b] = [px(from), px(to)], n = 48;
+    c.strokeStyle = c.fillStyle = '#ff6a4d'; c.lineWidth = 1.5 * k;
+    c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke();
+    for (let i = 0; i <= n; i++) { c.beginPath(); c.arc(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, 2.6 * k, 0, 7); c.fill(); }
+    graph();
+  },
+  xray() { show('xflesh', num('xflesh').toFixed(1)); solid($('xray'), { plain: 1, flesh: num('xflesh'), turn }); },
+  edge() { show('surf', num('surf').toFixed(2)); solid($('edge'), { surface: num('surf'), cut: 1.2, ghost: 0, turn }); },
+  cutface() { show('ghost', num('ghost').toFixed(2)); solid($('cutface'), { sharp: +$('sharp').checked, ghost: num('ghost'), cut: 0.25, turn }); },
+  film() { show('grain', num('grain').toFixed(2)); show('rings', num('rings').toFixed(2)); show('white', num('white').toFixed(2)); slice($('film'), { y: 0.1, grain: num('grain'), rings: num('rings'), high: num('white') }); },
+};
+// The distance fields. Where each one looks: middle x, middle y, half width, and the height of
+// the cut, or 9 for a view from the side.
+const across = [0, 0, 1.25, 0.05], side = [0, 0, 1.25, 9];
+const cuts = ['inside the pith', 'and off the walls', 'and off the core'];
+const fields = {
+  f1: { step_: 1, place: across, at: [0.62, 0.72] },
+  f2: { step_: 2, place: side, at: [0.3, 0.92] },
+  f3: { step_: 3, place: across, at: [-0.3, 0.2] },
+  f4: { step_: 4, place: across, at: [0.5, 0.14] },
+  f5: { step_: 5, place: across, at: [0.62, 0.68], words: { a: (v) => cuts[v - 1] } },
+  f6: { step_: 6, place: [0, 0, 1, 0.05], at: [0.33, 0.2] },
+  f7: { step_: 7, place: [0.93, 0, 0.17, 0.05], at: [-0.55, 0.1] },
+  f8: { step_: 8, place: [0, 0, 0.9, 0.12], at: [-0.5, 0.3] },
+};
+for (const [id, f] of Object.entries(fields)) {
+  draws[id] = () => {
+    const set = { step_: f.step_, place: f.place };
+    for (const key of ['a', 'b', 'c']) {
+      const el = $(id + key); if (!el) continue;
+      set[key] = +el.value; show(el.id, f.words?.[key]?.(set[key]) ?? el.value);
+    }
+    const d = distance(set, f.at), c = field($(id), set), w = c.canvas.width, k = w / $(id).clientWidth;
+    const x = (f.at[0] * 0.5 + 0.5) * w, y = (0.5 - f.at[1] * 0.5) * w;
+    if (Math.abs(d) > 1.9) return;
+    c.strokeStyle = c.fillStyle = '#fff'; c.lineWidth = 2 * k;
+    c.beginPath(); c.arc(x, y, (Math.abs(d) / f.place[2]) * w / 2, 0, 7); c.stroke();
+    c.beginPath(); c.arc(x, y, 4 * k, 0, 7); c.fill();
+    c.font = `600 ${17 * k}px Barlow, sans-serif`; const text = (d < 0 ? '−' : '') + Math.abs(d).toFixed(f.place[2] < 0.5 ? 3 : 2);
+    c.fillStyle = '#000b'; const tw = c.measureText(text).width, tx = Math.min(x + 9 * k, w - tw - 8 * k), ty = Math.max(y - 9 * k, 22 * k);
+    c.fillRect(tx - 4 * k, ty - 16 * k, tw + 8 * k, 21 * k); c.fillStyle = '#fff'; c.fillText(text, tx, ty);
+  };
+}
+// Three pictures, one pixel. `uv` is the pixel, from -1 to 1, and it is the same one in all three.
+let uv = [0.18, 0.03];
+const view = [0.6, 0.66], tone = (v) => Math.max(0, Math.min(1, v)) ** 3, near = (a, b, v) => { const x = Math.max(0, Math.min(1, (v - a) / (b - a))); return x * x * (3 - 2 * x); };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+/** The chosen pixel's line of sight, laid in the upright sheet that holds it: how far along, how high. */
+function sight() {
+  const eye = [Math.cos(view[1]) * Math.cos(view[0]), Math.sin(view[1]), Math.cos(view[1]) * Math.sin(view[0])].map((v) => v * 6);
+  const f = unit(eye.map((v) => -v)), r = unit(cross(f, [0, 1, 0])), u = cross(r, f);
+  const d = unit(f.map((v, i) => v * 4.9 + r[i] * uv[0] + u[i] * uv[1])), flat = Math.hypot(d[0], d[2]), h = [d[0] / flat, d[2] / flat];
+  const s = eye[0] * h[0] + eye[2] * h[1], plane = [eye[0] - h[0] * s, eye[2] - h[1] * s, ...h];
+  const b = eye[0] * d[0] + eye[1] * d[1] + eye[2] * d[2], q = b * b - 36 + 1.12 ** 2, at = (t) => [s + flat * t, eye[1] + d[1] * t];
+  return { plane, at, meet: (y) => (y - eye[1]) / d[1], in_: q > 0 ? -b - Math.sqrt(q) : 0, out: q > 0 ? -b + Math.sqrt(q) : 0 };
+}
+const cross_ = (c) => { const w = c.canvas.width, k = w / c.canvas.clientWidth, x = (uv[0] * 0.5 + 0.5) * w, y = (0.5 - uv[1] * 0.5) * w; c.strokeStyle = '#000'; for (const [s, l] of [['#000', 5], ['#ff6a4d', 2.5]]) { c.strokeStyle = s; c.lineWidth = l * k; c.strokeRect(x - 6 * k, y - 6 * k, 12 * k, 12 * k); } };
+const grey = (v) => { const g = Math.round(255 * Math.max(0, Math.min(1, v)) ** (1 / 2.2)); return `rgb(${g},${g},${g})`; };
+const say = (id, ink, text) => { $(id + 'ink').style.background = ink; $(id + 'said').textContent = text; };
+/** The sheet from the side, with the cut drawn in and what lies above it dimmed. */
+function sheet(id, plane, cut) {
+  const c = slice($(id + 'side'), { mode: 1, plane }), w = c.canvas.width, k = w / c.canvas.clientWidth, px = ([x, y]) => [(x / 1.08 * 0.5 + 0.5) * w, (0.5 - y / 1.08 * 0.5) * w];
+  if (cut < 2) { const y = px([0, cut])[1]; c.fillStyle = '#000b'; c.fillRect(0, 0, w, y); c.strokeStyle = '#fff'; c.lineWidth = 1.5 * k; c.setLineDash([5 * k, 5 * k]); c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); c.setLineDash([]); }
+  const spot = (p, r, fade = 1) => { const [x, y] = px(p); c.globalAlpha = fade; c.fillStyle = '#000'; c.beginPath(); c.arc(x, y, (r + 1.2) * k, 0, 7); c.fill(); c.fillStyle = '#ff6a4d'; c.beginPath(); c.arc(x, y, r * k, 0, 7); c.fill(); c.globalAlpha = 1; };
+  const line = (a, b, fade) => { c.globalAlpha = fade; c.strokeStyle = '#ff6a4d'; c.lineWidth = 1.5 * k; c.beginPath(); c.moveTo(...px(a)); c.lineTo(...px(b)); c.stroke(); c.globalAlpha = 1; };
+  return { spot, line };
+}
+draws.one = () => {
+  const y = num('h1'), x = uv[0] * 1.08, plane = [0, -uv[1] * 1.08, 1, 0]; show('h1', y.toFixed(2));
+  cross_(slice($('one'), { y })); sheet('one', plane, y).spot([x, y], 5.5);
+  const v = along([x, y], [x, y], 1, { plane })[0];
+  say('one', grey(v < 0.04 ? 0 : tone((v - 0.02) / 0.86)), v < 0.04 ? '1 place read. It is air, so the pixel is black.' : `1 place read. Density ${v.toFixed(2)}, and that is the pixel.`);
+};
+const STOPS = 56;
+draws.two = () => {
+  const y = num('h2'), go = num('w2'), l = sight(), hit = l.meet(y); show('h2', y.toFixed(2)); show('w2', Math.round(go * 100) + '%');
+  const c = solid($('two'), { cut: y, ghost: 0, turn: view }), w = c.canvas.width;
+  const [red] = c.getImageData(Math.min(w - 1, Math.round((uv[0] * 0.5 + 0.5) * w)), Math.min(w - 1, Math.round((0.5 - uv[1] * 0.5) * w)), 1, 1).data;
+  cross_(c); const s = sheet('two', l.plane, y);
+  if (!l.out) return say('two', '#000', 'This pixel looks past the orange.');
+  const onCut = hit > l.in_ && hit < l.out, v = onCut ? along(l.at(hit), l.at(hit), 1, { plane: l.plane })[0] : 0;
+  const first = Math.max(l.in_, Math.min(hit, l.out)), solidCut = v > 0.1;
+  // Where the ray misses the cut, it walks on until almost nothing gets through.
+  const dt = (l.out - l.in_) / STOPS, d = along(l.at(first), l.at(l.out), 256, { plane: l.plane }), ds = (l.out - first) / 256;
+  let through = 1; const left = d.map((q, i) => { const e = Math.max(1, Math.round(0.02 / Math.max(ds, 1e-4))), k = Math.abs((d[i + e] ?? 0) - (d[i - e] ?? 0)) * 0.5; return (through *= Math.exp(-(near(0.08, 0.3, q) * 5 + k * 29 + near(0.66, 0.86, q) * 60) * ds)); });
+  const stop = left.findIndex((q) => q < 0.05), last = solidCut ? hit : first + (stop < 0 ? 256 : stop) * ds;
+  const now = l.in_ - 0.4 + (last - l.in_ + 0.4) * go, done = go >= 1;
+  s.line(l.at(l.in_ - 3), l.at(now), 0.8);
+  if (solidCut) { if (done) s.spot(l.at(hit), 5.5); return say('two', done ? grey(red / 255 ? (red / 255) ** 2.2 : 0) : '#000', done ? `1 place read, where the line meets the cut. Density ${v.toFixed(2)}, and the ray is done.` : 'On its way to the cut. Nothing to read yet.'); }
+  let n = 0; for (let t = first + dt / 2; t < Math.min(now, last); t += dt * 0.6) { n++; s.spot(l.at(t), 3, 0.25 + 0.75 * left[Math.min(255, Math.floor((t - first) / ds))]); }
+  const share = n ? 1 - left[Math.max(0, Math.min(255, Math.floor((now - first) / ds)))] : 0, all = 1 - left[255];
+  say('two', grey((red / 255) ** 2.2 * Math.min(1, share / (all || 1))), !done ? `${n} places read so far.` : all < 0.05 ? 'The line met no fruit, so the pixel is black.' : `It missed the cut. ${n} places read before the peel and pith let nothing more through.`);
+};
+draws.three = () => {
+  const go = num('w3'), l = sight(); show('w3', Math.round(go * 100) + '%');
+  cross_(solid($('three'), { plain: 1, flesh: 4, turn: view })); const s = sheet('three', l.plane, 9);
+  if (!l.out) return say('three', '#000', 'This pixel looks past the orange.');
+  const d = along(l.at(l.in_), l.at(l.out), STOPS, { plane: l.plane }), dt = (l.out - l.in_) / STOPS, n = Math.round(go * STOPS);
+  s.line(l.at(l.in_ - 3), l.at(l.in_ + (go < 1 ? n * dt : 9)), 0.8);
+  let sum = 0; for (let i = 0; i < n; i++) { const q = d[i]; sum += (q + 2.2 * near(0.62, 0.9, q)) * dt; s.spot(l.at(l.in_ + (i + 0.5) * dt), 3); }
+  say('three', grey(tone((1 - Math.exp(-sum * 4 * 0.22)) * 1.1)), `${n} places read. They add up to ${sum.toFixed(2)}${go < 1 ? ' so far' : ''}.`);
+};
+draws.solidparts = () => {
+  show('gap', num('gap').toFixed(3)); show('soft', num('soft').toFixed(2));
+  parts($('solidparts'), { gap: num('gap'), k: num('soft'), pips: +$('pips').checked, turn });
+};
+function graph() {
+  const el = $('graph'), w = el.width = Math.round(el.clientWidth * Math.min(devicePixelRatio, 2)), h = el.height = Math.round(w / 2.6);
+  const c = el.getContext('2d'), k = w / el.clientWidth, n = 400, d = along(from, to, n), dt = Math.hypot(to[0] - from[0], to[1] - from[1]) / n;
+  const pad = 26 * k, y = (v) => h - 4 * k - v * (h - pad - 4 * k);
+  let through = 1, light = 0; const lit = [], left = d.map((v) => { const pass = Math.exp(-v * num('opac') * dt); light += through * (1 - pass) * v; lit.push(light); return (through *= pass); });
+  c.fillStyle = '#7d8584'; c.beginPath(); c.moveTo(0, y(0)); d.forEach((v, i) => c.lineTo(i / (n - 1) * w, y(v))); c.lineTo(w, y(0)); c.fill();
+  c.strokeStyle = '#ff6a4d'; c.lineWidth = 2.5 * k; c.beginPath(); left.forEach((v, i) => c.lineTo(i / (n - 1) * w, y(v))); c.stroke();
+  c.strokeStyle = '#fff'; c.beginPath(); lit.forEach((v, i) => c.lineTo(i / (n - 1) * w, y(v))); c.stroke();
+  c.font = `${14 * k}px Barlow, sans-serif`; c.fillStyle = '#a9b0af'; c.fillText('Density', 2 * k, 16 * k); c.textAlign = 'center'; c.fillStyle = '#fff'; c.fillText(`Light ${light.toFixed(2)}`, w / 2, 16 * k);
+  c.fillStyle = '#ff6a4d'; c.textAlign = 'right'; c.fillText(`Through ${through.toFixed(2)}`, w - 2 * k, 16 * k);
+}
+const waiting = new Set(), seen = new Set(); let booked = 0;
+const ask = (id) => { waiting.add(id); booked ||= requestAnimationFrame(() => { booked = 0; for (const w of waiting) if (seen.has(w)) { waiting.delete(w); draws[w](); } }); };
+const start = () => {
+  scan(); $('wait').remove();
+  const near = new IntersectionObserver((es) => es.forEach((e) => { e.isIntersecting ? seen.add(e.target.id) : seen.delete(e.target.id); if (e.isIntersecting && waiting.has(e.target.id)) ask(e.target.id); }), { rootMargin: '300px' });
+  for (const id in draws) {
+    waiting.add(id); near.observe($(id));
+    $(id).closest('article, section').querySelectorAll('input').forEach((i) => i.addEventListener('input', () => ask(id)));
+  }
+  document.querySelectorAll('.turn').forEach((el) => {
+    let last;
+    el.addEventListener('pointerdown', (e) => { last = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); });
+    el.addEventListener('pointermove', (e) => {
+      if (!last) return;
+      turn[0] += (e.clientX - last[0]) * 0.01; turn[1] = Math.max(0.08, Math.min(1.45, turn[1] + (e.clientY - last[1]) * 0.01));
+      last = [e.clientX, e.clientY]; for (const id of ['hero', 'solidparts', 'xray', 'edge', 'cutface']) ask(id);
+    });
+    for (const end of ['pointerup', 'pointercancel']) el.addEventListener(end, () => (last = null));
+  });
+  for (const [id, f] of Object.entries(fields)) {
+    const el = $(id); let down = false; el.tabIndex = 0; el.setAttribute('aria-label', 'Distance field. Arrow keys move the measuring point.');
+    const move = (e) => { const r = el.getBoundingClientRect(); f.at = [((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2].map((v) => Math.max(-1, Math.min(1, v))); ask(id); };
+    el.addEventListener('pointerdown', (e) => { down = true; el.setPointerCapture(e.pointerId); move(e); });
+    el.addEventListener('pointermove', (e) => (down || e.pointerType === 'mouse') && move(e));
+    for (const end of ['pointerup', 'pointercancel']) el.addEventListener(end, () => (down = false));
+    el.addEventListener('keydown', (e) => { const m = { ArrowUp: [0, 0.03], ArrowDown: [0, -0.03], ArrowLeft: [-0.03, 0], ArrowRight: [0.03, 0] }[e.key]; if (!m) return; e.preventDefault(); f.at = f.at.map((v, i) => Math.max(-1, Math.min(1, v + m[i]))); ask(id); });
+  }
+  for (const id of ['one', 'two', 'three']) {
+    const el = $(id); let down = false;
+    const pick = (x, y) => { uv = [x, y].map((v) => Math.max(-0.99, Math.min(0.99, v))); for (const o of ['one', 'two', 'three']) ask(o); };
+    const move = (e) => { const b = el.getBoundingClientRect(); pick(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2); };
+    el.addEventListener('pointerdown', (e) => { down = true; el.setPointerCapture(e.pointerId); move(e); });
+    el.addEventListener('pointermove', (e) => down && move(e));
+    for (const end of ['pointerup', 'pointercancel']) el.addEventListener(end, () => (down = false));
+    el.addEventListener('keydown', (e) => { const m = { ArrowUp: [0, 0.03], ArrowDown: [0, -0.03], ArrowLeft: [-0.03, 0], ArrowRight: [0.03, 0] }[e.key]; if (m) { e.preventDefault(); pick(uv[0] + m[0], uv[1] + m[1]); } });
+  }
+  // One cut for the first two pictures.
+  for (const [a, b] of [['h1', 'h2'], ['h2', 'h1']]) $(a).addEventListener('input', () => { $(b).value = $(a).value; ask('one'); ask('two'); });
+  let held = false;
+  const aim = (e) => {
+    const r = $('ray').getBoundingClientRect(), x = ((e.clientX - r.left) / r.width * 2 - 1) * 1.08, y = (1 - (e.clientY - r.top) / r.height * 2) * 1.08;
+    // The end nearest the finger moves, the other stays.
+    if (x < 0) from = [-1.05, y]; else to = [1.05, y];
+    ask('ray');
+  };
+  $('ray').addEventListener('pointerdown', (e) => { held = true; $('ray').setPointerCapture(e.pointerId); aim(e); });
+  $('ray').addEventListener('pointermove', (e) => held && aim(e));
+  for (const end of ['pointerup', 'pointercancel']) $('ray').addEventListener(end, () => (held = false));
+  $('ray').addEventListener('keydown', (e) => {
+    const m = { ArrowUp: [0.04, 0.04], ArrowDown: [-0.04, -0.04], ArrowLeft: [0.04, -0.04], ArrowRight: [-0.04, 0.04] }[e.key];
+    if (!m) return; e.preventDefault(); from[1] += m[0]; to[1] += m[1]; ask('ray');
+  });
+  addEventListener('resize', () => { for (const id in draws) ask(id); });
+};
+if (ok) requestAnimationFrame(() => setTimeout(start)); else $('wait').textContent = 'This page draws with WebGL 2, which this browser does not offer.';
+}
+</script></body></html>
