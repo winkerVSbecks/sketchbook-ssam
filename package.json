@@ -61,6 +61,7 @@
     "@daeinc/math": "^0.6.0",
     "@daeinc/pd-timeline": "^0.1.1",
     "@daeinc/timeline": "^0.5.2",
+    "@ertdfgcvb/play": "^2.1.0",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@radix-ui/colors": "^3.0.0",
     "@texel/color": "^1.1.4",

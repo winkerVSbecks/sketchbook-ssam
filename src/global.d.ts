@@ -200,3 +200,77 @@ interface Face {
   depth: number;
   voxel: { x: number; y: number; z: number; meta?: Record<string, unknown> };
 }
+
+// play.core (https://github.com/ertdfgcvb/play.core) ships no types. Only what the sketches use.
+declare module '@ertdfgcvb/play' {
+  export interface PlayCell {
+    char: string;
+    color?: string;
+    backgroundColor?: string;
+    fontWeight?: string | number;
+  }
+  export interface PlayBuffer {
+    width: number;
+    height: number;
+    data: PlayCell[];
+  }
+  export interface PlayMetrics {
+    cellWidth: number;
+    lineHeight: number;
+    aspect: number;
+    fontFamily: string;
+    fontSize: number;
+    baseline: number | null;
+  }
+  export interface PlayCoord {
+    x: number;
+    y: number;
+    index: number;
+  }
+  export interface PlayContext {
+    frame: number;
+    time: number;
+    cols: number;
+    rows: number;
+    metrics: PlayMetrics;
+    buffer: PlayBuffer;
+  }
+  export interface PlayProgram {
+    pre?(context: PlayContext): void;
+    main?(coord: PlayCoord, context: PlayContext): string | Partial<PlayCell> | null | undefined;
+    post?(context: PlayContext): void;
+  }
+  export interface PlayRenderer {
+    element: HTMLElement | null;
+    measure(): { cols: number; rows: number; width: number; height: number; metrics: PlayMetrics };
+    render(context: PlayContext, buffer: PlayBuffer): void;
+    dispose(): void;
+  }
+  export interface PlayHandle {
+    step(frames?: number, dt?: number): void;
+    stop(): void;
+    /** The current frame as plain text. */
+    text(): string;
+  }
+  export function run(
+    program: PlayProgram,
+    options?: { renderer?: () => PlayRenderer; autoStart?: boolean },
+  ): Promise<PlayHandle>;
+}
+
+declare module '@ertdfgcvb/play/renderers/canvas.js' {
+  import type { PlayBuffer, PlayMetrics } from '@ertdfgcvb/play';
+  export function drawCells(
+    context: CanvasRenderingContext2D,
+    buffer: PlayBuffer,
+    metrics: PlayMetrics,
+    defaults: {
+      color: string;
+      backgroundColor: string | null;
+      fontWeight: string | number;
+      fontSize: number;
+      fontFamily: string;
+    },
+    pixelRatio: number,
+  ): void;
+}
