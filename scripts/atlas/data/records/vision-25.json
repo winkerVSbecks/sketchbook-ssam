@@ -134,13 +134,13 @@
   {
     "id": "sketches/road-network/every-route",
     "bg": "light",
-    "palette": "duotone",
-    "hues": ["cream", "blue"],
+    "palette": "limited",
+    "hues": ["cream", "blue", "yellow", "orange"],
     "density": "sparse",
-    "composition": ["scattered"],
+    "composition": ["diagonal", "single-object"],
     "texture": ["flat-shapes", "hard-edge"],
     "energy": "calm",
-    "keywords": ["near-empty", "two-nodes", "minimal", "origin-destination"]
+    "keywords": ["transit-map", "parallel-ribbons", "braided-routes", "rounded-corners"]
   },
   {
     "id": "sketches/sdf-hatch/flow-field-nalee",
@@ -166,14 +166,14 @@
   },
   {
     "id": "sketches/sol-lewitt/change-your-mind",
-    "bg": "light",
-    "palette": "duotone",
-    "hues": ["white", "blue"],
-    "density": "sparse",
-    "composition": ["single-object"],
+    "bg": "colored",
+    "palette": "multicolor",
+    "hues": ["red", "yellow", "blue", "green"],
+    "density": "dense",
+    "composition": ["full-bleed-field", "bands-vertical", "diagonal"],
     "texture": ["flat-shapes", "hard-edge"],
-    "energy": "calm",
-    "keywords": ["near-empty", "corner-block", "blank-canvas", "minimal"]
+    "energy": "busy",
+    "keywords": ["broken-colour-bands", "wall-drawing", "rainbow-strips", "diagonal-interruption"]
   },
   {
     "id": "sketches/sri-yantra/calibrate",

@@ -2,13 +2,13 @@
   {
     "id": "sketches/boids/flock-nalee",
     "bg": "dark",
-    "palette": "duotone",
-    "hues": ["brown", "cream"],
-    "density": "sparse",
-    "composition": ["scattered"],
-    "texture": ["pixelated", "stippled"],
-    "energy": "calm",
-    "keywords": ["speckled-clusters", "dashed-marks", "spore-like", "evenly-spaced"]
+    "palette": "limited",
+    "hues": ["red", "cream", "blue", "brown"],
+    "density": "dense",
+    "composition": ["full-bleed-field", "diagonal", "framed"],
+    "texture": ["pixelated", "hard-edge", "glitchy"],
+    "energy": "busy",
+    "keywords": ["circuit-like", "brushstroke-bands", "woven-diagonals", "fine-line-field"]
   },
   {
     "id": "sketches/circle-inversion/basic",
@@ -189,13 +189,13 @@
   {
     "id": "sketches/domain-polygon/infinite/infinite-list",
     "bg": "light",
-    "palette": "duotone",
-    "hues": ["green", "grey"],
+    "palette": "limited",
+    "hues": ["pink", "magenta", "white", "blue"],
     "density": "sparse",
-    "composition": ["scattered"],
-    "texture": ["outlined"],
+    "composition": ["asymmetric-blocks"],
+    "texture": ["flat-shapes", "hard-edge", "outlined"],
     "energy": "calm",
-    "keywords": ["near-empty", "tiny-dots", "vertex-handles", "minimal", "pale-ground"]
+    "keywords": ["desktop-windows", "neon-shard", "sliced-polygon", "vertex-handles", "ui-like"]
   },
   {
     "id": "sketches/domain-polygon/infinite/infinite-loop",
@@ -233,13 +233,13 @@
   {
     "id": "sketches/domain-polygon/window/sketch-distort-bevel",
     "bg": "light",
-    "palette": "duotone",
-    "hues": ["cream", "brown"],
-    "density": "sparse",
-    "composition": ["single-object", "asymmetric-blocks"],
-    "texture": ["outlined"],
-    "energy": "calm",
-    "keywords": ["wireframe-polygon", "sliced-triangle", "vertex-handles", "hairline", "minimal"]
+    "palette": "multicolor",
+    "hues": ["cyan", "green", "orange", "pink"],
+    "density": "medium",
+    "composition": ["asymmetric-blocks"],
+    "texture": ["flat-shapes", "hard-edge", "outlined"],
+    "energy": "moderate",
+    "keywords": ["retro-windows", "bevelled-chrome", "candy-panes", "sliced-polygon", "vertex-handles"]
   },
   {
     "id": "sketches/domain-polygon/window/sketch-distort-cusp",

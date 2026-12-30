@@ -557,17 +557,17 @@
  "sketches/boids/flock-nalee": {
   "bg": "#361e1c",
   "bgL": 0.266,
-  "meanL": 0.272,
-  "meanC": 0.0376,
-  "ink": 0.025,
-  "hue": 15,
-  "hueShare": 1,
+  "meanL": 0.54,
+  "meanC": 0.0524,
+  "ink": 0.839,
+  "hue": 45,
+  "hueShare": 0.954,
   "colors": [
-   "#504040",
-   "#504030",
-   "#605050",
-   "#503030",
-   "#605040"
+   "#a04020",
+   "#909080",
+   "#707070",
+   "#908080",
+   "#606060"
   ]
  },
  "sketches/boids/gradient": {
@@ -2264,14 +2264,20 @@
   ]
  },
  "sketches/domain-polygon/infinite/infinite-list": {
-  "bg": "#eff9df",
-  "bgL": 0.968,
-  "meanL": 0.968,
-  "meanC": 0.0357,
-  "ink": 0,
-  "hue": null,
-  "hueShare": 0,
-  "colors": []
+  "bg": "#f7ebec",
+  "bgL": 0.95,
+  "meanL": 0.932,
+  "meanC": 0.0316,
+  "ink": 0.106,
+  "hue": 15,
+  "hueShare": 0.754,
+  "colors": [
+   "#f00070",
+   "#f0b0c0",
+   "#f0a0c0",
+   "#f080b0",
+   "#f00080"
+  ]
  },
  "sketches/domain-polygon/infinite/infinite-loop": {
   "bg": "#faefe9",
@@ -2379,14 +2385,20 @@
   ]
  },
  "sketches/domain-polygon/window/sketch-distort-bevel": {
-  "bg": "#f9efd5",
+  "bg": "#fcece0",
   "bgL": 0.953,
-  "meanL": 0.953,
-  "meanC": 0.0357,
-  "ink": 0,
-  "hue": null,
-  "hueShare": 0,
-  "colors": []
+  "meanL": 0.901,
+  "meanC": 0.0422,
+  "ink": 0.334,
+  "hue": 345,
+  "hueShare": 0.448,
+  "colors": [
+   "#c0c0b0",
+   "#f090f0",
+   "#80d050",
+   "#50d0d0",
+   "#d0d0c0"
+  ]
  },
  "sketches/domain-polygon/window/sketch-distort-cusp": {
   "bg": "#ebf9e8",
@@ -5724,16 +5736,16 @@
  "sketches/road-network/every-route": {
   "bg": "#fef7e7",
   "bgL": 0.977,
-  "meanL": 0.976,
-  "meanC": 0.0223,
-  "ink": 0.004,
-  "hue": null,
-  "hueShare": 0,
+  "meanL": 0.928,
+  "meanC": 0.026,
+  "ink": 0.184,
+  "hue": 75,
+  "hueShare": 0.643,
   "colors": [
    "#c0c0c0",
-   "#9090a0",
-   "#90a0a0",
-   "#103050",
+   "#406070",
+   "#a0b0b0",
+   "#a0a0a0",
    "#d0d0c0"
   ]
  },
@@ -6371,19 +6383,19 @@
   ]
  },
  "sketches/sol-lewitt/change-your-mind": {
-  "bg": "#ffffff",
-  "bgL": 1,
-  "meanL": 0.999,
-  "meanC": 0.0005,
-  "ink": 0.004,
-  "hue": 255,
-  "hueShare": 1,
+  "bg": "#7c7344",
+  "bgL": 0.552,
+  "meanL": 0.63,
+  "meanC": 0.1535,
+  "ink": 0.965,
+  "hue": 45,
+  "hueShare": 0.241,
   "colors": [
-   "#0070e0",
-   "#b0d0f0",
-   "#1070e0",
-   "#a0d0f0",
-   "#90c0f0"
+   "#f06000",
+   "#f05000",
+   "#e01000",
+   "#f0c000",
+   "#1070e0"
   ]
  },
  "sketches/spectrum-colors-arranged-by-chance/rybitten-blinds": {
