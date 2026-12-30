@@ -193,15 +193,15 @@
   },
   {
     "id": "sketches/jali/truchet",
-    "description": "Arch-shaped jali window clipped and filled with random truchet-style polyline tiles, framed by an architectural arch and side reveal",
-    "concepts": ["architecture", "weaving-structure", "chance-operations"],
-    "techniques": ["truchet-tiles", "clipping-mask", "tiling"],
-    "forms": ["arcs", "windows", "lines", "tiles"],
+    "description": "A pointed-arch jali window filled with a 32x32 grid of random stepped Truchet strokes, extruded to one side for depth",
+    "concepts": ["architecture", "grid-study", "chance-operations"],
+    "techniques": ["truchet-tiles", "tiling", "clipping-mask"],
+    "forms": ["windows", "lines", "grid"],
     "medium": "canvas2d",
     "motion": "static",
-    "palette": "clrs",
+    "palette": "curated-palettes",
     "influences": [],
-    "notable": "renders a Mughal-style jali lattice screen set inside an arched window frame"
+    "notable": "Four bent diagonal strokes are the whole vocabulary; the window shape can be swapped for other Mughal openings"
   },
   {
     "id": "sketches/kelly-nalee/animated-awnings",

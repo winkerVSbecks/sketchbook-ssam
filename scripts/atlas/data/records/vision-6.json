@@ -190,12 +190,12 @@
     "id": "sketches/jali/truchet",
     "bg": "colored",
     "palette": "limited",
-    "hues": ["red", "black", "yellow", "cream"],
-    "density": "dense",
-    "composition": ["centered-figure", "framed", "single-object"],
-    "texture": ["woven", "hard-edge", "flat-shapes"],
-    "energy": "busy",
-    "keywords": ["arch-window", "islamic-lattice", "jali", "interlocking-pattern"]
+    "hues": ["yellow", "violet", "orange", "blue"],
+    "density": "medium",
+    "composition": ["centered-figure", "single-object"],
+    "texture": ["flat-shapes", "hard-edge", "outlined"],
+    "energy": "moderate",
+    "keywords": ["pointed-arch", "maze-lines", "saturated-contrast", "extruded", "stepped-linework"]
   },
   {
     "id": "sketches/kelly-nalee/animated-awnings",

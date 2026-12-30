@@ -67,7 +67,12 @@
     "sketches/punjab-fields/irrigation",
     "sketches/punjab-fields/weave",
     "sketches/serac/serac-pipes",
-    "sketches/serac/serac-pipes-dense"
+    "sketches/serac/serac-pipes-dense",
+    "sketches/nalee/sketches/ascii",
+    "sketches/nalee/sketches/chrome",
+    "sketches/nalee/sketches/iridescent",
+    "sketches/nalee/sketches/pixel-sort",
+    "sketches/nalee/sketches/secret"
    ]
   },
   {
@@ -192,7 +197,14 @@
     "sketches/paint-without-thinking/just-arcs",
     "sketches/snowflake/16x16",
     "sketches/penplot-example",
-    "sketches/paint-without-thinking/arcs-reduction-rounded-animated-cusp"
+    "sketches/paint-without-thinking/arcs-reduction-rounded-animated-cusp",
+    "sketches/de-bruijn/basic",
+    "sketches/domino-tiling/basic",
+    "sketches/hankin-stars/basic",
+    "sketches/jali/de-bruijn",
+    "sketches/jali/hankin",
+    "sketches/jali/pointillist",
+    "sketches/jali/pointillist-sun"
    ]
   },
   {
@@ -258,7 +270,16 @@
     "sketches/fractal-grid/b&w-moving-origin",
     "sketches/fractal-grid/basic",
     "sketches/a-problem-with-rectangles/breaking-down",
-    "sketches/a-problem-with-rectangles/breaking-down-complimentary"
+    "sketches/a-problem-with-rectangles/breaking-down-complimentary",
+    "sketches/domain-polygon/infinite/infinite-list",
+    "sketches/domain-polygon/infinite/infinite-loop",
+    "sketches/domain-polygon/infinite/infinite-pop",
+    "sketches/domain-polygon/infinite/infinite-slide",
+    "sketches/domain-polygon/window/sketch-distort-bevel",
+    "sketches/domain-polygon/window/sketch-distort-cusp",
+    "sketches/domain-polygon/window/sketch-distort-fixed",
+    "sketches/domain-polygon/window/sketch-panes",
+    "sketches/straight-skeleton/basic"
    ]
   },
   {
@@ -302,7 +323,8 @@
     "sketches/flatland/flatland-grid",
     "sketches/blinds/blinds",
     "sketches/blinds/collapse",
-    "sketches/blinds/collapse-cusp"
+    "sketches/blinds/collapse-cusp",
+    "sketches/sol-lewitt/change-your-mind"
    ]
   },
   {
@@ -375,7 +397,17 @@
     "sketches/differential-growth/paros",
     "sketches/sdf-hatch/jali",
     "sketches/sdf-hatch/jali-shafts",
-    "sketches/sdf-hatch/jali-volumetric"
+    "sketches/sdf-hatch/jali-volumetric",
+    "sketches/city-map/toronto-blocks",
+    "sketches/city-map/toronto-postal-code",
+    "sketches/city-map/toronto-streets",
+    "sketches/ct-scan/fruit",
+    "sketches/dialogue/blinds",
+    "sketches/dialogue/lamp",
+    "sketches/road-network/every-route",
+    "sketches/stepwell/pixel",
+    "sketches/stepwell/pixel-automaton",
+    "sketches/stepwell/volumetric"
    ]
   },
   {
@@ -421,7 +453,11 @@
     "sketches/differential-growth/differential-growth",
     "sketches/gears/haberdashery-train",
     "sketches/physarum/gpu-million",
-    "sketches/tentacle/octopus"
+    "sketches/tentacle/octopus",
+    "sketches/boids/flock-nalee",
+    "sketches/optimal-transport/basic",
+    "sketches/sri-yantra/calibrate",
+    "sketches/tentacle/octopus-pixel"
    ]
   },
   {
@@ -507,7 +543,20 @@
     "sketches/chladni/hatch-ticks-b",
     "sketches/chladni/hatch-ticks-c",
     "sketches/chladni/hatch-ticks-d",
-    "sketches/sdf-hatch/flow-field"
+    "sketches/sdf-hatch/flow-field",
+    "sketches/circle-inversion/basic",
+    "sketches/circle-inversion/letters",
+    "sketches/circle-inversion/letters-squares",
+    "sketches/circle-inversion/lines",
+    "sketches/circle-inversion/lines-polygons",
+    "sketches/circle-inversion/mixed",
+    "sketches/circle-inversion/shapes",
+    "sketches/circle-inversion/squares",
+    "sketches/circle-inversion/triangles",
+    "sketches/quasicrystal/basic",
+    "sketches/sdf-hatch/flow-field-nalee",
+    "sketches/sdf-hatch/flow-field-secret",
+    "sketches/wind/toronto-worn"
    ]
   },
   {

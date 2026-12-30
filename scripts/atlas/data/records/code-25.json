@@ -1,0 +1,632 @@
+[
+  {
+    "id": "sketches/domino-tiling/basic",
+    "description": "Random domino tiling of an order-160 Aztec diamond, grown by domino shuffling and coloured by slide direction",
+    "concepts": [
+      "order-vs-chaos",
+      "emergence",
+      "chance-operations"
+    ],
+    "techniques": [
+      "domino-shuffling",
+      "tiling"
+    ],
+    "forms": [
+      "tiles",
+      "rectangles",
+      "circles"
+    ],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [],
+    "notable": "The arctic circle theorem on view: corners freeze into brickwork while only a round middle stays disordered"
+  },
+  {
+    "id": "sketches/hankin-stars/basic",
+    "description": "Hankin's polygons-in-contact stars drawn in every tile of an octagon-and-square tiling, as flat two-tone fills",
+    "concepts": [
+      "grid-study",
+      "architecture",
+      "systematic-variation"
+    ],
+    "techniques": [
+      "hankin-method",
+      "tiling"
+    ],
+    "forms": [
+      "stars",
+      "polygons",
+      "tiles",
+      "grid"
+    ],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [
+      "ernest-hanbury-hankin"
+    ],
+    "notable": "Each tile is worked out alone, yet rays leaving shared edge midpoints at one angle join into a single pattern"
+  },
+  {
+    "id": "sketches/jali/de-bruijn",
+    "description": "A jali window with a Penrose screen built by De Bruijn's multigrid; wide rhombi are cut out, narrow ones stay stone",
+    "concepts": [
+      "architecture",
+      "order-vs-chaos",
+      "negative-space"
+    ],
+    "techniques": [
+      "de-bruijn-multigrid",
+      "tiling",
+      "clipping-mask"
+    ],
+    "forms": [
+      "windows",
+      "polygons",
+      "stars",
+      "tiles"
+    ],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [
+      "roger-penrose",
+      "nicolaas-de-bruijn"
+    ],
+    "notable": "Leaving the thin rhombi solid swells the bars into stars and darts that never settle into a repeat"
+  },
+  {
+    "id": "sketches/jali/hankin",
+    "description": "A jali window of Hankin stars on a 4.6.12 tiling, the ray angle drifting from foot to point so the stars sharpen",
+    "concepts": [
+      "architecture",
+      "systematic-variation",
+      "negative-space"
+    ],
+    "techniques": [
+      "hankin-method",
+      "tiling",
+      "clipping-mask"
+    ],
+    "forms": [
+      "windows",
+      "stars",
+      "polygons"
+    ],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [
+      "ernest-hanbury-hankin"
+    ],
+    "notable": "The angle belongs to the edge midpoint, not the tile, so one pattern goes from near-polygons to thin stars without a seam"
+  },
+  {
+    "id": "sketches/jali/pointillist",
+    "description": "Sunset through a star-pierced jali into a dark room, made only of Poisson-disk dots in a few flat unmixed pigments",
+    "concepts": [
+      "color-study",
+      "architecture",
+      "landscape"
+    ],
+    "techniques": [
+      "poisson-disk",
+      "error-diffusion",
+      "stippling",
+      "raycasting",
+      "tiling"
+    ],
+    "forms": [
+      "dots",
+      "windows",
+      "stars"
+    ],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "generated",
+    "influences": [],
+    "notable": "No picture lies under the dots: the scene is a light function, and its colours exist only as averages of neighbouring pigments"
+  },
+  {
+    "id": "sketches/jali/pointillist-sun",
+    "description": "A day of sun crossing a pointillist jali, its light swinging over the floor as fixed dots switch pigment on the GPU",
+    "concepts": [
+      "color-study",
+      "architecture",
+      "landscape"
+    ],
+    "techniques": [
+      "poisson-disk",
+      "ordered-dithering",
+      "stippling",
+      "raycasting",
+      "shader"
+    ],
+    "forms": [
+      "dots",
+      "windows",
+      "stars"
+    ],
+    "medium": "webgl",
+    "motion": "animated",
+    "palette": "generated",
+    "influences": [],
+    "notable": "The dots never move: each keeps its own threshold, so it changes pigment only when the light on it does"
+  },
+  {
+    "id": "sketches/nalee/sketches/ascii",
+    "description": "A wave turns a dot grid into box-drawing nalee pipes, each cell flickering through symbols first, then clears it again",
+    "concepts": [
+      "typography",
+      "weaving-structure",
+      "order-vs-chaos"
+    ],
+    "techniques": [
+      "space-filling",
+      "random-walk",
+      "ascii-render"
+    ],
+    "forms": [
+      "glyphs",
+      "dots",
+      "lines",
+      "grid"
+    ],
+    "medium": "canvas2d",
+    "motion": "animated",
+    "palette": "curated-palettes",
+    "influences": [
+      "ertdfgcvb"
+    ],
+    "system": "nalee",
+    "notable": "Walkers run once and leave a lookup table, so play.core can answer each character cell the way a fragment shader would"
+  },
+  {
+    "id": "sketches/nalee/sketches/chrome",
+    "description": "Fat nalee pipes on a coarse sheared grid shaded as streaked liquid chrome, with four-pointed stars and lens glints",
+    "concepts": [
+      "typography",
+      "homage",
+      "tool-study"
+    ],
+    "techniques": [
+      "space-filling",
+      "random-walk",
+      "distance-field",
+      "shader",
+      "noise-field"
+    ],
+    "forms": [
+      "letterforms",
+      "ribbons",
+      "curves",
+      "stars"
+    ],
+    "medium": "webgl",
+    "motion": "animated",
+    "palette": "generated",
+    "influences": [
+      "y2k-tour-logos"
+    ],
+    "system": "nalee",
+    "notable": "A walker that dies on its first cell has no direction to be a pipe in, so it becomes a four-pointed star"
+  },
+  {
+    "id": "sketches/nalee/sketches/iridescent",
+    "description": "Fat nalee pipes on black filled with drifting iridescent bands, diffused in from their outlines by a Laplace solve",
+    "concepts": [
+      "color-study",
+      "homage"
+    ],
+    "techniques": [
+      "space-filling",
+      "random-walk",
+      "distance-field",
+      "diffusion",
+      "shader",
+      "gradients"
+    ],
+    "forms": [
+      "ribbons",
+      "bands",
+      "curves",
+      "blobs"
+    ],
+    "medium": "webgl",
+    "motion": "animated",
+    "palette": "generated",
+    "influences": [
+      "zach-lieberman"
+    ],
+    "system": "nalee",
+    "notable": "Nothing is lit: the blue and orange fringes come from running the settled values through a cosine palette with channels out of step"
+  },
+  {
+    "id": "sketches/nalee/sketches/pixel-sort",
+    "description": "Nalee walkers drag the pixels of a simple shaded picture along their paths, leaving the gaps between bodies untouched",
+    "concepts": [
+      "process-as-image",
+      "order-vs-chaos",
+      "tool-study"
+    ],
+    "techniques": [
+      "space-filling",
+      "random-walk",
+      "pixel-sorting",
+      "pixel-manipulation",
+      "image-sampling"
+    ],
+    "forms": [
+      "ribbons",
+      "lines",
+      "circles",
+      "rectangles"
+    ],
+    "medium": "canvas2d",
+    "motion": "animated",
+    "palette": "curated-palettes",
+    "influences": [],
+    "system": "nalee",
+    "notable": "Because the pixels between the bodies never move, the original picture stays readable in the gaps"
+  },
+  {
+    "id": "sketches/nalee/sketches/secret",
+    "description": "A page of one-ink nalee that is really several closed lines; a loupe fills them to reveal a composition of plain shapes",
+    "concepts": [
+      "negative-space",
+      "order-vs-chaos",
+      "chance-operations"
+    ],
+    "techniques": [
+      "space-filling",
+      "random-walk",
+      "maze-generation",
+      "spanning-tree"
+    ],
+    "forms": [
+      "lines",
+      "curves",
+      "circles",
+      "polygons"
+    ],
+    "medium": "canvas2d",
+    "motion": "interactive",
+    "palette": "cusphanger",
+    "influences": [],
+    "system": "nalee",
+    "notable": "The secret is purely topological: each shape is one closed line round its own spanning tree, and nothing joins two shapes"
+  },
+  {
+    "id": "sketches/optimal-transport/basic",
+    "description": "A 48x48 grid of tonal cells travels from a noise picture to a diagonal wave and back by a near-cheapest assignment",
+    "concepts": [
+      "process-as-image",
+      "order-vs-chaos"
+    ],
+    "techniques": [
+      "optimal-transport",
+      "noise-field",
+      "trig-waves",
+      "gradients"
+    ],
+    "forms": [
+      "cells",
+      "grid",
+      "waves"
+    ],
+    "medium": "canvas2d",
+    "motion": "animated",
+    "palette": "cusphanger",
+    "influences": [],
+    "notable": "Four million random swaps, each kept only if it lowers the total cost, stand in for the slow exact assignment"
+  },
+  {
+    "id": "sketches/quasicrystal/basic",
+    "description": "Seven plane waves at even angles summed per pixel and cut into four flat colour bands, giving rosettes that never repeat",
+    "concepts": [
+      "order-vs-chaos",
+      "op-art",
+      "emergence"
+    ],
+    "techniques": [
+      "trig-waves",
+      "quasicrystal",
+      "pixel-manipulation"
+    ],
+    "forms": [
+      "field",
+      "circles",
+      "bands"
+    ],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [],
+    "notable": "No shift lines up seven waves again exactly, but near misses keep bringing back the same rosettes"
+  },
+  {
+    "id": "sketches/road-network/every-route",
+    "description": "Every near-shortest route between two spots in a Toronto postal area, drawn as parallel ribbons on a coarse grid",
+    "concepts": [
+      "systematic-variation",
+      "found-composition",
+      "landscape"
+    ],
+    "techniques": [
+      "pathfinding",
+      "grid-snapping"
+    ],
+    "forms": [
+      "lines",
+      "ribbons",
+      "arcs",
+      "grid"
+    ],
+    "medium": "canvas2d",
+    "motion": "animated",
+    "palette": "curated-palettes",
+    "influences": [],
+    "notable": "A street is as wide as the number of routes on it, and streets no route uses are never drawn, so a city becomes a transit diagram"
+  },
+  {
+    "id": "sketches/sdf-hatch/flow-field-nalee",
+    "description": "A raymarched still life of solids drawn by nalee walkers that follow its flow on a lattice, line weight carrying tone",
+    "concepts": [
+      "weaving-structure",
+      "process-as-image"
+    ],
+    "techniques": [
+      "ray-marching",
+      "sdf",
+      "flow-field",
+      "space-filling",
+      "hatching"
+    ],
+    "forms": [
+      "lines",
+      "circles",
+      "field"
+    ],
+    "medium": "mixed",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [],
+    "system": "nalee",
+    "notable": "Spacing stays even and only the weight shades; two modes redraw the whole scene as one closed line round a spanning tree"
+  },
+  {
+    "id": "sketches/sdf-hatch/flow-field-secret",
+    "description": "Even-weight nalee lines flow over a hidden raymarched form; a loupe restores its light as weight and its parts as colour",
+    "concepts": [
+      "negative-space",
+      "optical-vibration"
+    ],
+    "techniques": [
+      "ray-marching",
+      "sdf",
+      "flow-field",
+      "space-filling",
+      "hatching"
+    ],
+    "forms": [
+      "lines",
+      "field",
+      "curves"
+    ],
+    "medium": "mixed",
+    "motion": "interactive",
+    "palette": "curated-palettes",
+    "influences": [],
+    "system": "nalee",
+    "notable": "Every line has the same ink and weight, so Borromean rings are there only in which way the lines run"
+  },
+  {
+    "id": "sketches/sol-lewitt/change-your-mind",
+    "description": "LeWitt Wall Drawing 1113 lays itself in broken colour bands until you draw on it, and new bands follow your line",
+    "concepts": [
+      "homage",
+      "chance-operations",
+      "process-as-image"
+    ],
+    "techniques": [
+      "offset-curves",
+      "clipping-mask"
+    ],
+    "forms": [
+      "bands",
+      "stripes",
+      "triangles",
+      "curves"
+    ],
+    "medium": "canvas2d",
+    "motion": "interactive",
+    "palette": "custom-hex",
+    "influences": [
+      "sol-lewitt"
+    ],
+    "notable": "Answers LeWitt's sentence on changing one's mind midway: pressing ends the plan for good, drops that colour, and cannot be undone"
+  },
+  {
+    "id": "sketches/sri-yantra/calibrate",
+    "description": "Nine loose triangles adjust until a Sri Yantra closes, ringed by 28 eyepieces zooming in on its remaining errors",
+    "concepts": [
+      "order-vs-chaos",
+      "process-as-image",
+      "emergence"
+    ],
+    "techniques": [
+      "constraint-solving",
+      "shader"
+    ],
+    "forms": [
+      "triangles",
+      "circles",
+      "polygons"
+    ],
+    "medium": "mixed",
+    "motion": "animated",
+    "palette": "curated-palettes",
+    "influences": [
+      "sri-yantra"
+    ],
+    "notable": "The 43 small triangles are never drawn: colour counts overlaps, so they appear only once lines meet, checked at up to 10^10 zoom"
+  },
+  {
+    "id": "sketches/stepwell/pixel",
+    "description": "Chand Baori as isometric pixel art, near half cut away, with people fetching water and the sun swinging over the stairs",
+    "concepts": [
+      "architecture",
+      "figuration",
+      "systematic-variation"
+    ],
+    "techniques": [
+      "isometric-projection",
+      "rasterization",
+      "shadow-mapping",
+      "pixel-manipulation"
+    ],
+    "forms": [
+      "stairs",
+      "isometric-blocks",
+      "triangles"
+    ],
+    "medium": "canvas2d",
+    "motion": "animated",
+    "palette": "cusphanger",
+    "influences": [
+      "chand-baori"
+    ],
+    "system": "pixel-engine",
+    "notable": "Treads are longer than the real ones, or flights descending away from the viewer would hide behind their own steps"
+  },
+  {
+    "id": "sketches/stepwell/pixel-automaton",
+    "description": "An isometric pixel-art stepwell whose stairs are laid by an elementary cellular automaton, one generation per tier",
+    "concepts": [
+      "architecture",
+      "emergence",
+      "order-vs-chaos"
+    ],
+    "techniques": [
+      "cellular-automata",
+      "isometric-projection",
+      "rasterization",
+      "shadow-mapping",
+      "pixel-manipulation"
+    ],
+    "forms": [
+      "stairs",
+      "isometric-blocks",
+      "triangles"
+    ],
+    "medium": "canvas2d",
+    "motion": "animated",
+    "palette": "cusphanger",
+    "influences": [
+      "chand-baori"
+    ],
+    "system": "pixel-engine",
+    "notable": "Rule 32 is exactly how Chand Baori is built, until a flaw in the top row unpicks the weave on the way down"
+  },
+  {
+    "id": "sketches/stepwell/volumetric",
+    "description": "Low sun falls in dusty shafts through a colonnade onto the diamond stairs of Chand Baori, raymarched through a shadow map",
+    "concepts": [
+      "architecture",
+      "landscape"
+    ],
+    "techniques": [
+      "ray-marching",
+      "shadow-mapping",
+      "noise-field",
+      "shader"
+    ],
+    "forms": [
+      "stairs",
+      "triangles",
+      "arcs"
+    ],
+    "medium": "webgl",
+    "motion": "animated",
+    "palette": "custom-hex",
+    "influences": [
+      "chand-baori"
+    ],
+    "notable": "Bounced sunlight is recomputed every frame into a tiny 3D grid, while visible sky is baked once from many directions"
+  },
+  {
+    "id": "sketches/straight-skeleton/basic",
+    "description": "The canvas cut into irregular convex polygons, each split by its straight skeleton into flat facets like hip roofs",
+    "concepts": [
+      "architecture",
+      "color-study",
+      "systematic-variation"
+    ],
+    "techniques": [
+      "straight-skeleton",
+      "recursive-subdivision"
+    ],
+    "forms": [
+      "polygons",
+      "triangles"
+    ],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [],
+    "notable": "Facets are coloured by the direction their edge faces, so one light seems to fall across every roof"
+  },
+  {
+    "id": "sketches/tentacle/octopus-pixel",
+    "description": "An octopus as isometric pixel art on the seabed, arms spread and tips curling, built from depth-buffered balls",
+    "concepts": [
+      "figuration",
+      "tool-study"
+    ],
+    "techniques": [
+      "isometric-projection",
+      "rasterization",
+      "shadow-mapping",
+      "trig-waves",
+      "pixel-manipulation"
+    ],
+    "forms": [
+      "spirals",
+      "curves",
+      "circles"
+    ],
+    "medium": "canvas2d",
+    "motion": "animated",
+    "palette": "cusphanger",
+    "influences": [],
+    "system": "pixel-engine",
+    "notable": "Markings are looked up in the frame of the ball that won each pixel, so skin and suckers travel with the arm and never swim"
+  },
+  {
+    "id": "sketches/wind/toronto-worn",
+    "description": "A Toronto postal area packed with strokes, its lee side worn loose and carried off by the recorded wind of one real day",
+    "concepts": [
+      "landscape",
+      "order-vs-chaos",
+      "process-as-image"
+    ],
+    "techniques": [
+      "flow-field",
+      "space-filling",
+      "noise-field",
+      "collision"
+    ],
+    "forms": [
+      "lines",
+      "grid",
+      "curves",
+      "field"
+    ],
+    "medium": "canvas2d",
+    "motion": "static",
+    "palette": "cusphanger",
+    "influences": [],
+    "notable": "Distance from the city is time of day, so the stream of strokes bends where the wind turned that August"
+  }
+]

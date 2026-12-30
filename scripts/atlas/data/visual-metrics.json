@@ -554,6 +554,22 @@
    "#d080c0"
   ]
  },
+ "sketches/boids/flock-nalee": {
+  "bg": "#361e1c",
+  "bgL": 0.266,
+  "meanL": 0.272,
+  "meanC": 0.0376,
+  "ink": 0.025,
+  "hue": 15,
+  "hueShare": 1,
+  "colors": [
+   "#504040",
+   "#504030",
+   "#605050",
+   "#503030",
+   "#605040"
+  ]
+ },
  "sketches/boids/gradient": {
   "bg": "#5fab9f",
   "bgL": 0.689,
@@ -858,6 +874,150 @@
    "#504050"
   ]
  },
+ "sketches/circle-inversion/basic": {
+  "bg": "#080d07",
+  "bgL": 0.151,
+  "meanL": 0.385,
+  "meanC": 0.0626,
+  "ink": 0.554,
+  "hue": 225,
+  "hueShare": 0.48,
+  "colors": [
+   "#308090",
+   "#9050c0",
+   "#9060d0",
+   "#60b0d0",
+   "#3080a0"
+  ]
+ },
+ "sketches/circle-inversion/letters": {
+  "bg": "#9f968f",
+  "bgL": 0.679,
+  "meanL": 0.666,
+  "meanC": 0.041,
+  "ink": 0.803,
+  "hue": 75,
+  "hueShare": 0.685,
+  "colors": [
+   "#f0f0f0",
+   "#e0e0f0",
+   "#503000",
+   "#603010",
+   "#705030"
+  ]
+ },
+ "sketches/circle-inversion/letters-squares": {
+  "bg": "#544e2e",
+  "bgL": 0.421,
+  "meanL": 0.438,
+  "meanC": 0.0623,
+  "ink": 0.787,
+  "hue": 105,
+  "hueShare": 0.864,
+  "colors": [
+   "#101000",
+   "#000000",
+   "#909040",
+   "#b0b050",
+   "#101010"
+  ]
+ },
+ "sketches/circle-inversion/lines": {
+  "bg": "#9b7468",
+  "bgL": 0.594,
+  "meanL": 0.652,
+  "meanC": 0.0456,
+  "ink": 0.645,
+  "hue": 45,
+  "hueShare": 0.87,
+  "colors": [
+   "#e0f0f0",
+   "#a09080",
+   "#602000",
+   "#b0a090",
+   "#b0a0a0"
+  ]
+ },
+ "sketches/circle-inversion/lines-polygons": {
+  "bg": "#725a46",
+  "bgL": 0.486,
+  "meanL": 0.501,
+  "meanC": 0.063,
+  "ink": 0.783,
+  "hue": 45,
+  "hueShare": 0.793,
+  "colors": [
+   "#000000",
+   "#f0a080",
+   "#c08060",
+   "#e09070",
+   "#302010"
+  ]
+ },
+ "sketches/circle-inversion/mixed": {
+  "bg": "#3a4d39",
+  "bgL": 0.398,
+  "meanL": 0.466,
+  "meanC": 0.0603,
+  "ink": 0.895,
+  "hue": 15,
+  "hueShare": 0.67,
+  "colors": [
+   "#101000",
+   "#f090b0",
+   "#001000",
+   "#f0a0b0",
+   "#e090a0"
+  ]
+ },
+ "sketches/circle-inversion/shapes": {
+  "bg": "#b9749a",
+  "bgL": 0.644,
+  "meanL": 0.664,
+  "meanC": 0.0638,
+  "ink": 0.87,
+  "hue": 45,
+  "hueShare": 0.611,
+  "colors": [
+   "#f0f0f0",
+   "#602000",
+   "#602010",
+   "#703020",
+   "#703010"
+  ]
+ },
+ "sketches/circle-inversion/squares": {
+  "bg": "#2e311c",
+  "bgL": 0.304,
+  "meanL": 0.472,
+  "meanC": 0.0648,
+  "ink": 0.837,
+  "hue": 105,
+  "hueShare": 0.939,
+  "colors": [
+   "#000000",
+   "#c0b050",
+   "#b0a050",
+   "#a09040",
+   "#908040"
+  ]
+ },
+ "sketches/circle-inversion/triangles": {
+  "bg": "#3d6748",
+  "bgL": 0.474,
+  "meanL": 0.457,
+  "meanC": 0.0851,
+  "ink": 0.717,
+  "hue": 135,
+  "hueShare": 0.737,
+  "colors": [
+   "#70c050",
+   "#000000",
+   "#70b050",
+   "#000010",
+   "#100010"
+  ]
+ },
  "sketches/circle-pack": {
   "bg": "#00011d",
   "bgL": 0.11,
@@ -867,6 +1027,54 @@
   "hue": 255,
   "hueShare": 0.997,
   "colors": []
+ },
+ "sketches/city-map/toronto-blocks": {
+  "bg": "#e4d1c7",
+  "bgL": 0.874,
+  "meanL": 0.785,
+  "meanC": 0.0593,
+  "ink": 0.774,
+  "hue": 45,
+  "hueShare": 0.515,
+  "colors": [
+   "#f0e0e0",
+   "#f0f0f0",
+   "#a05020",
+   "#f0f0e0",
+   "#c0a090"
+  ]
+ },
+ "sketches/city-map/toronto-postal-code": {
+  "bg": "#fae9e1",
+  "bgL": 0.945,
+  "meanL": 0.899,
+  "meanC": 0.0279,
+  "ink": 0.154,
+  "hue": 75,
+  "hueShare": 0.505,
+  "colors": [
+   "#b0a090",
+   "#b0a080",
+   "#b09080",
+   "#c0b090",
+   "#b0a0a0"
+  ]
+ },
+ "sketches/city-map/toronto-streets": {
+  "bg": "#120609",
+  "bgL": 0.144,
+  "meanL": 0.2,
+  "meanC": 0.0246,
+  "ink": 0.109,
+  "hue": null,
+  "hueShare": 0,
+  "colors": [
+   "#302030",
+   "#202030",
+   "#202020",
+   "#201020",
+   "#302020"
+  ]
  },
  "sketches/clearloop/animated-stretch": {
   "bg": "#ebe3c7",
@@ -1495,6 +1703,22 @@
    "#f000f0"
   ]
  },
+ "sketches/ct-scan/fruit": {
+  "bg": "#000000",
+  "bgL": 0,
+  "meanL": 0.108,
+  "meanC": 0,
+  "ink": 0.205,
+  "hue": null,
+  "hueShare": 0,
+  "colors": [
+   "#707070",
+   "#606060",
+   "#505050",
+   "#404040",
+   "#808080"
+  ]
+ },
  "sketches/curve-particles/backdrop": {
   "bg": "#eb4899",
   "bgL": 0.654,
@@ -1607,6 +1831,22 @@
    "#001030"
   ]
  },
+ "sketches/de-bruijn/basic": {
+  "bg": "#4f963a",
+  "bgL": 0.606,
+  "meanL": 0.636,
+  "meanC": 0.1385,
+  "ink": 0.583,
+  "hue": 135,
+  "hueShare": 0.74,
+  "colors": [
+   "#308000",
+   "#307000",
+   "#207000",
+   "#50b080",
+   "#50c0a0"
+  ]
+ },
  "sketches/development-of-concrete-art/fibonacci": {
   "bg": "#fdfdfd",
   "bgL": 0.994,
@@ -1637,6 +1877,38 @@
    "#000000",
    "#707070",
    "#909090"
+  ]
+ },
+ "sketches/dialogue/blinds": {
+  "bg": "#101010",
+  "bgL": 0.173,
+  "meanL": 0.308,
+  "meanC": 0,
+  "ink": 0.432,
+  "hue": null,
+  "hueShare": 0,
+  "colors": [
+   "#303030",
+   "#404040",
+   "#505050",
+   "#606060",
+   "#707070"
+  ]
+ },
+ "sketches/dialogue/lamp": {
+  "bg": "#9a97b1",
+  "bgL": 0.688,
+  "meanL": 0.588,
+  "meanC": 0.0706,
+  "ink": 0.772,
+  "hue": 285,
+  "hueShare": 0.987,
+  "colors": [
+   "#504080",
+   "#707090",
+   "#403080",
+   "#7060a0",
+   "#706090"
   ]
  },
  "sketches/differential-growth": {
@@ -1991,6 +2263,64 @@
    "#d090d0"
   ]
  },
+ "sketches/domain-polygon/infinite/infinite-list": {
+  "bg": "#eff9df",
+  "bgL": 0.968,
+  "meanL": 0.968,
+  "meanC": 0.0357,
+  "ink": 0,
+  "hue": null,
+  "hueShare": 0,
+  "colors": []
+ },
+ "sketches/domain-polygon/infinite/infinite-loop": {
+  "bg": "#faefe9",
+  "bgL": 0.959,
+  "meanL": 0.937,
+  "meanC": 0.0304,
+  "ink": 0.094,
+  "hue": 45,
+  "hueShare": 1,
+  "colors": [
+   "#f03000",
+   "#f02000",
+   "#f08060",
+   "#f0c0a0",
+   "#f05010"
+  ]
+ },
+ "sketches/domain-polygon/infinite/infinite-pop": {
+  "bg": "#f9f4f3",
+  "bgL": 0.971,
+  "meanL": 0.955,
+  "meanC": 0.018,
+  "ink": 0.068,
+  "hue": 15,
+  "hueShare": 0.964,
+  "colors": [
+   "#f00040",
+   "#f00050",
+   "#f0c0c0",
+   "#f02060",
+   "#f0a0b0"
+  ]
+ },
+ "sketches/domain-polygon/infinite/infinite-slide": {
+  "bg": "#f5ebdf",
+  "bgL": 0.945,
+  "meanL": 0.939,
+  "meanC": 0.0281,
+  "ink": 0.08,
+  "hue": 75,
+  "hueShare": 0.998,
+  "colors": [
+   "#f0a000",
+   "#e0c090",
+   "#f0a010",
+   "#e0c0a0",
+   "#e0b060"
+  ]
+ },
  "sketches/domain-polygon/just-grid": {
   "bg": "#ffffff",
   "bgL": 1,
@@ -2048,6 +2378,48 @@
    "#f0e0d0"
   ]
  },
+ "sketches/domain-polygon/window/sketch-distort-bevel": {
+  "bg": "#f9efd5",
+  "bgL": 0.953,
+  "meanL": 0.953,
+  "meanC": 0.0357,
+  "ink": 0,
+  "hue": null,
+  "hueShare": 0,
+  "colors": []
+ },
+ "sketches/domain-polygon/window/sketch-distort-cusp": {
+  "bg": "#ebf9e8",
+  "bgL": 0.967,
+  "meanL": 0.965,
+  "meanC": 0.0321,
+  "ink": 0.065,
+  "hue": 135,
+  "hueShare": 1,
+  "colors": [
+   "#a0e090",
+   "#40f000",
+   "#50f000",
+   "#c0e0b0",
+   "#a0d080"
+  ]
+ },
+ "sketches/domain-polygon/window/sketch-distort-fixed": {
+  "bg": "#ffffff",
+  "bgL": 1,
+  "meanL": 0.984,
+  "meanC": 0.0047,
+  "ink": 0.063,
+  "hue": 165,
+  "hueShare": 0.753,
+  "colors": [
+   "#c0f0e0",
+   "#d0f0e0",
+   "#e0e0d0",
+   "#e0e0e0",
+   "#b0e0e0"
+  ]
+ },
  "sketches/domain-polygon/window/sketch-gridlines": {
   "bg": "#ffffff",
   "bgL": 1,
@@ -2062,6 +2434,22 @@
    "#f0d0e0",
    "#f0d0d0",
    "#f0f0a0"
+  ]
+ },
+ "sketches/domain-polygon/window/sketch-panes": {
+  "bg": "#c4cfb7",
+  "bgL": 0.839,
+  "meanL": 0.807,
+  "meanC": 0.0344,
+  "ink": 0.211,
+  "hue": 15,
+  "hueShare": 0.667,
+  "colors": [
+   "#f0f0f0",
+   "#c03060",
+   "#e0e0c0",
+   "#b03060",
+   "#a03060"
   ]
  },
  "sketches/domain-polygon/window/sketch-tessellated": {
@@ -2110,6 +2498,22 @@
    "#504010",
    "#503020",
    "#505010"
+  ]
+ },
+ "sketches/domino-tiling/basic": {
+  "bg": "#7a706d",
+  "bgL": 0.553,
+  "meanL": 0.548,
+  "meanC": 0.0703,
+  "ink": 0.595,
+  "hue": 345,
+  "hueShare": 0.291,
+  "colors": [
+   "#008090",
+   "#103000",
+   "#a06020",
+   "#f080d0",
+   "#a07090"
   ]
  },
  "sketches/electric-field/basic": {
@@ -2865,6 +3269,22 @@
    "#e0c0a0"
   ]
  },
+ "sketches/hankin-stars/basic": {
+  "bg": "#be3a73",
+  "bgL": 0.557,
+  "meanL": 0.647,
+  "meanC": 0.1246,
+  "ink": 0.61,
+  "hue": 345,
+  "hueShare": 0.42,
+  "colors": [
+   "#70c0e0",
+   "#a06090",
+   "#80a0c0",
+   "#9090b0",
+   "#60c0e0"
+  ]
+ },
  "sketches/hatch-color-fractions": {
   "bg": "#013227",
   "bgL": 0.283,
@@ -2945,6 +3365,38 @@
    "#002050"
   ]
  },
+ "sketches/jali/de-bruijn": {
+  "bg": "#eaf6f8",
+  "bgL": 0.965,
+  "meanL": 0.771,
+  "meanC": 0.0506,
+  "ink": 0.482,
+  "hue": 45,
+  "hueShare": 0.407,
+  "colors": [
+   "#602000",
+   "#703010",
+   "#603000",
+   "#407000",
+   "#704010"
+  ]
+ },
+ "sketches/jali/hankin": {
+  "bg": "#0b0f07",
+  "bgL": 0.161,
+  "meanL": 0.34,
+  "meanC": 0.0446,
+  "ink": 0.481,
+  "hue": 135,
+  "hueShare": 0.485,
+  "colors": [
+   "#607060",
+   "#608060",
+   "#708060",
+   "#707060",
+   "#600060"
+  ]
+ },
  "sketches/jali/mexico": {
   "bg": "#336fe3",
   "bgL": 0.568,
@@ -2961,20 +3413,52 @@
    "#000040"
   ]
  },
- "sketches/jali/truchet": {
-  "bg": "#f1d96d",
-  "bgL": 0.884,
-  "meanL": 0.732,
-  "meanC": 0.1199,
-  "ink": 0.387,
-  "hue": 105,
-  "hueShare": 0.652,
+ "sketches/jali/pointillist": {
+  "bg": "#180b0e",
+  "bgL": 0.17,
+  "meanL": 0.337,
+  "meanC": 0.0481,
+  "ink": 0.431,
+  "hue": 45,
+  "hueShare": 0.731,
   "colors": [
-   "#803020",
-   "#803030",
-   "#903030",
-   "#703020",
-   "#702020"
+   "#a06040",
+   "#906040",
+   "#604030",
+   "#b07050",
+   "#d09060"
+  ]
+ },
+ "sketches/jali/pointillist-sun": {
+  "bg": "#1b0c10",
+  "bgL": 0.178,
+  "meanL": 0.346,
+  "meanC": 0.0476,
+  "ink": 0.424,
+  "hue": 45,
+  "hueShare": 0.618,
+  "colors": [
+   "#604030",
+   "#906040",
+   "#805040",
+   "#704030",
+   "#a07050"
+  ]
+ },
+ "sketches/jali/truchet": {
+  "bg": "#feb100",
+  "bgL": 0.813,
+  "meanL": 0.697,
+  "meanC": 0.1903,
+  "ink": 0.427,
+  "hue": 75,
+  "hueShare": 0.529,
+  "colors": [
+   "#8020d0",
+   "#8020c0",
+   "#7020e0",
+   "#7020d0",
+   "#9030b0"
   ]
  },
  "sketches/kelly-nalee/animated-awnings": {
@@ -3909,6 +4393,22 @@
    "#c08070"
   ]
  },
+ "sketches/nalee/sketches/ascii": {
+  "bg": "#0722d0",
+  "bgL": 0.411,
+  "meanL": 0.413,
+  "meanC": 0.242,
+  "ink": 0.056,
+  "hue": 255,
+  "hueShare": 0.919,
+  "colors": [
+   "#3010b0",
+   "#2030b0",
+   "#3030a0",
+   "#3040a0",
+   "#404090"
+  ]
+ },
  "sketches/nalee/sketches/asymmetric": {
   "bg": "#101018",
   "bgL": 0.177,
@@ -4005,6 +4505,22 @@
    "#f06050"
   ]
  },
+ "sketches/nalee/sketches/chrome": {
+  "bg": "#0c0727",
+  "bgL": 0.162,
+  "meanL": 0.432,
+  "meanC": 0.064,
+  "ink": 0.539,
+  "hue": 285,
+  "hueShare": 0.977,
+  "colors": [
+   "#b0b0e0",
+   "#c0c0e0",
+   "#202040",
+   "#f0f0f0",
+   "#a0a0d0"
+  ]
+ },
  "sketches/nalee/sketches/clipped-domain": {
   "bg": "#101018",
   "bgL": 0.177,
@@ -4085,6 +4601,22 @@
    "#b08090"
   ]
  },
+ "sketches/nalee/sketches/iridescent": {
+  "bg": "#000000",
+  "bgL": 0,
+  "meanL": 0.286,
+  "meanC": 0.0297,
+  "ink": 0.504,
+  "hue": 255,
+  "hueShare": 0.336,
+  "colors": [
+   "#c0b0a0",
+   "#b0b0b0",
+   "#203040",
+   "#404060",
+   "#304050"
+  ]
+ },
  "sketches/nalee/sketches/pipes-3d": {
   "bg": "#3b00ac",
   "bgL": 0.368,
@@ -4099,6 +4631,22 @@
    "#7030c0",
    "#502090",
    "#8050d0"
+  ]
+ },
+ "sketches/nalee/sketches/pixel-sort": {
+  "bg": "#aeb2ad",
+  "bgL": 0.759,
+  "meanL": 0.669,
+  "meanC": 0.0486,
+  "ink": 0.762,
+  "hue": 45,
+  "hueShare": 0.935,
+  "colors": [
+   "#f0f0e0",
+   "#808070",
+   "#707070",
+   "#606060",
+   "#b04020"
   ]
  },
  "sketches/nalee/sketches/polar": {
@@ -4293,6 +4841,22 @@
    "#b01050"
   ]
  },
+ "sketches/nalee/sketches/secret": {
+  "bg": "#edebf7",
+  "bgL": 0.945,
+  "meanL": 0.755,
+  "meanC": 0.0503,
+  "ink": 0.839,
+  "hue": 285,
+  "hueShare": 0.425,
+  "colors": [
+   "#b0a090",
+   "#b09080",
+   "#b0a080",
+   "#c0c0b0",
+   "#b0a0a0"
+  ]
+ },
  "sketches/nalee/sketches/shrink-domain": {
   "bg": "#201c1d",
   "bgL": 0.231,
@@ -4465,6 +5029,22 @@
    "#a0a0a0",
    "#505050",
    "#909090"
+  ]
+ },
+ "sketches/optimal-transport/basic": {
+  "bg": "#a6682c",
+  "bgL": 0.574,
+  "meanL": 0.569,
+  "meanC": 0.107,
+  "ink": 0.586,
+  "hue": 45,
+  "hueShare": 0.553,
+  "colors": [
+   "#805000",
+   "#705000",
+   "#605000",
+   "#505000",
+   "#c08050"
   ]
  },
  "sketches/paint-without-thinking/arcs": {
@@ -4986,6 +5566,22 @@
    "#00e060"
   ]
  },
+ "sketches/quasicrystal/basic": {
+  "bg": "#db9098",
+  "bgL": 0.731,
+  "meanL": 0.736,
+  "meanC": 0.0858,
+  "ink": 0.465,
+  "hue": 15,
+  "hueShare": 0.971,
+  "colors": [
+   "#f0c0d0",
+   "#b06060",
+   "#f0b0c0",
+   "#c06070",
+   "#e0b0b0"
+  ]
+ },
  "sketches/quine": {
   "bg": "#0a0a0a",
   "bgL": 0.145,
@@ -5123,6 +5719,22 @@
    "#005000",
    "#008000",
    "#004000"
+  ]
+ },
+ "sketches/road-network/every-route": {
+  "bg": "#fef7e7",
+  "bgL": 0.977,
+  "meanL": 0.976,
+  "meanC": 0.0223,
+  "ink": 0.004,
+  "hue": null,
+  "hueShare": 0,
+  "colors": [
+   "#c0c0c0",
+   "#9090a0",
+   "#90a0a0",
+   "#103050",
+   "#d0d0c0"
   ]
  },
  "sketches/rubber-band-stipple/haberdashery": {
@@ -5493,6 +6105,38 @@
    "#9080b0"
   ]
  },
+ "sketches/sdf-hatch/flow-field-nalee": {
+  "bg": "#d3c7d7",
+  "bgL": 0.844,
+  "meanL": 0.834,
+  "meanC": 0.0385,
+  "ink": 0.646,
+  "hue": 15,
+  "hueShare": 0.378,
+  "colors": [
+   "#e0e0f0",
+   "#c0b090",
+   "#e0a0a0",
+   "#e0f0f0",
+   "#d0b0a0"
+  ]
+ },
+ "sketches/sdf-hatch/flow-field-secret": {
+  "bg": "#65589a",
+  "bgL": 0.503,
+  "meanL": 0.501,
+  "meanC": 0.1199,
+  "ink": 0.189,
+  "hue": 285,
+  "hueShare": 0.794,
+  "colors": [
+   "#1030c0",
+   "#3040b0",
+   "#3030b0",
+   "#2030b0",
+   "#0020d0"
+  ]
+ },
  "sketches/sdf-hatch/jali": {
   "bg": "#5e5a7b",
   "bgL": 0.484,
@@ -5726,6 +6370,22 @@
    "#909090"
   ]
  },
+ "sketches/sol-lewitt/change-your-mind": {
+  "bg": "#ffffff",
+  "bgL": 1,
+  "meanL": 0.999,
+  "meanC": 0.0005,
+  "ink": 0.004,
+  "hue": 255,
+  "hueShare": 1,
+  "colors": [
+   "#0070e0",
+   "#b0d0f0",
+   "#1070e0",
+   "#a0d0f0",
+   "#90c0f0"
+  ]
+ },
  "sketches/spectrum-colors-arranged-by-chance/rybitten-blinds": {
   "bg": "#86745d",
   "bgL": 0.57,
@@ -5740,6 +6400,70 @@
    "#303030",
    "#b0a060",
    "#604040"
+  ]
+ },
+ "sketches/sri-yantra/calibrate": {
+  "bg": "#014598",
+  "bgL": 0.408,
+  "meanL": 0.486,
+  "meanC": 0.1271,
+  "ink": 0.363,
+  "hue": 255,
+  "hueShare": 0.777,
+  "colors": [
+   "#f09080",
+   "#f05010",
+   "#305090",
+   "#506090",
+   "#f05000"
+  ]
+ },
+ "sketches/stepwell/pixel": {
+  "bg": "#cef5f5",
+  "bgL": 0.943,
+  "meanL": 0.731,
+  "meanC": 0.0711,
+  "ink": 0.603,
+  "hue": 45,
+  "hueShare": 0.289,
+  "colors": [
+   "#402000",
+   "#f09070",
+   "#f0a080",
+   "#003040",
+   "#a04040"
+  ]
+ },
+ "sketches/stepwell/pixel-automaton": {
+  "bg": "#f5f6fa",
+  "bgL": 0.974,
+  "meanL": 0.747,
+  "meanC": 0.0538,
+  "ink": 0.633,
+  "hue": 75,
+  "hueShare": 0.602,
+  "colors": [
+   "#d0a060",
+   "#004030",
+   "#c09060",
+   "#003030",
+   "#b08050"
+  ]
+ },
+ "sketches/stepwell/volumetric": {
+  "bg": "#6a4b32",
+  "bgL": 0.44,
+  "meanL": 0.472,
+  "meanC": 0.0488,
+  "ink": 0.641,
+  "hue": 75,
+  "hueShare": 0.691,
+  "colors": [
+   "#302010",
+   "#907050",
+   "#d0b090",
+   "#201010",
+   "#402010"
   ]
  },
  "sketches/stipling-noise/stipling-noise": {
@@ -5772,6 +6496,22 @@
    "#d0a060",
    "#d09060",
    "#e0b080"
+  ]
+ },
+ "sketches/straight-skeleton/basic": {
+  "bg": "#4ea34f",
+  "bgL": 0.642,
+  "meanL": 0.648,
+  "meanC": 0.1349,
+  "ink": 0.974,
+  "hue": 135,
+  "hueShare": 0.782,
+  "colors": [
+   "#90c040",
+   "#407000",
+   "#507000",
+   "#406000",
+   "#007070"
   ]
  },
  "sketches/subtractive-diffusion": {
@@ -6070,6 +6810,22 @@
    "#30d090",
    "#0080a0",
    "#b07030"
+  ]
+ },
+ "sketches/tentacle/octopus-pixel": {
+  "bg": "#faede6",
+  "bgL": 0.954,
+  "meanL": 0.817,
+  "meanC": 0.038,
+  "ink": 0.354,
+  "hue": 255,
+  "hueShare": 0.452,
+  "colors": [
+   "#c0a0a0",
+   "#002050",
+   "#001040",
+   "#c0a090",
+   "#c0b0a0"
   ]
  },
  "sketches/tentacle/standard": {
@@ -6736,6 +7492,22 @@
    "#f0b0a0",
    "#f0a0a0",
    "#a0a0d0"
+  ]
+ },
+ "sketches/wind/toronto-worn": {
+  "bg": "#0f0807",
+  "bgL": 0.144,
+  "meanL": 0.202,
+  "meanC": 0.0246,
+  "ink": 0.142,
+  "hue": 45,
+  "hueShare": 0.442,
+  "colors": [
+   "#302010",
+   "#503020",
+   "#402020",
+   "#402010",
+   "#604020"
   ]
  },
  "sketches/wobbly-grid": {
