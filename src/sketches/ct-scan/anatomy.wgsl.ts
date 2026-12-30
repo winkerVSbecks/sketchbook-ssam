@@ -4,6 +4,8 @@
 
 export const FRUITS = [
   'orange',
+  'clementine',
+  'nectarine',
   'pomegranate',
   'kiwi',
   'strawberry',
@@ -181,6 +183,93 @@ fn orange(p: vec3f) -> f32 {
     }
   }
   return x;
+}
+`;
+
+// Closer to a real scan than the orange: juice sacs barely show in one, so the segments are even,
+// swollen against each other around a hollow, and the peel is a dark sponge.
+const clementine = /* wgsl */ `
+fn clementine(p: vec3f) -> f32 {
+  let rho = length(p.xz);
+  let q = vec3f(p.x, p.y * 1.22, p.z);
+  let r = length(q);
+  let dent = 0.09 * exp(-rho * rho / 0.03);
+  let s = sectors(facing(p, 0.1 * sin(p.y * 2.0 + 0.6)), 11.0 + floor(hash3(3.0).x * 2.99), 0.42, 40.0);
+  // The peel follows the bulge of every segment a little.
+  let swell = 0.02 * smoothstep(0.0, 0.2, s.wall) * smoothstep(0.2, 0.7, rho);
+  let body = (r - 1.0 - swell - (noise(p * 2.2) - 0.5) * 0.06 + dent) * 0.92;
+  if (body > 0.05) { return 0.0; }
+  var x = lay(0.0, body, 0.62);
+  let pore = cells(p * 21.0, 1.0);
+  let hole = length(pore.from_ * (0.7 + 0.6 * pore.own)) / 21.0 - 0.021 * (0.5 + 0.5 * pore.own.x);
+  let peel = 0.34 + 0.16 * (noise(p * 40.0) - 0.5);
+  x = lay(x, body + 0.011, mix(0.12, peel, smoothstep(-0.006, 0.006, hole)));
+  let inner = body + 0.075 + 0.05 * smoothstep(0.1, 0.0, s.wall);
+  x = lay(x, inner, 0.03);
+
+  let hollow = 0.2 + 0.07 * (noise(p * 3.0) - 0.5) - 0.13 * smoothstep(0.45, 0.8, abs(p.y));
+  let gap = 0.003 + 0.01 * smoothstep(0.6, 0.15, rho) * hash3(s.id + 70.0).y;
+  let segment = smax(smax(inner + 0.004, gap - s.wall, 0.13), hollow - rho, 0.13);
+  let sac = cells(q / max(r, 0.02) * pow(max(r, 0.02), 0.42) * 7.4 + s.id * 19.0, 0.95);
+  let juice = 0.68 + 0.02 * sac.own.x - 0.03 * smoothstep(0.03, 0.0, sac.wall);
+  x = lay(x, segment, 0.73);
+  x = lay(x, segment + 0.01, juice);
+  // A few threads of pith left hanging in the hollow.
+  let thread = cells(vec3f(p.x * 26.0, p.y * 5.0, p.z * 26.0) + 0.8 * noise(p * 12.0), 1.0);
+  let strand = max(length(thread.from_.xz) / 26.0 - 0.009 * thread.own.x, rho - 0.075);
+  x = lay(x, strand + step(0.62, thread.own.y) + step(0.0, -segment), 0.4);
+  if (hash3(s.id + 90.0).x < 0.12) {
+    let pip = ellipsoid(facing(p, s.mid) - vec3f(0.36, 0.02, 0.0), vec3f(0.06, 0.12, 0.045));
+    x = lay(x, pip, 0.92);
+    x = lay(x, pip + 0.013, 0.72);
+  }
+  return x;
+}
+`;
+
+const nectarine = /* wgsl */ `
+fn nectarine(p: vec3f) -> f32 {
+  let rho = length(p.xz);
+  let a = atan2(p.z, p.x);
+  // One seam runs from the stem to the tip.
+  let seam = 0.07 * exp(-a * a * 9.0) * smoothstep(0.05, 0.5, rho);
+  let r = length(p * vec3f(1.0, 1.03, 1.04));
+  let dent = 0.34 * exp(-rho * rho / 0.03) * smoothstep(0.1, 0.7, p.y);
+  let tip = 0.05 * exp(-length(p + vec3f(0.0, 1.0, 0.0)) * 6.0);
+  let body = (r - 0.99 + seam + dent - tip - (noise(p * 2.0) - 0.5) * 0.04) * 0.9;
+  var x = 0.0;
+  if (body < 0.04) {
+    x = lay(0.0, body, 0.58);
+    // Fibres run from the stone to the skin.
+    let ray = noise(normalize(p) * 24.0 + length(p) * 1.5);
+    x = lay(x, body + 0.012, 0.43 + 0.07 * (ray - 0.5) + 0.05 * (noise(p * 30.0) - 0.5) + 0.012 * sin(r * 26.0 + 5.0 * noise(p * 3.0)));
+
+    // The stone: deep, crooked grooves, with air where the flesh has let go of it.
+    let c = p - vec3f(0.0, -0.04, 0.0);
+    let warp = vec3f(noise(p * 4.0), noise(p * 4.0 + 9.0), noise(p * 4.0 + 21.0)) - 0.5;
+    let egg = ellipsoid(c + warp * 0.05, vec3f(0.45, 0.6, 0.33) * (1.0 - 0.18 * smoothstep(0.0, -0.6, c.y)));
+    let folds = cells((c + warp * 0.2) * vec3f(4.0, 8.0, 4.0), 0.8);
+    let groove = 0.14 * pow(1.0 - smoothstep(0.0, 0.34, folds.wall), 1.6);
+    let loose = egg - 0.035 * smoothstep(0.42, 0.62, noise(p * 3.1 + 5.0));
+    x = lay(x, max(loose, body + 0.1), 0.03);
+    let stone = egg + groove;
+    x = lay(x, stone, 0.72 + 0.08 * (noise(p * 20.0) - 0.5));
+    x = lay(x, abs(stone + 0.012) - 0.006, 0.8);
+    // The kernel lies loose in its own room.
+    let room = ellipsoid(c, vec3f(0.24, 0.36, 0.13));
+    x = lay(x, room, 0.03);
+    let kernel = ellipsoid(c + vec3f(0.02, 0.03, 0.0), vec3f(0.2 - 0.12 * c.y, 0.3, 0.095));
+    x = lay(x, kernel, 0.72);
+    x = lay(x, kernel + 0.014, 0.5);
+    x = lay(x, max(abs(c.z + 0.02 * sin(c.y * 9.0)) - 0.004, kernel + 0.03), 0.1);
+    // Threads tie the stone to the stem.
+    let ten = facing(p, floor(a * 9.0 / TAU + 0.5) * TAU / 9.0);
+    let climb = 0.05 + 0.5 * max(0.66 - p.y, 0.0);
+    let tie = length(vec2f(ten.x - climb, ten.z)) - 0.012;
+    if (p.y > 0.3 && p.y < 0.72) { x = lay(x, max(tie, -stone), 0.74); }
+  }
+  let stem = rod(p, vec3f(0.0, 0.52, 0.0), vec3f(0.05, 0.9, 0.0), 0.045) + 0.025 * (noise(p * 14.0) - 0.5);
+  return lay(x, stem, 0.55 + 0.2 * (noise(p * vec3f(40.0, 8.0, 40.0)) - 0.5));
 }
 `;
 
@@ -539,6 +628,8 @@ fn physalis(at_: vec3f) -> f32 {
 
 const bodies: Record<Fruit, string> = {
   orange,
+  clementine,
+  nectarine,
   pomegranate,
   kiwi,
   strawberry,

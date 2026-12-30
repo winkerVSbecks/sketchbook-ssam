@@ -201,9 +201,9 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let tile = floor(g);
     if (all(tile >= vec2f(0.0)) && all(tile < vec2f(side))) {
       let i = (side - 1.0 - tile.y) * side + tile.x;
-      let q = (g - tile - 0.5) * 2.0 * 1.12;
+      let q = (g - tile - 0.5) * 2.0 * REACH;
       let y = 1.02 - 2.04 * (i + 0.5 + u.shift) / (side * side);
-      soft = 2.24 * side / least;
+      soft = 2.0 * REACH * side / least;
       let c = section(vec3f(q.x, y, -q.y));
       light = Light(c.rgb * c.a, 1.0 - c.a);
     }

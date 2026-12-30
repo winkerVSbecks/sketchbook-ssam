@@ -16,7 +16,13 @@ const VIEWS = { cut: 0, stack: 1, film: 2, 'x-ray': 3 } as const;
 type View = keyof typeof VIEWS;
 
 /** Sliced across, most fruit shows its segments. These show more when they lie on their side. */
-const LYING: Partial<Record<Fruit, number>> = { strawberry: 90, fig: 90, apple: 90, physalis: 90 };
+const LYING: Partial<Record<Fruit, number>> = {
+  nectarine: 90,
+  strawberry: 90,
+  apple: 90,
+  fig: 90,
+  physalis: 90,
+};
 
 const PALETTES = {
   film: ['#000000', '#ffffff'],
