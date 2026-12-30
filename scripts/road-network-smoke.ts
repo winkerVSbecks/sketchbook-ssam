@@ -11,7 +11,13 @@ import {
   findRoutes,
   type Network,
 } from '../src/sketches/road-network/routes';
-import { cut, distinct, layLanes, sortAcross } from '../src/sketches/road-network/bundle';
+import {
+  cut,
+  distinct,
+  layLanes,
+  sortAcross,
+  type LanePoint,
+} from '../src/sketches/road-network/bundle';
 import type { Vec2 } from '../src/sketches/city-map/packing';
 import { layArea } from '../src/sketches/city-map/postal';
 
@@ -96,13 +102,27 @@ assert.ok(near > 5 && wide > near, `${near} streets within 10%, ${wide} within 5
 const bundle = sortAcross(network, distinct(findRoutes(network, 0, B, far[B] * 1.06)));
 for (const lanes of ['kept', 'packed'] as const) {
   const width = 200;
-  const lines = layLanes(network, bundle, (p) => p, width / bundle.length, lanes);
+  const lines = layLanes(network, bundle, (p) => p, {
+    pitch: width / bundle.length,
+    lanes,
+    smooth: 30,
+    taper: 150,
+    neck: 30,
+  });
   assert.equal(lines.length, bundle.length);
+  // and every one has to run into both spots
+  for (const line of lines) {
+    [0, B].forEach((spot, k) => {
+      const [x, y] = k ? line[line.length - 1] : line[0];
+      const [sx, sy] = network.nodes[spot];
+      assert.ok(Math.hypot(x - sx, y - sy) < 0.01, 'a line is left open');
+    });
+  }
   for (const [x, y] of lines.flat()) {
     assert.ok(x > -width * 2 && x < 1080 + width * 2 && y > -width * 2 && y < 1080 + width * 2);
   }
 }
-const half = cut([[0, 0], [10, 0], [10, 10]], 0.75); // prettier-ignore
-assert.deepEqual(half, [[0, 0], [10, 0], [10, 5]]); // prettier-ignore
+const corner: LanePoint[] = [[0, 0, 1], [10, 0, 1], [10, 10, 0]]; // prettier-ignore
+assert.deepEqual(cut(corner, 0.75), [[0, 0, 1], [10, 0, 1], [10, 5, 0.5]]); // prettier-ignore
 
 console.log(`road-network smoke: ok (${near} streets within 10%, ${wide} within 50%)`);

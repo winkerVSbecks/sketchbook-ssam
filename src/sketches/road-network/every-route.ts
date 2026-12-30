@@ -8,8 +8,8 @@ import { Pane } from 'tweakpane';
 import { logColors, randomPalette } from '../../colors';
 import type { Vec2 } from '../city-map/packing';
 import { busyCodes, codes, layArea } from '../city-map/postal';
-import { cut, distinct, layLanes, sortAcross } from './bundle';
-import type { Lanes } from './bundle';
+import { cut, distinct, layLanes, ribbon, sortAcross } from './bundle';
+import type { LanePoint, Lanes } from './bundle';
 import { createNetwork, distancesFrom, findRoutes } from './routes';
 import type { Network, Route } from './routes';
 
@@ -19,7 +19,8 @@ import type { Network, Route } from './routes';
 // side by side, so a street is as wide as the number of routes on it, and streets that no route
 // uses are never drawn.
 //
-// A square at each spot is as wide as all the lanes that end there, so that none is left open.
+// The streets are smoothed first, so the lines flow round bends together. Near a spot they narrow
+// until all of them fit into the small square that marks it.
 //
 // The streets are those of city-map/toronto-postal-code: © OpenStreetMap contributors (ODbL), via
 // Overture Maps. They come without bridges or one-way signs, so a route may turn where two streets
@@ -48,8 +49,11 @@ export const config = {
   /** `length`: the shortest routes share a colour. `across`: neighbours do. */
   color: 'length' as 'length' | 'across',
   colorSeed: 65,
-  /** The squares at the two spots, which every line runs into. */
-  squares: 'solid' as 'solid' | 'outline',
+  /** Length of street over which bends are evened out, as a share of the page. */
+  smooth: 0.03,
+  /** Size of the squares at the two spots, and how far away the lines begin to narrow into them. */
+  square: 0.04,
+  taper: 0.16,
   margin: 0.07,
 
   /** Draws the routes from the shortest to the longest, then takes them away. */
@@ -120,8 +124,6 @@ function pickColors() {
   return { bg, inks };
 }
 
-type Square = { middle: Vec2; half: number };
-
 const extent = (points: Vec2[]) => {
   const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)];
   const [left, top, right, bottom] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
@@ -149,37 +151,18 @@ function compose() {
     network,
     routes,
     ([x, y]) => [(x - streets.middle[0]) * first, (y - streets.middle[1]) * first],
-    pitch,
-    config.lanes,
+    {
+      pitch,
+      lanes: config.lanes,
+      smooth: config.smooth * SIZE,
+      taper: config.taper * SIZE,
+      // A little less than the square, so that the outer lines meet it inside its corners.
+      neck: config.square * SIZE * 0.8,
+    },
   );
-
-  // A square covers every lane that ends at its spot, however the streets there are turned.
-  const squareAt = (spot: number, streetOf: (r: Route) => number) => {
-    const counts = new Map<number, number>();
-    routes.forEach((r) => counts.set(streetOf(r), (counts.get(streetOf(r)) ?? 0) + 1));
-    const across = config.lanes === 'kept' ? routes.length : Math.max(...counts.values());
-    const [x, y] = network.nodes[spot];
-    const middle: Vec2 = [(x - streets.middle[0]) * first, (y - streets.middle[1]) * first];
-    return { middle, half: (Math.max(across, 3) * pitch) / 2 };
-  };
-  const squares = [squareAt(from, (r) => r.edges[0]), squareAt(to, (r) => r.edges[r.edges.length - 1])];
-  // A lane on the inside of a bend beside the spot can start a little way off, so it is led in.
-  const leadIn = (end: Vec2, { middle, half }: Square): Vec2[] => {
-    const inside = end.map((v, i) => clamp(v, middle[i] - half, middle[i] + half)) as Vec2;
-    return Math.hypot(inside[0] - end[0], inside[1] - end[1]) > 0.01 ? [inside] : [];
-  };
-  const joined = lines.map((line) => [
-    ...leadIn(line[0], squares[0]),
-    ...line,
-    ...leadIn(line[line.length - 1], squares[1]),
-  ]);
-
-  const corners = squares.flatMap(({ middle: [x, y], half }): Vec2[] => [
-    [x - half, y - half],
-    [x + half, y + half],
-  ]);
-  const all = extent([...joined.flat(), ...corners]);
-  const scale = inner / all.size;
+  const all = extent(lines.flat().map(([x, y]): Vec2 => [x, y]));
+  // The squares keep their size, and stick out past the ends of the lines by half of it.
+  const scale = (inner - config.square * SIZE) / all.size;
   const fit = ([x, y]: Vec2): Vec2 => [
     SIZE / 2 + (x - all.middle[0]) * scale,
     SIZE / 2 + (y - all.middle[1]) * scale,
@@ -194,7 +177,7 @@ function compose() {
   const rank = routes.map((_, i) => i).sort((a, b) => routes[a].length - routes[b].length);
   const drawn = rank.map((lane, order) => {
     const at = config.color === 'length' ? order : lane;
-    return { points: joined[lane].map(fit), ink: inks[Math.floor((at / routes.length) * inks.length)] };
+    return { points: lines[lane].map(([x, y, share]): LanePoint => [...fit([x, y]), share]), ink: inks[Math.floor((at / routes.length) * inks.length)] };
   });
   const lengths = routes.map((r: Route) => r.length);
   console.log(
@@ -209,7 +192,6 @@ function compose() {
     place,
     bg,
     drawn,
-    squares: squares.map(({ middle, half }): Square => ({ middle: fit(middle), half: half * scale })),
     squareInk: [...inks].sort((a, b) => wcagContrast(b, bg) - wcagContrast(a, bg))[0],
     pitch: pitch * scale,
   };
@@ -278,7 +260,9 @@ function createPanel(onCompose: () => Piece) {
   lines.addBinding(config, 'widest', { min: 2, max: 40, step: 1 }).on('change', onChange);
   lines.addBinding(config, 'line', { min: 0.1, max: 1, step: 0.01 });
   lines.addBinding(config, 'margin', { min: 0, max: 0.3, step: 0.01 }).on('change', onChange);
-  lines.addBinding(config, 'squares', { options: { solid: 'solid', outline: 'outline' } });
+  lines.addBinding(config, 'smooth', { min: 0, max: 0.1, step: 0.002 }).on('change', onChange);
+  lines.addBinding(config, 'square', { min: 0.01, max: 0.2, step: 0.005 }).on('change', onChange);
+  lines.addBinding(config, 'taper', { min: 0, max: 0.5, step: 0.01 }).on('change', onChange);
   lines
     .addBinding(config, 'color', {
       label: 'color by',
@@ -332,11 +316,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
   });
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
-    const { bg, drawn, pitch, squares, squareInk } = piece;
+    const { bg, drawn, pitch, squareInk, place, from, to } = piece;
     context.fillStyle = bg;
     context.fillRect(0, 0, width, height);
-    context.lineCap = 'butt';
-    context.lineJoin = 'miter';
 
     // Each route sets off a little after the one before it, and takes as long.
     const stagger = (from: number, to: number, order: number, each: number) => {
@@ -353,28 +335,22 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
         if (!on || off >= 1) continue;
         line = off ? cut([...points].reverse(), 1 - off) : cut(points, on);
       }
-      context.beginPath();
-      line.forEach(([x, y]) => context.lineTo(x, y));
       // A gap on both sides first, then the line.
-      context.strokeStyle = bg;
-      context.lineWidth = pitch * (2 - config.line);
-      context.stroke();
-      context.strokeStyle = ink;
-      context.lineWidth = pitch * config.line;
-      context.stroke();
+      const fill = (color: string, share: number) => {
+        context.fillStyle = color;
+        context.beginPath();
+        ribbon(line, pitch * share).forEach(([x, y]) => context.lineTo(x, y));
+        context.fill();
+      };
+      fill(bg, 2 - config.line);
+      fill(ink, config.line);
     }
 
-    squares.forEach(({ middle: [x, y], half }) => {
-      // The same gap as around a line, so that nothing touches a square it only passes.
-      const gap = pitch * (1 - config.line);
-      context.fillStyle = bg;
-      context.fillRect(x - half - gap, y - half - gap, (half + gap) * 2, (half + gap) * 2);
-      context.fillStyle = squareInk;
-      context.fillRect(x - half, y - half, half * 2, half * 2);
-      if (config.squares === 'solid') return;
-      const inner = half - pitch * config.line;
-      context.fillStyle = bg;
-      context.fillRect(x - inner, y - inner, inner * 2, inner * 2);
+    const size = config.square * SIZE;
+    context.fillStyle = squareInk;
+    [from, to].forEach((spot) => {
+      const [x, y] = place(spot);
+      context.fillRect(x - size / 2, y - size / 2, size, size);
     });
   };
 };
