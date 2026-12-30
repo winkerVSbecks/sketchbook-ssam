@@ -12,42 +12,41 @@ import { makeDomain } from '../domain';
 import { walkerToPaths } from '../walker';
 
 /**
- * ascii: a wave crosses a grid of dots and leaves nalee behind it, typed out with play.core
- * (https://github.com/ertdfgcvb/play.core). A second wave takes the page back to dots.
+ * ascii: a wave crosses a grid of dots. Each dot runs through a few symbols, the way they do in
+ * maze-distance/ascii, and settles into its piece of nalee. A second wave runs it all back to dots.
+ * Typed out with play.core (https://github.com/ertdfgcvb/play.core).
  *
  * play.core asks one question per character cell, the way a fragment shader does: what goes here?
  * A walker can't be answered that way, because it needs to know where everyone has been. So the
  * walkers run first and leave a table of which sides each cell is joined on, and that never changes.
- * What is left to ask is where the wave is: ahead of it a cell is a dot, behind it a piece of pipe,
- * and the closer the crest, the heavier the character.
+ * What is left to ask is how long ago the wave came by.
  *
  * ssam keeps the canvas and the clock. play.core gets a renderer that draws into ssam's context,
  * never starts its own loop, and is stepped once per ssam frame.
  */
 
-type Shape = 'sweep' | 'ripple';
 type Glyphs = 'ascii' | 'box';
 
 const config = {
   glyphs: 'ascii' as Glyphs,
   seed: 5,
   /** Lines of type down the page. Divides the height evenly, so rows land on whole pixels. */
-  rows: 90,
+  rows: 60,
   walkers: 40,
   walkerType: 'mixed' as 'mixed' | 'turning',
   margin: 1,
 
-  /** A bent front crossing the page, or a ring opening from the middle. */
-  shape: 'sweep' as Shape,
-  /** The way a sweep travels, in degrees clockwise from rightwards. */
-  angle: 25,
-  /** From one crest to the next, how far the ripples carry, and how far the front bows out of
-   * straight. All as shares of the page. */
-  crest: 0.2,
-  carry: 0.3,
-  bend: 0.12,
-  /** How heavy the pipes are once the wave has gone, 0 to 2. */
-  line: 1,
+  /** The way the wave travels, in degrees clockwise from rightwards. */
+  angle: 0,
+  /** How much of the page is changing at once, as a share of its width. */
+  band: 0.2,
+  /** Symbols a dot runs through before it settles. */
+  symbols: 8,
+  /** How unevenly the dots set off, and how far the front bows out of straight. Shares of the page. */
+  scatter: 0.08,
+  bend: 0.015,
+  /** How heavy the pipes are, 0 to 2. */
+  weight: 0,
 
   colorSeed: 7,
 };
@@ -57,7 +56,7 @@ const FONT = 'Menlo, "DejaVu Sans Mono", Consolas, monospace';
 const LEADING = 1.2;
 
 /** When each wave starts and ends, as shares of the loop. The page rests in between. */
-const FILL = [0.03, 0.47];
+const FILL = [0.02, 0.45];
 const CLEAR = [0.6, 1];
 
 const N = 1;
@@ -74,31 +73,27 @@ type Weight = {
   end: string;
   /** The character between two joined cells of a row. */
   link: string;
-  bold?: boolean;
   /** Fills the whole cell, so that neighbours leave no hairline between them. */
   solid?: boolean;
 };
 
-/** From the lightest to the crest of the wave. */
 const WEIGHTS: Record<Glyphs, Weight[]> = {
   ascii: [
-    { across: '-', down: ':', corners: "..''", end: '.', link: ' ' },
     { across: '-', down: '|', corners: "..''", end: 'o', link: '-' },
-    { across: '=', down: 'H', corners: '++++', end: 'O', link: '=', bold: true },
-    { across: '#', down: '#', corners: '####', end: '#', link: '#', bold: true },
+    { across: '=', down: 'H', corners: '++++', end: 'O', link: '=' },
+    { across: '#', down: '#', corners: '####', end: '#', link: '#' },
   ],
   box: [
-    { across: '─', down: '│', corners: '┌┐└┘', end: '○', link: '─' },
     { across: '━', down: '┃', corners: '┏┓┗┛', end: '●', link: '━' },
-    { across: '█', down: '█', corners: '████', end: '█', link: '█', solid: true },
+    { across: '═', down: '║', corners: '╔╗╚╝', end: '●', link: '═' },
     { across: '█', down: '█', corners: '████', end: '█', link: '█', solid: true },
   ],
 };
 
-/** What a dot swells into as the wave comes near. */
-const DOTS: Record<Glyphs, string[]> = {
-  ascii: ['.', '+', 'o', 'O', '@'],
-  box: ['·', '•', '○', '●', '●'],
+const DOT: Record<Glyphs, string> = { ascii: '.', box: '·' };
+const SYMBOLS: Record<Glyphs, string> = {
+  ascii: '!$%&/()=?_<>^*#-:;~+',
+  box: '○●□■◇◆△▲┼╳╬░▒▓',
 };
 
 const CORNERS = [E | S, W | S, N | E, N | W];
@@ -163,36 +158,29 @@ function route(cols: number, rows: number, inks: string[], bg: string) {
   return cells;
 }
 
-/** How far along the wave's way a point of the page is. The page runs from 0 to 1 in all three. */
-function distance(x: number, y: number, playhead: number): number {
-  const { shape, angle, bend } = config;
-  const [dx, dy] = [x - 0.5, y - 0.5];
-  // the front keeps bending as it goes
-  const t = playhead * Math.PI * 2;
-  if (shape === 'ripple') {
-    const a = Math.atan2(dy, dx);
-    const bow = Math.sin(a * 3 + t) * 0.6 + Math.sin(a * 5 - t * 2) * 0.4;
-    const d = Math.hypot(dx, dy) * Math.SQRT2;
-    return d + bow * bend * Math.min(1, d * 2);
-  }
-  const a = (angle / 180) * Math.PI;
-  const [c, s] = [Math.cos(a), Math.sin(a)];
-  const across = dy * c - dx * s;
-  const bow = Math.sin(across * 5 + t * 2) * 0.65 + Math.sin(across * 11 - t * 3) * 0.35;
-  return (dx * c + dy * s) / (Math.abs(c) + Math.abs(s)) + 0.5 + bow * bend;
+/** The same number from 0 to 1 every time for the same pair, so a frame never depends on the last. */
+function noise(a: number, b: number): number {
+  let h = Math.imul(a + 1, 0x9e3779b1) ^ Math.imul(b + 1, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  return ((h ^ (h >>> 15)) >>> 0) / 2 ** 32;
 }
 
-/** Whether a point is dots or pipe, and how high the wave stands there, 0 to 1. */
-function wave(x: number, y: number, playhead: number): { piped: boolean; height: number } {
+/** How far a cell has got from dot to pipe, 0 to 1. `late` holds it back, also 0 to 1. */
+function settled(x: number, y: number, late: number, playhead: number): number {
+  const { angle, band, scatter, bend } = config;
+  const a = (angle / 180) * Math.PI;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  const [dx, dy] = [x - 0.5, y - 0.5];
+  const along = (dx * c + dy * s) / (Math.abs(c) + Math.abs(s)) + 0.5;
+  const bow = Math.sin((dy * c - dx * s) * 6) * bend;
+
   const filling = playhead < CLEAR[0];
   const [from, to] = filling ? FILL : CLEAR;
   const progress = Math.max(0, Math.min(1, (playhead - from) / (to - from)));
-  // starts and ends just far enough off the page for its ripples to round down to nothing
-  const clearance = config.bend + config.carry * 1.65;
-  const front = -clearance + progress * (1 + clearance * 2);
-  const behind = front - distance(x, y, playhead);
-  const ripple = 0.5 + 0.5 * Math.cos((behind / config.crest) * Math.PI * 2);
-  return { piped: behind > 0 === filling, height: Math.exp(-Math.abs(behind) / config.carry) * ripple };
+  const front = progress * (1 + band + scatter + bend * 2);
+  const t = Math.max(0, Math.min(1, (front - along - bow - bend - late * scatter) / band));
+  return filling ? t : 1 - t;
 }
 
 function createColors() {
@@ -218,7 +206,7 @@ export const sketch = async ({ wrap, context, width, height }: SketchProps) => {
   function layout() {
     const lineHeight = height / config.rows;
     const fontSize = lineHeight / LEADING;
-    context.font = `400 ${fontSize}px ${FONT}`;
+    context.font = `700 ${fontSize}px ${FONT}`;
     const box = context.measureText('X');
     // an odd number of characters, so that the lattice has a cell at both ends
     cols = Math.floor(width / box.width / 2) * 2 + 1;
@@ -240,18 +228,23 @@ export const sketch = async ({ wrap, context, width, height }: SketchProps) => {
     main({ x, y, index }) {
       const cell = cells[index];
       if (!cell) return ' ';
-      const { piped, height: swell } = wave((x + 0.5) / cols, (y + 0.5) / config.rows, playhead);
-      if (!piped) {
-        if (cell.link) return ' ';
-        return { char: DOTS[config.glyphs][Math.floor(swell * 4.99)], color: colors.dot };
+      const { glyphs, symbols } = config;
+      const [px, py] = [(x + 0.5) / cols, (y + 0.5) / config.rows];
+      // the joins wait for the slowest of their neighbours
+      const t = settled(px, py, cell.link ? 1 : noise(index, 0), playhead);
+      if (t === 1) {
+        const weight = WEIGHTS[glyphs][config.weight];
+        return {
+          char: cell.link ? weight.link : spell(cell.sides, weight),
+          color: cell.color,
+          ...(weight.solid && { backgroundColor: cell.color }),
+        };
       }
-      const weight = WEIGHTS[config.glyphs][Math.floor(config.line + swell * (3.99 - config.line))];
-      return {
-        char: cell.link ? weight.link : spell(cell.sides, weight),
-        color: cell.color,
-        fontWeight: weight.bold ? 700 : 400,
-        ...(weight.solid && { backgroundColor: cell.color }),
-      };
+      if (cell.link) return ' ';
+      if (t === 0) return { char: DOT[glyphs], color: colors.dot };
+      const nth = 1 + Math.floor(t * symbols);
+      const set = SYMBOLS[glyphs];
+      return { char: set[Math.floor(noise(index, nth) * set.length)], color: cell.color };
     },
   };
 
@@ -269,7 +262,7 @@ export const sketch = async ({ wrap, context, width, height }: SketchProps) => {
           {
             color: colors.inks[0],
             backgroundColor: colors.bg,
-            fontWeight: 400,
+            fontWeight: 700,
             fontSize: metrics.fontSize,
             fontFamily: FONT,
           },
@@ -312,14 +305,14 @@ function createPanel({ onLayout, onCopy }: { onLayout: () => void; onCopy: () =>
   pane.addBinding(config, 'glyphs', { options: options('ascii', 'box') });
 
   const front = pane.addFolder({ title: 'Wave' });
-  front.addBinding(config, 'shape', { options: options('sweep', 'ripple') });
   front.addBinding(config, 'angle', { min: -180, max: 180, step: 1 });
-  front.addBinding(config, 'crest', { min: 0.03, max: 0.5, step: 0.01 });
-  front.addBinding(config, 'carry', { min: 0.02, max: 0.4, step: 0.01 });
-  front.addBinding(config, 'bend', { min: 0, max: 0.4, step: 0.01 });
+  front.addBinding(config, 'band', { min: 0.02, max: 1, step: 0.01 });
+  front.addBinding(config, 'symbols', { min: 1, max: 30, step: 1 });
+  front.addBinding(config, 'scatter', { min: 0, max: 1, step: 0.01 });
+  front.addBinding(config, 'bend', { min: 0, max: 0.4, step: 0.005 });
 
   const pipes = pane.addFolder({ title: 'Pipes' });
-  pipes.addBinding(config, 'line', { min: 0, max: 2, step: 1, label: 'weight' });
+  pipes.addBinding(config, 'weight', { min: 0, max: 2, step: 1 });
   const relayout = [
     pipes.addBinding(config, 'seed', { min: 0, max: 999, step: 1 }),
     pipes.addBinding(config, 'rows', { options: { 40: 40, 54: 54, 60: 60, 72: 72, 90: 90 } }),
@@ -340,7 +333,7 @@ export const settings: SketchSettings = {
   dimensions: [1080, 1080],
   pixelRatio: window.devicePixelRatio,
   animate: true,
-  duration: 10000,
+  duration: 12000,
   playFps: 60,
   exportFps: 60,
   framesFormat: ['mp4'],
