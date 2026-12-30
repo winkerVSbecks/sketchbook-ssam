@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T19:47:31.037Z",
+  "generatedAt": "2026-12-30T20:21:53.911Z",
   "sketches": [
     {
       "id": "sketches/42-loc",
@@ -578,6 +578,22 @@
       }
     },
     {
+      "id": "sketches/boids/flock-nalee",
+      "name": "flock-nalee",
+      "path": "src/sketches/boids/flock-nalee.ts",
+      "firstCommitDate": "2026-12-29T17:49:20-05:00",
+      "year": 2026,
+      "lastCommitSha": "223e46cc6c54849953b1b378451dc6382bc528f9",
+      "archivedAt": "2026-12-30T20:14:56.155Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/boids-flock-nalee",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661695/sketchbook/2026/boids-flock-nalee.png",
+        "version": 1798661695,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/boids/gradient",
       "name": "gradient",
       "path": "src/sketches/boids/gradient.ts",
@@ -914,6 +930,150 @@
       }
     },
     {
+      "id": "sketches/circle-inversion/basic",
+      "name": "basic",
+      "path": "src/sketches/circle-inversion/basic.ts",
+      "firstCommitDate": "2026-12-24T09:27:06-05:00",
+      "year": 2026,
+      "lastCommitSha": "447843dc3f8b624e99b9faeb9a63da1548d1d23e",
+      "archivedAt": "2026-12-30T20:14:59.659Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-basic",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661699/sketchbook/2026/circle-inversion-basic.png",
+        "version": 1798661699,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/circle-inversion/letters",
+      "name": "letters",
+      "path": "src/sketches/circle-inversion/letters.ts",
+      "firstCommitDate": "2026-12-24T19:25:52Z",
+      "year": 2026,
+      "lastCommitSha": "464ff36e1382a468115c4015a570d234a565cf4a",
+      "archivedAt": "2026-12-30T20:15:06.033Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-letters",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661705/sketchbook/2026/circle-inversion-letters.png",
+        "version": 1798661705,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/circle-inversion/letters-squares",
+      "name": "letters-squares",
+      "path": "src/sketches/circle-inversion/letters-squares.ts",
+      "firstCommitDate": "2026-12-24T19:25:52Z",
+      "year": 2026,
+      "lastCommitSha": "464ff36e1382a468115c4015a570d234a565cf4a",
+      "archivedAt": "2026-12-30T20:15:10.730Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-letters-squares",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661710/sketchbook/2026/circle-inversion-letters-squares.png",
+        "version": 1798661710,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/circle-inversion/lines",
+      "name": "lines",
+      "path": "src/sketches/circle-inversion/lines.ts",
+      "firstCommitDate": "2026-12-24T19:25:52Z",
+      "year": 2026,
+      "lastCommitSha": "464ff36e1382a468115c4015a570d234a565cf4a",
+      "archivedAt": "2026-12-30T20:15:16.178Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-lines",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661715/sketchbook/2026/circle-inversion-lines.png",
+        "version": 1798661715,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/circle-inversion/lines-polygons",
+      "name": "lines-polygons",
+      "path": "src/sketches/circle-inversion/lines-polygons.ts",
+      "firstCommitDate": "2026-12-24T19:25:52Z",
+      "year": 2026,
+      "lastCommitSha": "464ff36e1382a468115c4015a570d234a565cf4a",
+      "archivedAt": "2026-12-30T20:15:21.331Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-lines-polygons",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661720/sketchbook/2026/circle-inversion-lines-polygons.png",
+        "version": 1798661720,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/circle-inversion/mixed",
+      "name": "mixed",
+      "path": "src/sketches/circle-inversion/mixed.ts",
+      "firstCommitDate": "2026-12-24T19:25:52Z",
+      "year": 2026,
+      "lastCommitSha": "464ff36e1382a468115c4015a570d234a565cf4a",
+      "archivedAt": "2026-12-30T20:15:28.472Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-mixed",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661728/sketchbook/2026/circle-inversion-mixed.png",
+        "version": 1798661728,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/circle-inversion/shapes",
+      "name": "shapes",
+      "path": "src/sketches/circle-inversion/shapes.ts",
+      "firstCommitDate": "2026-12-24T16:30:10Z",
+      "year": 2026,
+      "lastCommitSha": "464ff36e1382a468115c4015a570d234a565cf4a",
+      "archivedAt": "2026-12-30T20:15:34.760Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-shapes",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661734/sketchbook/2026/circle-inversion-shapes.png",
+        "version": 1798661734,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/circle-inversion/squares",
+      "name": "squares",
+      "path": "src/sketches/circle-inversion/squares.ts",
+      "firstCommitDate": "2026-12-24T19:25:52Z",
+      "year": 2026,
+      "lastCommitSha": "464ff36e1382a468115c4015a570d234a565cf4a",
+      "archivedAt": "2026-12-30T20:15:40.001Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-squares",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661739/sketchbook/2026/circle-inversion-squares.png",
+        "version": 1798661739,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/circle-inversion/triangles",
+      "name": "triangles",
+      "path": "src/sketches/circle-inversion/triangles.ts",
+      "firstCommitDate": "2026-12-24T19:25:52Z",
+      "year": 2026,
+      "lastCommitSha": "464ff36e1382a468115c4015a570d234a565cf4a",
+      "archivedAt": "2026-12-30T20:15:44.376Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/circle-inversion-triangles",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661744/sketchbook/2026/circle-inversion-triangles.png",
+        "version": 1798661744,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/circle-pack",
       "name": "circle-pack",
       "path": "src/sketches/circle-pack.ts",
@@ -927,6 +1087,54 @@
         "version": 1779061477,
         "width": 800,
         "height": 800
+      }
+    },
+    {
+      "id": "sketches/city-map/toronto-blocks",
+      "name": "toronto-blocks",
+      "path": "src/sketches/city-map/toronto-blocks.ts",
+      "firstCommitDate": "2026-12-26T01:56:24Z",
+      "year": 2026,
+      "lastCommitSha": "6fde6c58e11cc9049481508fb6b37eef03f46875",
+      "archivedAt": "2026-12-30T20:15:47.810Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/city-map-toronto-blocks",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661747/sketchbook/2026/city-map-toronto-blocks.png",
+        "version": 1798661747,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/city-map/toronto-postal-code",
+      "name": "toronto-postal-code",
+      "path": "src/sketches/city-map/toronto-postal-code.ts",
+      "firstCommitDate": "2026-12-26T02:25:59Z",
+      "year": 2026,
+      "lastCommitSha": "e64fc4d2f5fc3a969a0f89d33c6af5ec92b6ca38",
+      "archivedAt": "2026-12-30T20:15:54.107Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/city-map-toronto-postal-code",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661753/sketchbook/2026/city-map-toronto-postal-code.png",
+        "version": 1798661753,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/city-map/toronto-streets",
+      "name": "toronto-streets",
+      "path": "src/sketches/city-map/toronto-streets.ts",
+      "firstCommitDate": "2026-12-26T02:04:36Z",
+      "year": 2026,
+      "lastCommitSha": "6fde6c58e11cc9049481508fb6b37eef03f46875",
+      "archivedAt": "2026-12-30T20:15:56.651Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/city-map-toronto-streets",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661756/sketchbook/2026/city-map-toronto-streets.png",
+        "version": 1798661756,
+        "width": 1350,
+        "height": 1080
       }
     },
     {
@@ -1586,6 +1794,22 @@
       }
     },
     {
+      "id": "sketches/ct-scan/fruit",
+      "name": "fruit",
+      "path": "src/sketches/ct-scan/fruit.ts",
+      "firstCommitDate": "2026-12-30T11:56:19-05:00",
+      "year": 2026,
+      "lastCommitSha": "39579990771b28d171298a5870508a4162cce781",
+      "archivedAt": "2026-12-30T20:16:05.866Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/ct-scan-fruit",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661765/sketchbook/2026/ct-scan-fruit.png",
+        "version": 1798661765,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/curve-particles/backdrop",
       "name": "backdrop",
       "path": "src/sketches/curve-particles/backdrop.ts",
@@ -1698,6 +1922,22 @@
       }
     },
     {
+      "id": "sketches/de-bruijn/basic",
+      "name": "basic",
+      "path": "src/sketches/de-bruijn/basic.ts",
+      "firstCommitDate": "2026-12-24T09:27:06-05:00",
+      "year": 2026,
+      "lastCommitSha": "e8e2d482f389742492b402c2f8514c107dd03e7f",
+      "archivedAt": "2026-12-30T20:16:09.550Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/de-bruijn-basic",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661768/sketchbook/2026/de-bruijn-basic.png",
+        "version": 1798661768,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/development-of-concrete-art/fibonacci",
       "name": "fibonacci",
       "path": "src/sketches/development-of-concrete-art/fibonacci.ts",
@@ -1726,6 +1966,38 @@
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779061645/sketchbook/2026/development-of-concrete-art-fibonacci-blinds.png",
         "version": 1779061645,
         "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/dialogue/blinds",
+      "name": "blinds",
+      "path": "src/sketches/dialogue/blinds.ts",
+      "firstCommitDate": "2026-12-27T19:53:50-05:00",
+      "year": 2026,
+      "lastCommitSha": "7b05eb33f46b2d7536c5618f1874c77dc3038d7f",
+      "archivedAt": "2026-12-30T20:16:23.643Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/dialogue-blinds",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661783/sketchbook/2026/dialogue-blinds.png",
+        "version": 1798661783,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/dialogue/lamp",
+      "name": "lamp",
+      "path": "src/sketches/dialogue/lamp.ts",
+      "firstCommitDate": "2026-12-27T19:53:50-05:00",
+      "year": 2026,
+      "lastCommitSha": "5b59951fd70a23e78b23d697f995011724faeb90",
+      "archivedAt": "2026-12-30T20:16:27.404Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/dialogue-lamp",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661787/sketchbook/2026/dialogue-lamp.png",
+        "version": 1798661787,
+        "width": 1440,
         "height": 1080
       }
     },
@@ -2098,6 +2370,70 @@
       }
     },
     {
+      "id": "sketches/domain-polygon/infinite/infinite-list",
+      "name": "infinite-list",
+      "path": "src/sketches/domain-polygon/infinite/infinite-list.ts",
+      "firstCommitDate": "2026-12-28T14:13:54-05:00",
+      "year": 2026,
+      "lastCommitSha": "520e96aa965fec24e73955ecee028291e0b09cc2",
+      "archivedAt": "2026-12-30T20:16:31.719Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/domain-polygon-infinite-infinite-list",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661791/sketchbook/2026/domain-polygon-infinite-infinite-list.png",
+        "version": 1798661791,
+        "width": 1080,
+        "height": 1350
+      }
+    },
+    {
+      "id": "sketches/domain-polygon/infinite/infinite-loop",
+      "name": "infinite-loop",
+      "path": "src/sketches/domain-polygon/infinite/infinite-loop.ts",
+      "firstCommitDate": "2026-12-28T14:13:54-05:00",
+      "year": 2026,
+      "lastCommitSha": "d5179bb72ceea59a13cd2495e6bed894df809b85",
+      "archivedAt": "2026-12-30T20:16:37.305Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/domain-polygon-infinite-infinite-loop",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661797/sketchbook/2026/domain-polygon-infinite-infinite-loop.png",
+        "version": 1798661797,
+        "width": 1080,
+        "height": 1350
+      }
+    },
+    {
+      "id": "sketches/domain-polygon/infinite/infinite-pop",
+      "name": "infinite-pop",
+      "path": "src/sketches/domain-polygon/infinite/infinite-pop.ts",
+      "firstCommitDate": "2026-12-28T14:13:54-05:00",
+      "year": 2026,
+      "lastCommitSha": "e5779c37f1b6f757bc5c22de0ed2b8b4670169f5",
+      "archivedAt": "2026-12-30T20:16:42.574Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/domain-polygon-infinite-infinite-pop",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661802/sketchbook/2026/domain-polygon-infinite-infinite-pop.png",
+        "version": 1798661802,
+        "width": 1080,
+        "height": 1350
+      }
+    },
+    {
+      "id": "sketches/domain-polygon/infinite/infinite-slide",
+      "name": "infinite-slide",
+      "path": "src/sketches/domain-polygon/infinite/infinite-slide.ts",
+      "firstCommitDate": "2026-12-28T14:13:54-05:00",
+      "year": 2026,
+      "lastCommitSha": "78fd662dcd10a4257b91b19042c5294331e3bdff",
+      "archivedAt": "2026-12-30T20:16:48.740Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/domain-polygon-infinite-infinite-slide",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661808/sketchbook/2026/domain-polygon-infinite-infinite-slide.png",
+        "version": 1798661808,
+        "width": 1080,
+        "height": 1350
+      }
+    },
+    {
       "id": "sketches/domain-polygon/just-grid",
       "name": "just-grid",
       "path": "src/sketches/domain-polygon/just-grid.ts",
@@ -2162,6 +2498,54 @@
       }
     },
     {
+      "id": "sketches/domain-polygon/window/sketch-distort-bevel",
+      "name": "sketch-distort-bevel",
+      "path": "src/sketches/domain-polygon/window/sketch-distort-bevel.ts",
+      "firstCommitDate": "2026-12-19T15:59:44-05:00",
+      "year": 2026,
+      "lastCommitSha": "dba5262a787cc0bed8e050434da09d1627800cea",
+      "archivedAt": "2026-12-30T20:16:52.955Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/domain-polygon-window-sketch-distort-bevel",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661812/sketchbook/2026/domain-polygon-window-sketch-distort-bevel.png",
+        "version": 1798661812,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/domain-polygon/window/sketch-distort-cusp",
+      "name": "sketch-distort-cusp",
+      "path": "src/sketches/domain-polygon/window/sketch-distort-cusp.ts",
+      "firstCommitDate": "2025-06-08T21:12:12-04:00",
+      "year": 2025,
+      "lastCommitSha": "be8133d59dd2d3a4a8bdce7a6c6c4dff7bddd8a1",
+      "archivedAt": "2026-12-30T20:16:59.238Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2025/domain-polygon-window-sketch-distort-cusp",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661818/sketchbook/2025/domain-polygon-window-sketch-distort-cusp.png",
+        "version": 1798661818,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/domain-polygon/window/sketch-distort-fixed",
+      "name": "sketch-distort-fixed",
+      "path": "src/sketches/domain-polygon/window/sketch-distort-fixed.ts",
+      "firstCommitDate": "2025-06-08T21:12:12-04:00",
+      "year": 2025,
+      "lastCommitSha": "3a3abd43e9dfbfef91e99eec3e40ddba3f696a3b",
+      "archivedAt": "2026-12-30T20:17:04.373Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2025/domain-polygon-window-sketch-distort-fixed",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661824/sketchbook/2025/domain-polygon-window-sketch-distort-fixed.png",
+        "version": 1798661824,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/domain-polygon/window/sketch-gridlines",
       "name": "sketch-gridlines",
       "path": "src/sketches/domain-polygon/window/sketch-gridlines.ts",
@@ -2173,6 +2557,22 @@
         "publicId": "sketchbook/2025/domain-polygon-window-sketch-gridlines",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779046932/sketchbook/2025/domain-polygon-window-sketch-gridlines.png",
         "version": 1779046932,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/domain-polygon/window/sketch-panes",
+      "name": "sketch-panes",
+      "path": "src/sketches/domain-polygon/window/sketch-panes.ts",
+      "firstCommitDate": "2026-12-19T16:00:51-05:00",
+      "year": 2026,
+      "lastCommitSha": "a4bd40a58742124018409831afce005248947836",
+      "archivedAt": "2026-12-30T20:17:09.201Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/domain-polygon-window-sketch-panes",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661828/sketchbook/2026/domain-polygon-window-sketch-panes.png",
+        "version": 1798661828,
         "width": 1080,
         "height": 1080
       }
@@ -2221,6 +2621,22 @@
         "publicId": "sketchbook/2024/domain-warping",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779061705/sketchbook/2024/domain-warping.png",
         "version": 1779061705,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/domino-tiling/basic",
+      "name": "basic",
+      "path": "src/sketches/domino-tiling/basic.ts",
+      "firstCommitDate": "2026-12-24T09:27:06-05:00",
+      "year": 2026,
+      "lastCommitSha": "da3809701cf63997f3113bba78dc7490b3b7234b",
+      "archivedAt": "2026-12-30T20:17:14.292Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/domino-tiling-basic",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661833/sketchbook/2026/domino-tiling-basic.png",
+        "version": 1798661833,
         "width": 1080,
         "height": 1080
       }
@@ -3010,6 +3426,22 @@
       }
     },
     {
+      "id": "sketches/hankin-stars/basic",
+      "name": "basic",
+      "path": "src/sketches/hankin-stars/basic.ts",
+      "firstCommitDate": "2026-12-24T09:27:06-05:00",
+      "year": 2026,
+      "lastCommitSha": "0b3b26029fd551fd4865bc333c6ba041be721a25",
+      "archivedAt": "2026-12-30T20:17:17.122Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/hankin-stars-basic",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661836/sketchbook/2026/hankin-stars-basic.png",
+        "version": 1798661836,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/hatch-color-fractions",
       "name": "hatch-color-fractions",
       "path": "src/sketches/hatch-color-fractions.ts",
@@ -3090,6 +3522,38 @@
       }
     },
     {
+      "id": "sketches/jali/de-bruijn",
+      "name": "de-bruijn",
+      "path": "src/sketches/jali/de-bruijn.ts",
+      "firstCommitDate": "2026-12-24T16:31:22Z",
+      "year": 2026,
+      "lastCommitSha": "a7f25f6210c00790bfdfd1a88b9b61ecc431c642",
+      "archivedAt": "2026-12-30T20:17:22.172Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/jali-de-bruijn",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661841/sketchbook/2026/jali-de-bruijn.png",
+        "version": 1798661841,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/jali/hankin",
+      "name": "hankin",
+      "path": "src/sketches/jali/hankin.ts",
+      "firstCommitDate": "2026-12-24T16:31:23Z",
+      "year": 2026,
+      "lastCommitSha": "a7f25f6210c00790bfdfd1a88b9b61ecc431c642",
+      "archivedAt": "2026-12-30T20:17:28.299Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/jali-hankin",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661848/sketchbook/2026/jali-hankin.png",
+        "version": 1798661848,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/jali/mexico",
       "name": "mexico",
       "path": "src/sketches/jali/mexico.ts",
@@ -3106,17 +3570,49 @@
       }
     },
     {
+      "id": "sketches/jali/pointillist",
+      "name": "pointillist",
+      "path": "src/sketches/jali/pointillist.ts",
+      "firstCommitDate": "2026-12-24T23:46:43Z",
+      "year": 2026,
+      "lastCommitSha": "a7f25f6210c00790bfdfd1a88b9b61ecc431c642",
+      "archivedAt": "2026-12-30T20:18:07.361Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/jali-pointillist",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661886/sketchbook/2026/jali-pointillist.png",
+        "version": 1798661886,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/jali/pointillist-sun",
+      "name": "pointillist-sun",
+      "path": "src/sketches/jali/pointillist-sun.ts",
+      "firstCommitDate": "2026-12-25T09:36:01-05:00",
+      "year": 2026,
+      "lastCommitSha": "a7f25f6210c00790bfdfd1a88b9b61ecc431c642",
+      "archivedAt": "2026-12-30T20:18:17.390Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/jali-pointillist-sun",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661896/sketchbook/2026/jali-pointillist-sun.png",
+        "version": 1798661896,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/jali/truchet",
       "name": "truchet",
       "path": "src/sketches/jali/truchet.ts",
       "firstCommitDate": "2025-01-20T10:07:28-05:00",
       "year": 2025,
-      "lastCommitSha": "7dff1ed0c234e7234dfe97367ab438f2c040ac21",
-      "archivedAt": "2026-05-17T19:44:59.815Z",
+      "lastCommitSha": "a7f25f6210c00790bfdfd1a88b9b61ecc431c642",
+      "archivedAt": "2026-12-30T20:18:23.182Z",
       "cloudinary": {
         "publicId": "sketchbook/2025/jali-truchet",
-        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779047099/sketchbook/2025/jali-truchet.png",
-        "version": 1779047099,
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661902/sketchbook/2025/jali-truchet.png",
+        "version": 1798661902,
         "width": 1080,
         "height": 1080
       }
@@ -4082,6 +4578,22 @@
       }
     },
     {
+      "id": "sketches/nalee/sketches/ascii",
+      "name": "ascii",
+      "path": "src/sketches/nalee/sketches/ascii.ts",
+      "firstCommitDate": "2026-12-30T13:15:40-05:00",
+      "year": 2026,
+      "lastCommitSha": "b837e48a64d84927aa58410e3c76f097e9ce482d",
+      "archivedAt": "2026-12-30T20:21:52.997Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/nalee-sketches-ascii",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662112/sketchbook/2026/nalee-sketches-ascii.png",
+        "version": 1798662112,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/nalee/sketches/asymmetric",
       "name": "asymmetric",
       "path": "src/sketches/nalee/sketches/asymmetric.ts",
@@ -4178,6 +4690,22 @@
       }
     },
     {
+      "id": "sketches/nalee/sketches/chrome",
+      "name": "chrome",
+      "path": "src/sketches/nalee/sketches/chrome.ts",
+      "firstCommitDate": "2026-12-23T07:32:36-05:00",
+      "year": 2026,
+      "lastCommitSha": "6dc32d881d470e6251df5e6b268f5cfb7f00afc9",
+      "archivedAt": "2026-12-30T20:19:28.707Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/nalee-sketches-chrome",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661968/sketchbook/2026/nalee-sketches-chrome.png",
+        "version": 1798661968,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/nalee/sketches/clipped-domain",
       "name": "clipped-domain",
       "path": "src/sketches/nalee/sketches/clipped-domain.ts",
@@ -4258,6 +4786,22 @@
       }
     },
     {
+      "id": "sketches/nalee/sketches/iridescent",
+      "name": "iridescent",
+      "path": "src/sketches/nalee/sketches/iridescent.ts",
+      "firstCommitDate": "2026-12-25T22:42:16-05:00",
+      "year": 2026,
+      "lastCommitSha": "79e719f74ef772ada976f14adcf694e29a64dab3",
+      "archivedAt": "2026-12-30T20:19:33.408Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/nalee-sketches-iridescent",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661972/sketchbook/2026/nalee-sketches-iridescent.png",
+        "version": 1798661972,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/nalee/sketches/pipes-3d",
       "name": "pipes-3d",
       "path": "src/sketches/nalee/sketches/pipes-3d.ts",
@@ -4269,6 +4813,22 @@
         "publicId": "sketchbook/2026/nalee-sketches-pipes-3d",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1797707417/sketchbook/2026/nalee-sketches-pipes-3d.png",
         "version": 1797707417,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/nalee/sketches/pixel-sort",
+      "name": "pixel-sort",
+      "path": "src/sketches/nalee/sketches/pixel-sort.ts",
+      "firstCommitDate": "2026-12-28T21:54:50-05:00",
+      "year": 2026,
+      "lastCommitSha": "c48a0dc176a11f41ccd8ab5361b68ff36409ec97",
+      "archivedAt": "2026-12-30T20:19:38.549Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/nalee-sketches-pixel-sort",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661978/sketchbook/2026/nalee-sketches-pixel-sort.png",
+        "version": 1798661978,
         "width": 1080,
         "height": 1080
       }
@@ -4466,6 +5026,22 @@
       }
     },
     {
+      "id": "sketches/nalee/sketches/secret",
+      "name": "secret",
+      "path": "src/sketches/nalee/sketches/secret.ts",
+      "firstCommitDate": "2026-12-28T18:44:53-05:00",
+      "year": 2026,
+      "lastCommitSha": "5992e36a4097c39ec0b1e22bffe4e9b25c7f84f9",
+      "archivedAt": "2026-12-30T20:19:45.848Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/nalee-sketches-secret",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661985/sketchbook/2026/nalee-sketches-secret.png",
+        "version": 1798661985,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/nalee/sketches/shrink-domain",
       "name": "shrink-domain",
       "path": "src/sketches/nalee/sketches/shrink-domain.ts",
@@ -4637,6 +5213,22 @@
         "publicId": "sketchbook/2025/op-art-grid",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779062264/sketchbook/2025/op-art-grid.png",
         "version": 1779062264,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/optimal-transport/basic",
+      "name": "basic",
+      "path": "src/sketches/optimal-transport/basic.ts",
+      "firstCommitDate": "2026-12-24T09:27:06-05:00",
+      "year": 2026,
+      "lastCommitSha": "88b2fc5c36b1e79fe80e5b59b1aadd48afa8e59d",
+      "archivedAt": "2026-12-30T20:19:49.085Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/optimal-transport-basic",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661988/sketchbook/2026/optimal-transport-basic.png",
+        "version": 1798661988,
         "width": 1080,
         "height": 1080
       }
@@ -5170,6 +5762,22 @@
       }
     },
     {
+      "id": "sketches/quasicrystal/basic",
+      "name": "basic",
+      "path": "src/sketches/quasicrystal/basic.ts",
+      "firstCommitDate": "2026-12-24T09:27:06-05:00",
+      "year": 2026,
+      "lastCommitSha": "9b01d1b4c0e96876ce4b6898149dc8e2b5b814eb",
+      "archivedAt": "2026-12-30T20:19:51.762Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/quasicrystal-basic",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661991/sketchbook/2026/quasicrystal-basic.png",
+        "version": 1798661991,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/quine",
       "name": "quine",
       "path": "src/sketches/quine.ts",
@@ -5309,6 +5917,22 @@
         "publicId": "sketchbook/2025/red-and-black-spring-anticipation",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779062390/sketchbook/2025/red-and-black-spring-anticipation.png",
         "version": 1779062390,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/road-network/every-route",
+      "name": "every-route",
+      "path": "src/sketches/road-network/every-route.ts",
+      "firstCommitDate": "2026-12-29T21:29:37-05:00",
+      "year": 2026,
+      "lastCommitSha": "8b6fcdb252b15e3628ecae7cf29c69e2c522894a",
+      "archivedAt": "2026-12-30T20:19:56.876Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/road-network-every-route",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798661996/sketchbook/2026/road-network-every-route.png",
+        "version": 1798661996,
         "width": 1080,
         "height": 1080
       }
@@ -5682,6 +6306,38 @@
       }
     },
     {
+      "id": "sketches/sdf-hatch/flow-field-nalee",
+      "name": "flow-field-nalee",
+      "path": "src/sketches/sdf-hatch/flow-field-nalee.ts",
+      "firstCommitDate": "2026-12-28T08:47:27-05:00",
+      "year": 2026,
+      "lastCommitSha": "f8365bd168be893d2f3a7c6c17c4290409b78feb",
+      "archivedAt": "2026-12-30T20:20:01.552Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/sdf-hatch-flow-field-nalee",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662001/sketchbook/2026/sdf-hatch-flow-field-nalee.png",
+        "version": 1798662001,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/sdf-hatch/flow-field-secret",
+      "name": "flow-field-secret",
+      "path": "src/sketches/sdf-hatch/flow-field-secret.ts",
+      "firstCommitDate": "2026-12-28T18:44:53-05:00",
+      "year": 2026,
+      "lastCommitSha": "5992e36a4097c39ec0b1e22bffe4e9b25c7f84f9",
+      "archivedAt": "2026-12-30T20:20:09.940Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/sdf-hatch-flow-field-secret",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662009/sketchbook/2026/sdf-hatch-flow-field-secret.png",
+        "version": 1798662009,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
       "id": "sketches/sdf-hatch/jali",
       "name": "jali",
       "path": "src/sketches/sdf-hatch/jali.ts",
@@ -5922,6 +6578,22 @@
       }
     },
     {
+      "id": "sketches/sol-lewitt/change-your-mind",
+      "name": "change-your-mind",
+      "path": "src/sketches/sol-lewitt/change-your-mind.ts",
+      "firstCommitDate": "2026-12-27T10:07:05-05:00",
+      "year": 2026,
+      "lastCommitSha": "ef136dd2707786035d277c503a3d3653d08cb12c",
+      "archivedAt": "2026-12-30T20:20:13.604Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/sol-lewitt-change-your-mind",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662013/sketchbook/2026/sol-lewitt-change-your-mind.png",
+        "version": 1798662013,
+        "width": 2048,
+        "height": 1774
+      }
+    },
+    {
       "id": "sketches/spectrum-colors-arranged-by-chance/rybitten-blinds",
       "name": "rybitten-blinds",
       "path": "src/sketches/spectrum-colors-arranged-by-chance/rybitten-blinds.ts",
@@ -5933,6 +6605,70 @@
         "publicId": "sketchbook/2025/spectrum-colors-arranged-by-chance-rybitten-blinds",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779062444/sketchbook/2025/spectrum-colors-arranged-by-chance-rybitten-blinds.png",
         "version": 1779062444,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/sri-yantra/calibrate",
+      "name": "calibrate",
+      "path": "src/sketches/sri-yantra/calibrate.ts",
+      "firstCommitDate": "2026-12-29T16:43:53-05:00",
+      "year": 2026,
+      "lastCommitSha": "c4254fc1a4c6aa574f7eca55b49a9295d515a299",
+      "archivedAt": "2026-12-30T20:20:18.244Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/sri-yantra-calibrate",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662017/sketchbook/2026/sri-yantra-calibrate.png",
+        "version": 1798662017,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/stepwell/pixel",
+      "name": "pixel",
+      "path": "src/sketches/stepwell/pixel.ts",
+      "firstCommitDate": "2026-12-29T16:31:02-05:00",
+      "year": 2026,
+      "lastCommitSha": "dfa12264d55d4014a61da2d6084fe40e9a681fb1",
+      "archivedAt": "2026-12-30T20:20:22.597Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/stepwell-pixel",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662022/sketchbook/2026/stepwell-pixel.png",
+        "version": 1798662022,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/stepwell/pixel-automaton",
+      "name": "pixel-automaton",
+      "path": "src/sketches/stepwell/pixel-automaton.ts",
+      "firstCommitDate": "2026-12-29T16:31:02-05:00",
+      "year": 2026,
+      "lastCommitSha": "dfa12264d55d4014a61da2d6084fe40e9a681fb1",
+      "archivedAt": "2026-12-30T20:20:26.797Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/stepwell-pixel-automaton",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662026/sketchbook/2026/stepwell-pixel-automaton.png",
+        "version": 1798662026,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/stepwell/volumetric",
+      "name": "volumetric",
+      "path": "src/sketches/stepwell/volumetric.ts",
+      "firstCommitDate": "2026-12-29T16:31:02-05:00",
+      "year": 2026,
+      "lastCommitSha": "dfa12264d55d4014a61da2d6084fe40e9a681fb1",
+      "archivedAt": "2026-12-30T20:20:37.384Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/stepwell-volumetric",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662036/sketchbook/2026/stepwell-volumetric.png",
+        "version": 1798662036,
         "width": 1080,
         "height": 1080
       }
@@ -5965,6 +6701,22 @@
         "publicId": "sketchbook/2024/stipling-noise-voronoi-stipling-basic",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779062458/sketchbook/2024/stipling-noise-voronoi-stipling-basic.png",
         "version": 1779062458,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/straight-skeleton/basic",
+      "name": "basic",
+      "path": "src/sketches/straight-skeleton/basic.ts",
+      "firstCommitDate": "2026-12-24T09:27:06-05:00",
+      "year": 2026,
+      "lastCommitSha": "480b029a5fe23dac3f1f868943da6c43426bf37f",
+      "archivedAt": "2026-12-30T20:20:39.385Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/straight-skeleton-basic",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662039/sketchbook/2026/straight-skeleton-basic.png",
+        "version": 1798662039,
         "width": 1080,
         "height": 1080
       }
@@ -6269,6 +7021,22 @@
         "publicId": "sketchbook/2026/tentacle-octopus",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1793120205/sketchbook/2026/tentacle-octopus.png",
         "version": 1793120205,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/tentacle/octopus-pixel",
+      "name": "octopus-pixel",
+      "path": "src/sketches/tentacle/octopus-pixel.ts",
+      "firstCommitDate": "2026-12-27T07:20:58-05:00",
+      "year": 2026,
+      "lastCommitSha": "091630bccd7254f74446bc1c3dd4fee401ac1b73",
+      "archivedAt": "2026-12-30T20:20:43.330Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/tentacle-octopus-pixel",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662043/sketchbook/2026/tentacle-octopus-pixel.png",
+        "version": 1798662043,
         "width": 1080,
         "height": 1080
       }
@@ -6957,6 +7725,22 @@
         "publicId": "sketchbook/2024/wave-function-collapse-8",
         "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1779062668/sketchbook/2024/wave-function-collapse-8.png",
         "version": 1779062668,
+        "width": 1080,
+        "height": 1080
+      }
+    },
+    {
+      "id": "sketches/wind/toronto-worn",
+      "name": "toronto-worn",
+      "path": "src/sketches/wind/toronto-worn.ts",
+      "firstCommitDate": "2026-12-27T06:47:01-05:00",
+      "year": 2026,
+      "lastCommitSha": "e64fc4d2f5fc3a969a0f89d33c6af5ec92b6ca38",
+      "archivedAt": "2026-12-30T20:20:48.393Z",
+      "cloudinary": {
+        "publicId": "sketchbook/2026/wind-toronto-worn",
+        "url": "https://res.cloudinary.com/dpym7j3nj/image/upload/v1798662048/sketchbook/2026/wind-toronto-worn.png",
+        "version": 1798662048,
         "width": 1080,
         "height": 1080
       }
