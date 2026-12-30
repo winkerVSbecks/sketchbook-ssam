@@ -18,6 +18,7 @@ import {
   sortAcross,
   type LanePoint,
 } from '../src/sketches/road-network/bundle';
+import { layOnGrid } from '../src/sketches/road-network/grid';
 import type { Vec2 } from '../src/sketches/city-map/packing';
 import { layArea } from '../src/sketches/city-map/postal';
 
@@ -120,6 +121,29 @@ for (const lanes of ['kept', 'packed'] as const) {
   }
   for (const [x, y] of lines.flat()) {
     assert.ok(x > -width * 2 && x < 1080 + width * 2 && y > -width * 2 && y < 1080 + width * 2);
+  }
+}
+// on the grid, every line has to end at its spots and turn without a corner
+for (const cells of [3, 5, 12]) {
+  const place = ([x, y]: Vec2): Vec2 => [(x / 1080) * cells, (y / 1080) * cells];
+  const layout = { cell: 100, bundle: 0.8, widest: 12, neck: 30 };
+  const { lines, routes: sorted } = layOnGrid(network, bundle, place, layout);
+  assert.equal(sorted.length, bundle.length);
+  for (const line of lines) {
+    [0, B].forEach((spot, k) => {
+      const [x, y] = k ? line[line.length - 1] : line[0];
+      const [sx, sy] = place(network.nodes[spot]).map((v) => Math.round(v) * 100);
+      assert.ok(Math.hypot(x - sx, y - sy) < 0.01, 'a line misses its spot');
+    });
+    const steps = line
+      .slice(1)
+      .map(([x, y], i) => [x - line[i][0], y - line[i][1]])
+      .filter(([dx, dy]) => Math.hypot(dx, dy) > 0.01);
+    steps.slice(1).forEach(([dx, dy], i) => {
+      const [ex, ey] = steps[i];
+      const turn = Math.abs(Math.atan2(ex * dy - ey * dx, ex * dx + ey * dy));
+      assert.ok(turn < 0.5, `a line turns ${turn.toFixed(2)} at once`);
+    });
   }
 }
 const corner: LanePoint[] = [[0, 0, 1], [10, 0, 1], [10, 10, 0]]; // prettier-ignore
