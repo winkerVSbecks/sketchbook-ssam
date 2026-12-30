@@ -154,18 +154,19 @@ function route(cols: number, rows: number, inks: string[], bg: string) {
 }
 
 /**
- * How brightly a tumbling torus is lit at a point of the page, or nothing where it isn't.
+ * How brightly a torus is lit at a point of the page, or nothing where it isn't. It wobbles like a
+ * coin settling on a table: the tilt holds and the way it leans goes round.
  * Marched head on, with x and y from -1 to 1.
  */
 function ringLight(px: number, py: number, playhead: number): number | undefined {
   const [R, r] = [0.58, 0.25];
   const a = playhead * Math.PI * 2;
-  const tilt = 0.9 + 0.35 * Math.sin(a);
+  const tilt = 0.95;
   const [ca, sa, ct, st] = [Math.cos(a), Math.sin(a), Math.cos(tilt), Math.sin(tilt)];
   // the page turns round the torus, so the torus itself can lie still
   const turn = (x: number, y: number, z: number) => {
-    const [ty, tz] = [y * ct - z * st, y * st + z * ct];
-    return [x * ca + ty * sa, -x * sa + ty * ca, tz];
+    const [tx, ty] = [x * ca + y * sa, y * ca - x * sa];
+    return [tx, ty * ct - z * st, ty * st + z * ct];
   };
   if (Math.hypot(px, py) > R + r) return undefined;
 
@@ -247,7 +248,8 @@ export const sketch = async ({ wrap, context, width, height }: SketchProps) => {
     const y = ((row + 0.5) / config.rows) * 2 - 1;
     const light = LIGHTS[config.tone](x / config.scale, y / config.scale, playhead);
     if (light === undefined) return config.ground;
-    return Math.min(4, 2 + (light - 0.25) * 3.2 * config.contrast);
+    // the shaded side stops at a plain line, so the form never sinks into the ground
+    return Math.max(2, Math.min(4, 2 + (light - 0.25) * 3.2 * config.contrast));
   }
 
   const program: PlayProgram = {
