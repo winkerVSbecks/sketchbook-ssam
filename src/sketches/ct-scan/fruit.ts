@@ -24,6 +24,19 @@ const LYING: Partial<Record<Fruit, number>> = {
   physalis: 90,
 };
 
+/** How far from its middle the cut has to go to clear each fruit at both ends. */
+const REACHES: Record<Fruit, number> = {
+  orange: 0.94,
+  clementine: 0.83,
+  nectarine: 1.01,
+  pomegranate: 1.2,
+  kiwi: 1.13,
+  strawberry: 0.72,
+  apple: 1.01,
+  fig: 0.93,
+  physalis: 0.95,
+};
+
 /**
  * Where each view is seen from, in degrees. The cut is faced straight on, and a fruit that lies on its
  * side has its stem at the top.
@@ -52,9 +65,12 @@ const config = {
   palette: 'film' as Palette,
   /** Degrees the fruit is laid over before it is sliced. */
   lean: 0,
-  /** The highest and lowest the cut goes in a loop. */
-  highest: 0.62,
-  lowest: -0.5,
+  /** How far the cut goes to either side of the middle. */
+  reach: REACHES.orange,
+  /** How much the fruit slows down half way through the scanner: 0 is a steady pace, 1 a full stop. */
+  linger: 0.8,
+  /** Whether the fruit under the cut shows, or only the slice. */
+  body: false,
   /** Slices in a stack, and along each side of the film. */
   slices: 7,
   tiles: 5,
@@ -87,6 +103,7 @@ for (const [key, value] of asked) {
     typeof now === 'number' ? Number(value) : typeof now === 'boolean' ? value === 'true' : value;
 }
 if (!asked.has('lean')) config.lean = LYING[config.fruit] ?? 0;
+if (!asked.has('reach')) config.reach = REACHES[config.fruit];
 if (!asked.has('tilt')) config.tilt = POSES[config.view].tilt;
 if (!asked.has('turn')) config.turn = POSES[config.view].turn;
 
@@ -107,6 +124,7 @@ function createPanel(rescan: () => void, redraw: () => void) {
   pane.containerElem_.style.zIndex = 1;
   pane.addBinding(config, 'fruit', { options: options(FRUITS) }).on('change', () => {
     config.lean = LYING[config.fruit] ?? 0;
+    config.reach = REACHES[config.fruit];
     pane.refresh();
     rescan();
   });
@@ -119,8 +137,9 @@ function createPanel(rescan: () => void, redraw: () => void) {
 
   const slice = pane.addFolder({ title: 'slice' });
   slice.addBinding(config, 'lean', { min: 0, max: 90, step: 1 });
-  slice.addBinding(config, 'highest', { min: -1.2, max: 1.2, step: 0.01 });
-  slice.addBinding(config, 'lowest', { min: -1.2, max: 1.2, step: 0.01 });
+  slice.addBinding(config, 'reach', { min: 0, max: 1.25, step: 0.01 });
+  slice.addBinding(config, 'linger', { min: 0, max: 1, step: 0.01 });
+  slice.addBinding(config, 'body');
   slice.addBinding(config, 'slices', { min: 2, max: 14, step: 1 });
   slice.addBinding(config, 'gap', { min: 0, max: 0.6, step: 0.01 });
   slice.addBinding(config, 'tiles', { min: 2, max: 10, step: 1 });
@@ -149,6 +168,16 @@ function createPanel(rescan: () => void, redraw: () => void) {
   camera.addBinding(config, 'lens', { min: 1.5, max: 8, step: 0.05 });
   pane.on('change', redraw);
   return pane;
+}
+
+/**
+ * Where the cut is, from 1 at the top of the fruit to -1 at the bottom. The fruit comes in fast, slows
+ * down through the middle and leaves fast. The loop starts half way, on the widest slice, so that a
+ * still of the first frame has something in it; the jump back to the top falls between two fruits.
+ */
+function passOf(playhead: number, linger: number): number {
+  const t = ((playhead + 0.5) % 1) * 2 - 1;
+  return -(t * (1 - linger) + t ** 3 * linger);
 }
 
 export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props }) => {
@@ -251,9 +280,6 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
 
   const send = (playhead: number) => {
     const turn = playhead * Math.PI * 2;
-    // Down through the fruit and back up again.
-    const wave = 0.5 + 0.5 * Math.cos(turn);
-    const { lowest, highest } = config;
     const tilt = (config.tilt * Math.PI) / 180;
     const around = (config.turn * Math.PI) / 180 + (config.spin ? turn : 0);
     const lean = (config.lean * Math.PI) / 180;
@@ -263,13 +289,13 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     const data = new ArrayBuffer(64 * 4);
     const floats = new Float32Array(data);
     floats.set([
-      ...[canvas.width, canvas.height, config.specimen, 0],
+      ...[canvas.width, canvas.height, config.specimen, config.body ? 1 : 0],
       away * Math.cos(tilt) * Math.cos(around),
       away * Math.sin(tilt),
       away * Math.cos(tilt) * Math.sin(around),
       config.lens,
       ...[Math.cos(lean), Math.sin(lean), 0, config.steps],
-      lowest + (highest - lowest) * wave,
+      config.reach * passOf(playhead, config.linger),
       config.view === 'film' ? config.tiles : config.slices,
       config.gap * (0.5 - 0.5 * Math.cos(turn)),
       // The film slides by one slice and back.

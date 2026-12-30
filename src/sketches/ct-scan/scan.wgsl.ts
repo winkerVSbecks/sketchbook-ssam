@@ -8,7 +8,8 @@ const uniforms = /* wgsl */ `
 struct Uniforms {
   size: vec2f,
   specimen: f32,
-  _spare: f32,
+  /** 1 shows the fruit under the cut, 0 the slice on its own. */
+  body: f32,
   /** Where the eye is, and how long the lens. */
   eye: vec3f,
   lens: f32,
@@ -177,7 +178,7 @@ fn slab(ro: vec3f, rd: vec3f, low: f32, high: f32, dither: f32, in_: Light) -> L
     light.colour += light.through * c.rgb * c.a;
     light.through *= 1.0 - c.a;
   }
-  if (light.through < 0.01) { return light; }
+  if (light.through < 0.01 || (u.view == 0u && u.body == 0.0)) { return light; }
   return march(ro, rd, s.x, s.y, dither, false, light);
 }
 
