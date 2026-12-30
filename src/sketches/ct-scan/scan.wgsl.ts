@@ -31,7 +31,8 @@ struct Uniforms {
   rings: f32,
   exposure: f32,
   voxels: f32,
-  _pad: vec2f,
+  /** Which way is right for the eye, level with the floor. */
+  aside: vec2f,
   /** Black to white, or whatever stands in for them. */
   ramp: array<vec4f, 8>,
 };
@@ -125,7 +126,7 @@ struct Light { colour: vec3f, through: f32 };
 fn march(ro: vec3f, rd: vec3f, t0: f32, t1: f32, dither: f32, ghostly: bool, in_: Light) -> Light {
   var light = in_;
   let dt = 2.0 * REACH / u.steps;
-  let right = normalize(cross(rd, vec3f(0.0, 1.0, 0.0)));
+  let right = vec3f(u.aside.x, 0.0, u.aside.y);
   let from_ = normalize(right * -0.75 + vec3f(0.0, 0.85, 0.0) - rd * 0.55);
   for (var t = t0 + dither * dt; t < t1; t += dt) {
     let s = look(ro + rd * t);
@@ -209,7 +210,7 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
     }
   } else {
     let ahead = normalize(-u.eye);
-    let right = normalize(cross(ahead, vec3f(0.0, 1.0, 0.0)));
+    let right = vec3f(u.aside.x, 0.0, u.aside.y);
     let up = cross(right, ahead);
     var rd = normalize(ahead * u.lens + right * uv.x + up * uv.y);
     if (abs(rd.y) < 1e-4) { rd.y = 1e-4; }

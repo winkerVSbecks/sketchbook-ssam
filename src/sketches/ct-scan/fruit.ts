@@ -24,6 +24,17 @@ const LYING: Partial<Record<Fruit, number>> = {
   physalis: 90,
 };
 
+/**
+ * Where each view is seen from, in degrees. The cut is faced straight on, and a fruit that lies on its
+ * side has its stem at the top.
+ */
+const POSES: Record<View, { tilt: number; turn: number }> = {
+  cut: { tilt: 90, turn: 0 },
+  stack: { tilt: 38, turn: 34 },
+  film: { tilt: 38, turn: 34 },
+  'x-ray': { tilt: 38, turn: 34 },
+};
+
 const PALETTES = {
   film: ['#000000', '#ffffff'],
   bone: ['#05070a', '#2b3440', '#8d99a3', '#f7f1e3'],
@@ -34,7 +45,7 @@ const PALETTES = {
 type Palette = keyof typeof PALETTES;
 
 const config = {
-  fruit: 'pomegranate' as Fruit,
+  fruit: 'orange' as Fruit,
   /** Another number is another fruit of the same kind. */
   specimen: 1,
   view: 'cut' as View,
@@ -48,13 +59,15 @@ const config = {
   slices: 7,
   tiles: 5,
   gap: 0.3,
-  tilt: 38,
-  lens: 4.5,
+  ...POSES.cut,
+  /** One turn of the fruit in a loop. */
+  spin: false,
+  lens: 3,
   /** How much each part holds back the light. */
   flesh: 5,
   surface: 1.6,
   seeds: 1,
-  ghost: 0.9,
+  ghost: 0,
   /** The densities that come out black and white. */
   black: 0.02,
   white: 0.88,
@@ -70,9 +83,12 @@ const asked = new URLSearchParams(location.search);
 for (const [key, value] of asked) {
   if (!(key in config)) continue;
   const now = (config as any)[key];
-  (config as any)[key] = typeof now === 'number' ? Number(value) : value;
+  (config as any)[key] =
+    typeof now === 'number' ? Number(value) : typeof now === 'boolean' ? value === 'true' : value;
 }
 if (!asked.has('lean')) config.lean = LYING[config.fruit] ?? 0;
+if (!asked.has('tilt')) config.tilt = POSES[config.view].tilt;
+if (!asked.has('turn')) config.turn = POSES[config.view].turn;
 
 const linear = converter('lrgb');
 function rampOf(palette: Palette): number[] {
@@ -95,7 +111,10 @@ function createPanel(rescan: () => void, redraw: () => void) {
     rescan();
   });
   pane.addBinding(config, 'specimen', { min: 1, max: 99, step: 1 }).on('change', rescan);
-  pane.addBinding(config, 'view', { options: options(Object.keys(VIEWS)) });
+  pane.addBinding(config, 'view', { options: options(Object.keys(VIEWS)) }).on('change', () => {
+    Object.assign(config, POSES[config.view]);
+    pane.refresh();
+  });
   pane.addBinding(config, 'palette', { options: options(Object.keys(PALETTES)) });
 
   const slice = pane.addFolder({ title: 'slice' });
@@ -124,7 +143,9 @@ function createPanel(rescan: () => void, redraw: () => void) {
     .on('change', rescan);
 
   const camera = pane.addFolder({ title: 'camera', expanded: false });
-  camera.addBinding(config, 'tilt', { min: 5, max: 85, step: 1 });
+  camera.addBinding(config, 'tilt', { min: 5, max: 90, step: 1 });
+  camera.addBinding(config, 'turn', { min: 0, max: 360, step: 1 });
+  camera.addBinding(config, 'spin');
   camera.addBinding(config, 'lens', { min: 1.5, max: 8, step: 0.05 });
   pane.on('change', redraw);
   return pane;
@@ -234,6 +255,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     const wave = 0.5 + 0.5 * Math.cos(turn);
     const { lowest, highest } = config;
     const tilt = (config.tilt * Math.PI) / 180;
+    const around = (config.turn * Math.PI) / 180 + (config.spin ? turn : 0);
     const lean = (config.lean * Math.PI) / 180;
     // Far enough back for the stack to fit when it is open.
     const open = config.view === 'stack' ? config.gap * (config.slices - 1) : 0;
@@ -242,9 +264,9 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     const floats = new Float32Array(data);
     floats.set([
       ...[canvas.width, canvas.height, config.specimen, 0],
-      away * Math.cos(tilt) * Math.cos(turn + 0.6),
+      away * Math.cos(tilt) * Math.cos(around),
       away * Math.sin(tilt),
-      away * Math.cos(tilt) * Math.sin(turn + 0.6),
+      away * Math.cos(tilt) * Math.sin(around),
       config.lens,
       ...[Math.cos(lean), Math.sin(lean), 0, config.steps],
       lowest + (highest - lowest) * wave,
@@ -254,7 +276,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
       0.5 * Math.sin(turn),
       ...[config.flesh, config.surface, config.seeds, config.ghost],
       ...[config.black, config.white, config.grain, config.rings],
-      ...[config.exposure, Number(config.voxels), 0, 0],
+      ...[config.exposure, Number(config.voxels), Math.sin(around), -Math.cos(around)],
       ...rampOf(config.palette),
     ]);
     const ints = new Uint32Array(data);
