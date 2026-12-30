@@ -12,38 +12,42 @@ import { makeDomain } from '../domain';
 import { walkerToPaths } from '../walker';
 
 /**
- * ascii: nalee typed out, with play.core (https://github.com/ertdfgcvb/play.core).
+ * ascii: a wave crosses a grid of dots and leaves nalee behind it, typed out with play.core
+ * (https://github.com/ertdfgcvb/play.core). A second wave takes the page back to dots.
  *
  * play.core asks one question per character cell, the way a fragment shader does: what goes here?
  * A walker can't be answered that way, because it needs to know where everyone has been. So the
  * walkers run first and leave a table of which sides each cell is joined on, and that never changes.
- * The question then left for every cell is how heavy its character should be. The routing is nalee,
- * the picture is only the weight of the type.
+ * What is left to ask is where the wave is: ahead of it a cell is a dot, behind it a piece of pipe,
+ * and the closer the crest, the heavier the character.
  *
  * ssam keeps the canvas and the clock. play.core gets a renderer that draws into ssam's context,
  * never starts its own loop, and is stepped once per ssam frame.
  */
 
-type Tone = 'ring' | 'ball' | 'pulse';
+type Shape = 'sweep' | 'ripple';
 type Glyphs = 'ascii' | 'box';
 
 const config = {
-  tone: 'ring' as Tone,
   glyphs: 'ascii' as Glyphs,
   seed: 5,
   /** Lines of type down the page. Divides the height evenly, so rows land on whole pixels. */
   rows: 90,
   walkers: 40,
   walkerType: 'mixed' as 'mixed' | 'turning',
-  margin: 3,
+  margin: 1,
 
-  /** How heavy the type is away from the form, 0 to 4. */
-  ground: 1,
-  contrast: 1,
-  scale: 1.15,
-  /** Cells from one swell to the next along a pipe, and how many pass in a loop. */
-  swell: 36,
-  passes: 2,
+  /** A bent front crossing the page, or a ring opening from the middle. */
+  shape: 'sweep' as Shape,
+  /** The way a sweep travels, in degrees clockwise from rightwards. */
+  angle: 25,
+  /** From one crest to the next, how far the ripples carry, and how far the front bows out of
+   * straight. All as shares of the page. */
+  crest: 0.2,
+  carry: 0.3,
+  bend: 0.12,
+  /** How heavy the pipes are once the wave has gone, 0 to 2. */
+  line: 1,
 
   colorSeed: 7,
 };
@@ -51,6 +55,10 @@ const config = {
 const FONT = 'Menlo, "DejaVu Sans Mono", Consolas, monospace';
 /** Two characters across to one line down makes a square lattice at this line height. */
 const LEADING = 1.2;
+
+/** When each wave starts and ends, as shares of the loop. The page rests in between. */
+const FILL = [0.03, 0.47];
+const CLEAR = [0.6, 1];
 
 const N = 1;
 const E = 2;
@@ -71,21 +79,26 @@ type Weight = {
   solid?: boolean;
 };
 
+/** From the lightest to the crest of the wave. */
 const WEIGHTS: Record<Glyphs, Weight[]> = {
   ascii: [
-    { across: '.', down: '.', corners: '....', end: '.', link: ' ' },
     { across: '-', down: ':', corners: "..''", end: '.', link: ' ' },
     { across: '-', down: '|', corners: "..''", end: 'o', link: '-' },
     { across: '=', down: 'H', corners: '++++', end: 'O', link: '=', bold: true },
     { across: '#', down: '#', corners: '####', end: '#', link: '#', bold: true },
   ],
   box: [
-    { across: '·', down: '·', corners: '····', end: '·', link: ' ' },
-    { across: '╌', down: '╎', corners: '┌┐└┘', end: '·', link: '╌' },
     { across: '─', down: '│', corners: '┌┐└┘', end: '○', link: '─' },
     { across: '━', down: '┃', corners: '┏┓┗┛', end: '●', link: '━' },
     { across: '█', down: '█', corners: '████', end: '█', link: '█', solid: true },
+    { across: '█', down: '█', corners: '████', end: '█', link: '█', solid: true },
   ],
+};
+
+/** What a dot swells into as the wave comes near. */
+const DOTS: Record<Glyphs, string[]> = {
+  ascii: ['.', '+', 'o', 'O', '@'],
+  box: ['·', '•', '○', '●', '●'],
 };
 
 const CORNERS = [E | S, W | S, N | E, N | W];
@@ -101,9 +114,6 @@ type Typed = {
   sides: number;
   /** True for the character between two cells, which only joins them. */
   link: boolean;
-  /** How far along its pipe the character is, in cells. */
-  along: number;
-  phase: number;
   color: string;
 };
 
@@ -138,14 +148,14 @@ function route(cols: number, rows: number, inks: string[], bg: string) {
 
   for (const walker of system.walkers) {
     for (const path of walkerToPaths(walker)) {
-      const pipe = { color: walker.color, phase: Random.value() };
+      const { color } = walker;
       path.forEach((p, i) => {
         const next = path[i + 1];
         const sides = sideTo(p, path[i - 1]) | sideTo(p, next);
         const index = at(p[0], p[1]);
-        cells[index] = { ...pipe, sides, link: false, along: i };
+        cells[index] = { color, sides, link: false };
         if (next && next[1] === p[1]) {
-          cells[index + next[0] - p[0]] = { ...pipe, sides: E | W, link: true, along: i + 0.5 };
+          cells[index + next[0] - p[0]] = { color, sides: E | W, link: true };
         }
       });
     }
@@ -153,49 +163,37 @@ function route(cols: number, rows: number, inks: string[], bg: string) {
   return cells;
 }
 
-/**
- * How brightly a torus is lit at a point of the page, or nothing where it isn't. It wobbles like a
- * coin settling on a table: the tilt holds and the way it leans goes round.
- * Marched head on, with x and y from -1 to 1.
- */
-function ringLight(px: number, py: number, playhead: number): number | undefined {
-  const [R, r] = [0.58, 0.25];
-  const a = playhead * Math.PI * 2;
-  const tilt = 0.95;
-  const [ca, sa, ct, st] = [Math.cos(a), Math.sin(a), Math.cos(tilt), Math.sin(tilt)];
-  // the page turns round the torus, so the torus itself can lie still
-  const turn = (x: number, y: number, z: number) => {
-    const [tx, ty] = [x * ca + y * sa, y * ca - x * sa];
-    return [tx, ty * ct - z * st, ty * st + z * ct];
-  };
-  if (Math.hypot(px, py) > R + r) return undefined;
-
-  let z = -(R + r);
-  for (let i = 0; i < 40 && z < R + r; i++) {
-    const [x, y, w] = turn(px, py, z);
-    const q = Math.hypot(x, y);
-    const d = Math.hypot(q - R, w) - r;
-    if (d < 0.004) {
-      const k = (q - R) / q;
-      const [lx, ly, lz] = turn(-0.45, -0.6, -0.66);
-      return Math.max(0, (x * k * lx + y * k * ly + w * lz) / r);
-    }
-    z += d;
+/** How far along the wave's way a point of the page is. The page runs from 0 to 1 in all three. */
+function distance(x: number, y: number, playhead: number): number {
+  const { shape, angle, bend } = config;
+  const [dx, dy] = [x - 0.5, y - 0.5];
+  // the front keeps bending as it goes
+  const t = playhead * Math.PI * 2;
+  if (shape === 'ripple') {
+    const a = Math.atan2(dy, dx);
+    const bow = Math.sin(a * 3 + t) * 0.6 + Math.sin(a * 5 - t * 2) * 0.4;
+    const d = Math.hypot(dx, dy) * Math.SQRT2;
+    return d + bow * bend * Math.min(1, d * 2);
   }
-  return undefined;
+  const a = (angle / 180) * Math.PI;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  const across = dy * c - dx * s;
+  const bow = Math.sin(across * 5 + t * 2) * 0.65 + Math.sin(across * 11 - t * 3) * 0.35;
+  return (dx * c + dy * s) / (Math.abs(c) + Math.abs(s)) + 0.5 + bow * bend;
 }
 
-/** A sphere that keeps still while the light goes round it. */
-function ballLight(x: number, y: number, playhead: number): number | undefined {
-  const r = 0.8;
-  const h = r * r - x * x - y * y;
-  if (h < 0) return undefined;
-  const a = playhead * Math.PI * 2;
-  const lit = x * Math.cos(a) * 0.8 + y * Math.sin(a) * 0.8 + Math.sqrt(h) * 0.6;
-  return Math.max(0, lit / r);
+/** Whether a point is dots or pipe, and how high the wave stands there, 0 to 1. */
+function wave(x: number, y: number, playhead: number): { piped: boolean; height: number } {
+  const filling = playhead < CLEAR[0];
+  const [from, to] = filling ? FILL : CLEAR;
+  const progress = Math.max(0, Math.min(1, (playhead - from) / (to - from)));
+  // starts and ends just far enough off the page for its ripples to round down to nothing
+  const clearance = config.bend + config.carry * 1.65;
+  const front = -clearance + progress * (1 + clearance * 2);
+  const behind = front - distance(x, y, playhead);
+  const ripple = 0.5 + 0.5 * Math.cos((behind / config.crest) * Math.PI * 2);
+  return { piped: behind > 0 === filling, height: Math.exp(-Math.abs(behind) / config.carry) * ripple };
 }
-
-const LIGHTS = { ring: ringLight, ball: ballLight };
 
 function createColors() {
   Random.setSeed(config.colorSeed);
@@ -204,7 +202,8 @@ function createColors() {
   const [bg, ...rest] = ramp;
   logColors(ramp);
   const clear = rest.filter((ink) => wcagContrast(ink, bg) > 2.5);
-  return { bg, inks: clear.length ? clear : rest.slice(-1) };
+  const inks: string[] = clear.length ? clear : rest.slice(-1);
+  return { bg, inks, dot: inks[inks.length - 1] };
 }
 
 export const sketch = async ({ wrap, context, width, height }: SketchProps) => {
@@ -237,27 +236,16 @@ export const sketch = async ({ wrap, context, width, height }: SketchProps) => {
   }
   layout();
 
-  /** How heavy a character is, 0 to 4. */
-  function weigh(cell: Typed, col: number, row: number): number {
-    if (config.tone === 'pulse') {
-      const turns = (cell.along + cell.phase * config.swell) / config.swell;
-      const wave = 0.5 + 0.5 * Math.cos((turns - playhead * config.passes) * Math.PI * 2);
-      return wave ** (2 / config.contrast) * 4.99;
-    }
-    const x = ((col + 0.5) / cols) * 2 - 1;
-    const y = ((row + 0.5) / config.rows) * 2 - 1;
-    const light = LIGHTS[config.tone](x / config.scale, y / config.scale, playhead);
-    if (light === undefined) return config.ground;
-    // the shaded side stops at a plain line, so the form never sinks into the ground
-    return Math.max(2, Math.min(4, 2 + (light - 0.25) * 3.2 * config.contrast));
-  }
-
   const program: PlayProgram = {
     main({ x, y, index }) {
       const cell = cells[index];
       if (!cell) return ' ';
-      const weights = WEIGHTS[config.glyphs];
-      const weight = weights[Math.max(0, Math.min(4, Math.floor(weigh(cell, x, y))))];
+      const { piped, height: swell } = wave((x + 0.5) / cols, (y + 0.5) / config.rows, playhead);
+      if (!piped) {
+        if (cell.link) return ' ';
+        return { char: DOTS[config.glyphs][Math.floor(swell * 4.99)], color: colors.dot };
+      }
+      const weight = WEIGHTS[config.glyphs][Math.floor(config.line + swell * (3.99 - config.line))];
       return {
         char: cell.link ? weight.link : spell(cell.sides, weight),
         color: cell.color,
@@ -321,17 +309,17 @@ function createPanel({ onLayout, onCopy }: { onLayout: () => void; onCopy: () =>
   pane.containerElem_.style.zIndex = 1;
   const options = (...values: string[]) => Object.fromEntries(values.map((v) => [v, v]));
 
-  pane.addBinding(config, 'tone', { options: options('ring', 'ball', 'pulse') });
   pane.addBinding(config, 'glyphs', { options: options('ascii', 'box') });
 
-  const type = pane.addFolder({ title: 'Weight' });
-  type.addBinding(config, 'ground', { min: 0, max: 4, step: 1 });
-  type.addBinding(config, 'contrast', { min: 0.25, max: 2, step: 0.05 });
-  type.addBinding(config, 'scale', { min: 0.4, max: 1.6, step: 0.05, label: 'form size' });
-  type.addBinding(config, 'swell', { min: 6, max: 120, step: 1 });
-  type.addBinding(config, 'passes', { min: 1, max: 8, step: 1 });
+  const front = pane.addFolder({ title: 'Wave' });
+  front.addBinding(config, 'shape', { options: options('sweep', 'ripple') });
+  front.addBinding(config, 'angle', { min: -180, max: 180, step: 1 });
+  front.addBinding(config, 'crest', { min: 0.03, max: 0.5, step: 0.01 });
+  front.addBinding(config, 'carry', { min: 0.02, max: 0.4, step: 0.01 });
+  front.addBinding(config, 'bend', { min: 0, max: 0.4, step: 0.01 });
 
   const pipes = pane.addFolder({ title: 'Pipes' });
+  pipes.addBinding(config, 'line', { min: 0, max: 2, step: 1, label: 'weight' });
   const relayout = [
     pipes.addBinding(config, 'seed', { min: 0, max: 999, step: 1 }),
     pipes.addBinding(config, 'rows', { options: { 40: 40, 54: 54, 60: 60, 72: 72, 90: 90 } }),
@@ -352,7 +340,7 @@ export const settings: SketchSettings = {
   dimensions: [1080, 1080],
   pixelRatio: window.devicePixelRatio,
   animate: true,
-  duration: 8000,
+  duration: 10000,
   playFps: 60,
   exportFps: 60,
   framesFormat: ['mp4'],
