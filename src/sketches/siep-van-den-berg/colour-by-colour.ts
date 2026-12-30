@@ -1,6 +1,7 @@
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import { Pane } from 'tweakpane';
+import { applyNoise } from '../../noise-texture';
 import { HEIGHT, LAYERS, NO_250, RULES, compose, pieces } from './system';
 import type { Block, Layer, Paint } from './system';
 
@@ -22,11 +23,17 @@ const COLOURS: Record<Paint, string> = {
   bare: '#dcd8ce',
 };
 
+/** Plain ground around the picture, the same on all four sides. */
+const GROUND = '#f4f2ee';
+const PICTURE = [1599, 1326];
+const MARGIN = 110;
+
 const asked = Number(new URLSearchParams(location.search).get('seed') ?? 3);
 const config = {
   seed: Number.isFinite(asked) ? Math.max(0, Math.round(asked)) : 3,
   view: 'finished' as 'finished' | 'layers' | Layer,
   settled: true,
+  grain: 14,
   offBalance: RULES.maxOff,
   thinnest: RULES.minPiece,
   module: RULES.module,
@@ -73,6 +80,7 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
     })
     .on('change', () => props.render());
   pane.addBinding(config, 'settled').on('change', () => props.render());
+  pane.addBinding(config, 'grain', { min: 0, max: 50, step: 1 }).on('change', () => props.render());
   const rules = pane.addFolder({ title: 'Rules', expanded: false });
   rules
     .addBinding(config, 'offBalance', { label: 'off balance', min: 0.02, max: 0.25, step: 0.005 })
@@ -97,25 +105,32 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
   };
 
   wrap.render = ({ width, height }: SketchProps) => {
-    if (config.view === 'finished') draw(0, 0, width);
-    else if (config.view !== 'layers') draw(0, 0, width, config.view);
+    context.fillStyle = GROUND;
+    context.fillRect(0, 0, width, height);
+    const inner = width - MARGIN * 2;
+    if (config.view === 'finished') draw(MARGIN, MARGIN, inner);
+    else if (config.view !== 'layers') draw(MARGIN, MARGIN, inner, config.view);
     else {
-      context.fillStyle = '#f4f2ee';
-      context.fillRect(0, 0, width, height);
-      const gap = Math.round(width * 0.03);
-      const w = Math.floor((width - gap * 4) / 3);
+      const gap = Math.round(inner * 0.03);
+      const w = Math.floor((inner - gap * 2) / 3);
       const h = Math.round(w * HEIGHT);
       const top = Math.round((height - h * 2 - gap) / 2);
       [...LAYERS, undefined].forEach((layer, i) =>
-        draw(gap + (i % 3) * (w + gap), top + Math.floor(i / 3) * (h + gap), w, layer),
+        draw(MARGIN + (i % 3) * (w + gap), top + Math.floor(i / 3) * (h + gap), w, layer),
       );
     }
+    if (!config.grain) return;
+    // Over everything, margin included, one speck per canvas pixel. Denser screens blend their
+    // specks together, so those get stronger ones and the grain reads the same.
+    const { canvas } = context;
+    const amount = (config.grain * canvas.width) / width;
+    context.putImageData(applyNoise(context, canvas.width, canvas.height, amount, 'grayscale'), 0, 0);
   };
 };
 
 export const settings: SketchSettings = {
   mode: '2d',
-  dimensions: [1599, 1326],
+  dimensions: [PICTURE[0] + MARGIN * 2, PICTURE[1] + MARGIN * 2],
   pixelRatio: window.devicePixelRatio,
   animate: false,
 };
