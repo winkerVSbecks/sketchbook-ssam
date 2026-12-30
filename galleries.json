@@ -11,6 +11,37 @@
         { "path": "sketches/jali/pointillist", "date": "2027-01-04" },
         { "path": "sketches/jali/pointillist-sun", "date": "2027-01-04" }
       ]
+    },
+    {
+      "id": "genuary-2027",
+      "title": "Genuary 2027",
+      "entries": [
+        { "path": "/found-compositions/", "date": "2027-01-01" },
+        { "path": "sketches/nalee/sketches/chrome", "date": "2027-01-02" },
+        { "path": "sketches/jali/de-bruijn", "date": "2027-01-03" },
+        { "path": "sketches/jali/hankin", "date": "2027-01-03" },
+        { "path": "sketches/jali/pointillist", "date": "2027-01-04" },
+        { "path": "sketches/jali/pointillist-sun", "date": "2027-01-04" },
+        { "path": "sketches/city-map/toronto-postal-code" },
+        { "path": "sketches/wind/toronto-worn" },
+        { "path": "sketches/sol-lewitt/change-your-mind" },
+        { "path": "sketches/dialogue/blinds" },
+        { "path": "sketches/sdf-hatch/flow-field-nalee" },
+        { "path": "sketches/sdf-hatch/flow-field-secret" },
+        { "path": "sketches/nalee/sketches/secret" },
+        { "path": "sketches/domain-polygon/infinite/infinite-list" },
+        { "path": "sketches/domain-polygon/infinite/infinite-loop" },
+        { "path": "sketches/domain-polygon/infinite/infinite-slide" },
+        { "path": "sketches/domain-polygon/infinite/infinite-pop" },
+        { "path": "sketches/nalee/sketches/pixel-sort" },
+        { "path": "sketches/stepwell/volumetric" },
+        { "path": "sketches/stepwell/pixel" },
+        { "path": "sketches/stepwell/pixel-automaton" },
+        { "path": "sketches/sri-yantra/calibrate" },
+        { "path": "sketches/boids/flock-nalee" },
+        { "path": "sketches/road-network/every-route" },
+        { "path": "sketches/ct-scan/fruit" }
+      ]
     }
   ]
 }
