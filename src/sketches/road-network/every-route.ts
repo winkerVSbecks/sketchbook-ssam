@@ -46,6 +46,8 @@ export const config = {
   /** Size of the squares at the two spots, and the gap between them and the lines. */
   square: 0.03,
   padding: 0.014,
+  /** Radius of the corners of the squares, as a share of their size. 0.5 makes them circles. */
+  corner: 0.3,
   /** Width of all lines together where they end. */
   neck: 0.03,
   /** The most that one route may take of the page, and the share of that which is line. */
@@ -79,7 +81,12 @@ export const config = {
 
   /** Draws the routes from the shortest to the longest, then takes them away. */
   play: true,
+  /** Shares of the loop spent drawing the routes and holding them. The rest takes them away. */
+  drawing: 0.62,
+  holding: 0.2,
 };
+/** What the reset button goes back to. */
+const defaults = { ...config };
 
 const SIZE = 1080;
 /** Metres within which street ends count as meeting. */
@@ -91,8 +98,6 @@ const TRIES = 8;
 const FINER = 5;
 /** The detour that pairs are judged by, so that changing the setting leaves the spots alone. */
 const JUDGED_BY = 0.06;
-/** Share of the loop spent drawing the routes, holding them and taking them away. */
-const [GROW, HOLD] = [0.62, 0.2];
 
 /** Not from `Random`, which is seeded and would offer the same one every time. */
 const anySeed = () => 1 + Math.floor(Math.random() * 9999);
@@ -285,6 +290,9 @@ function createPanel(onCompose: () => Piece) {
   const show = (piece: Piece) => {
     shown.drawing = `${piece.code}: ${piece.from} to ${piece.to}`;
     shown.lines = piece.drawn.length;
+    // Only the settings of the path in use.
+    grid.hidden = config.path !== 'grid';
+    smooth.hidden = config.path !== 'smooth';
     refreshing = true;
     pane.refresh();
     refreshing = false;
@@ -322,35 +330,42 @@ function createPanel(onCompose: () => Piece) {
   });
 
   const routes = pane.addFolder({ title: 'routes' });
-  routes.addBinding(config, 'detour', { min: 0, max: 0.5, step: 0.005 }).on('change', onChange);
+  routes
+    .addBinding(config, 'detour', { label: 'longest detour', min: 0, max: 0.5, step: 0.005 })
+    .on('change', onChange);
   // Alleys add crossings, so the numbers of the spots no longer hold.
   routes.addBinding(config, 'alleys').on('change', onArea);
-  routes.addBinding(config, 'play');
-
-  const lines = pane.addFolder({ title: 'lines' });
-  lines
+  routes
     .addBinding(config, 'path', { options: { grid: 'grid', smooth: 'smooth' } })
     .on('change', onChange);
-  lines.addBinding(config, 'square', { min: 0.01, max: 0.2, step: 0.005 }).on('change', onChange);
-  lines.addBinding(config, 'padding', { min: 0, max: 0.1, step: 0.002 }).on('change', onChange);
-  lines.addBinding(config, 'neck', { min: 0.01, max: 0.2, step: 0.002 }).on('change', onChange);
-  lines.addBinding(config, 'widest', { min: 2, max: 40, step: 1 }).on('change', onChange);
-  lines.addBinding(config, 'line', { min: 0.1, max: 1, step: 0.01 });
-  lines.addBinding(config, 'margin', { min: 0, max: 0.3, step: 0.01 }).on('change', onChange);
+
+  const slider = (folder: any, key: string, label: string, min: number, max: number, step: number) =>
+    folder.addBinding(config, key, { label, min, max, step }).on('change', onChange);
 
   const grid = pane.addFolder({ title: 'grid' });
-  grid.addBinding(config, 'cells', { min: 2, max: 30, step: 1 }).on('change', onChange);
-  grid.addBinding(config, 'fewest', { min: 1, max: 30, step: 1 }).on('change', onChange);
-  grid.addBinding(config, 'bundle', { min: 0.1, max: 0.95, step: 0.01 }).on('change', onChange);
-  grid.addBinding(config, 'merge').on('change', onChange);
+  slider(grid, 'cells', 'cells across', 2, 30, 1);
+  slider(grid, 'fewest', 'fewest lines', 1, 30, 1);
+  slider(grid, 'bundle', 'street width', 0.1, 0.95, 0.01);
+  grid.addBinding(config, 'merge', { label: 'merge same' }).on('change', onChange);
 
   const smooth = pane.addFolder({ title: 'smooth' });
   smooth
     .addBinding(config, 'lanes', { options: { kept: 'kept', packed: 'packed' } })
     .on('change', onChange);
-  smooth.addBinding(config, 'width', { min: 0.02, max: 0.5, step: 0.01 }).on('change', onChange);
-  smooth.addBinding(config, 'smooth', { min: 0, max: 0.1, step: 0.002 }).on('change', onChange);
-  smooth.addBinding(config, 'taper', { min: 0, max: 0.5, step: 0.01 }).on('change', onChange);
+  slider(smooth, 'width', 'street width', 0.02, 0.5, 0.01);
+  slider(smooth, 'smooth', 'smoothing', 0, 0.1, 0.002);
+  slider(smooth, 'taper', 'taper length', 0, 0.5, 0.01);
+
+  const lines = pane.addFolder({ title: 'lines' });
+  slider(lines, 'widest', 'widest line', 2, 60, 1);
+  lines.addBinding(config, 'line', { label: 'line to gap', min: 0.1, max: 1, step: 0.01 });
+  slider(lines, 'margin', 'page margin', 0, 0.3, 0.01);
+
+  const squares = pane.addFolder({ title: 'squares' });
+  slider(squares, 'square', 'size', 0.01, 0.2, 0.005);
+  squares.addBinding(config, 'corner', { label: 'corner radius', min: 0, max: 0.5, step: 0.01 });
+  slider(squares, 'padding', 'padding', 0, 0.1, 0.002);
+  slider(squares, 'neck', 'width of lines', 0.01, 0.2, 0.002);
 
   const color = pane.addFolder({ title: 'color' });
   color
@@ -362,6 +377,16 @@ function createPanel(onCompose: () => Piece) {
   color.addBinding(config, 'colorSeed', { step: 1, label: 'palette' }).on('change', onChange);
   color.addButton({ title: 'new palette' }).on('click', () => {
     config.colorSeed = anySeed();
+    onChange();
+  });
+
+  const loop = pane.addFolder({ title: 'loop' });
+  loop.addBinding(config, 'play');
+  loop.addBinding(config, 'drawing', { label: 'time drawing', min: 0.1, max: 0.7, step: 0.01 });
+  loop.addBinding(config, 'holding', { label: 'time holding', min: 0, max: 0.25, step: 0.01 });
+
+  pane.addButton({ title: 'reset everything' }).on('click', () => {
+    Object.assign(config, defaults);
     onChange();
   });
 
@@ -407,6 +432,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
     const { bg, drawn, pitch, squareInk, spots } = piece;
+    const { drawing, holding } = config;
     context.fillStyle = bg;
     context.fillRect(0, 0, width, height);
 
@@ -421,7 +447,7 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
       const { points, ink } = drawn[order];
       let line = points;
       if (config.play) {
-        const [on, off] = [stagger(0, GROW, order, 0.35), stagger(GROW + HOLD, 1, order, 0.6)];
+        const [on, off] = [stagger(0, drawing, order, 0.35), stagger(drawing + holding, 1, order, 0.6)];
         if (!on || off >= 1) continue;
         line = off ? cut([...points].reverse(), 1 - off) : cut(points, on);
       }
@@ -443,7 +469,9 @@ export const sketch = ({ wrap, context, canvas, ...props }: SketchProps) => {
       context.fillStyle = bg;
       if (config.path === 'smooth') context.fillRect(x - block / 2, y - block / 2, block, block);
       context.fillStyle = squareInk;
-      context.fillRect(x - size / 2, y - size / 2, size, size);
+      context.beginPath();
+      context.roundRect(x - size / 2, y - size / 2, size, size, size * config.corner);
+      context.fill();
     });
   };
 };
