@@ -6,7 +6,9 @@ import type { Block, Layer, Paint } from './system';
 
 /**
  * Siep van den Berg's no. 250 as a system: a few big blocks per colour, each colour balanced on
- * its own, painted yellow, red, blue, slate, black, with the crossings coloured in.
+ * its own, painted yellow, red, blue, slate, black, with the crossings coloured in. Once all the
+ * layers are in, a second pass shifts blocks until the finished picture settles too. Turn
+ * `settled` off to see the layers as they were first laid.
  * `?seed=` picks a composition. Seed 0 is the painting itself, from its measured blocks.
  */
 const COLOURS: Record<Paint, string> = {
@@ -24,6 +26,7 @@ const asked = Number(new URLSearchParams(location.search).get('seed') ?? 3);
 const config = {
   seed: Number.isFinite(asked) ? Math.max(0, Math.round(asked)) : 3,
   view: 'finished' as 'finished' | 'layers' | Layer,
+  settled: true,
   offBalance: RULES.maxOff,
   thinnest: RULES.minPiece,
   module: RULES.module,
@@ -43,10 +46,13 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
     props.exportFrame();
   });
 
-  let blocks: Block[] = [];
+  let laid: Block[] = [];
+  let finished: Block[] = [];
   const build = () => {
     const { offBalance: maxOff, thinnest: minPiece, module } = config;
-    blocks = config.seed === 0 ? NO_250 : compose(config.seed, { maxOff, minPiece, module }).blocks;
+    const made = config.seed === 0 ? null : compose(config.seed, { maxOff, minPiece, module });
+    laid = made?.laid ?? NO_250;
+    finished = made?.blocks ?? NO_250;
   };
   build();
 
@@ -54,9 +60,9 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
     build();
     props.render();
   };
-  // Rebuild when a slider is let go: a composition takes a second or two to settle.
-  const settled = (event: { last?: boolean }) => event.last !== false && rebuild();
-  pane.addBinding(config, 'seed', { min: 0, max: 9999, step: 1 }).on('change', settled);
+  // Rebuild when a slider is let go: a composition takes a few seconds to settle.
+  const letGo = (event: { last?: boolean }) => event.last !== false && rebuild();
+  pane.addBinding(config, 'seed', { min: 0, max: 9999, step: 1 }).on('change', letGo);
   pane.addButton({ title: 'Next seed' }).on('click', () => {
     config.seed += 1;
     pane.refresh();
@@ -66,15 +72,17 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
       options: Object.fromEntries(['finished', 'layers', ...LAYERS].map((v) => [v, v])),
     })
     .on('change', () => props.render());
+  pane.addBinding(config, 'settled').on('change', () => props.render());
   const rules = pane.addFolder({ title: 'Rules', expanded: false });
   rules
     .addBinding(config, 'offBalance', { label: 'off balance', min: 0.02, max: 0.25, step: 0.005 })
-    .on('change', settled);
-  rules.addBinding(config, 'thinnest', { min: 0.02, max: 0.06, step: 0.005 }).on('change', settled);
-  rules.addBinding(config, 'module', { min: 0.13, max: 0.18, step: 0.005 }).on('change', settled);
+    .on('change', letGo);
+  rules.addBinding(config, 'thinnest', { min: 0.02, max: 0.06, step: 0.005 }).on('change', letGo);
+  rules.addBinding(config, 'module', { min: 0.13, max: 0.18, step: 0.005 }).on('change', letGo);
 
   /** Draw at x, y with the given width. With a layer, only that colour's blocks, uncovered. */
   const draw = (x: number, y: number, w: number, layer?: Layer) => {
+    const blocks = config.settled ? finished : laid;
     const own = layer ? blocks.filter((b) => b.layer === layer) : blocks;
     const at = (v: number) => Math.round(v * w);
     context.fillStyle = COLOURS.bare;

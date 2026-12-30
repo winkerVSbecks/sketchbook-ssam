@@ -7,6 +7,10 @@
  * 3. Paint covers paint, except where blue, slate and black cross each other. Those
  *    overlaps get a colour of their own: white, or grey where black crosses slate.
  * 4. Nothing thin is left: every visible piece, overlaps included, has some width.
+ *
+ * A composition is made in two passes. `lay` puts each colour down balanced on its own, blind to
+ * the others. `settle` then looks at the finished picture and shifts blocks until that holds
+ * together too, with every colour still balanced.
  */
 import Random from 'canvas-sketch-util/random';
 
@@ -86,7 +90,7 @@ export function over(under: Paint, layer: Layer): Paint {
 }
 
 const cuts = (values: number[], end: number) =>
-  [...new Set([0, end, ...values])].filter((v) => v >= 0 && v <= end).sort((a, b) => a - b);
+  [0, end, ...values].sort((a, b) => a - b).filter((v, i, all) => v >= 0 && v <= end && v !== all[i - 1]);
 
 /** Paint the blocks in order on the grid their edges make. Row by row, `cells[row][column]`. */
 export function paint(blocks: Block[]) {
@@ -192,6 +196,31 @@ const SHARES: Record<Paint, number> = {
   bare: 0,
 };
 
+/**
+ * What the painting shows once everything is covered: how far each paint's visible weight sits from
+ * the middle. Blue, slate, black and the overlaps still balance. Yellow and red, which the rest is
+ * painted over, do not, so they are given their own slack.
+ */
+const VISIBLE_OFF: Record<Exclude<Paint, 'bare'>, number> = {
+  yellow: 0.15,
+  red: 0.21,
+  blue: 0.09,
+  slate: 0.09,
+  black: 0.09,
+  white: 0.09,
+  grey: 0.09,
+};
+/** How far a paint is scattered around its own middle. The painting's tightest is white, 0.31. */
+const MIN_SPREAD = 0.28;
+/** Smallest patch of a paint, as a share of the canvas. Red comes in bigger pieces than the rest. */
+const MIN_PATCH = 0.003;
+const MIN_RED_PATCH = 0.0075;
+/** Most patches of red, and of white. The painting has six of each. */
+const MAX_PATCHES = 6;
+/** Tall white bars narrower than this, and four times as tall as wide: at most two. */
+const SLIM = 0.065;
+const MAX_SLIM = 2;
+
 export interface Report {
   /** Zero when every rule is met. */
   faults: number;
@@ -204,17 +233,21 @@ export interface Report {
 /** Every white and grey the blocks make by crossing. */
 function overlaps(blocks: Block[]): Piece[] {
   const out: Piece[] = [];
-  blocks.forEach((p, i) => {
-    for (const q of blocks.slice(i + 1)) {
-      const made = over(p.layer, q.layer);
-      if (made !== 'white' && made !== 'grey') continue;
+  const crossers = blocks.filter(modular);
+  for (let i = 0; i < crossers.length; i++) {
+    const p = crossers[i];
+    for (let k = i + 1; k < crossers.length; k++) {
+      const q = crossers[k];
       const x0 = Math.max(p.x0, q.x0);
       const x1 = Math.min(p.x1, q.x1);
+      if (x1 <= x0) continue;
       const y0 = Math.max(p.y0, q.y0);
       const y1 = Math.min(p.y1, q.y1);
-      if (x1 > x0 && y1 > y0) out.push({ paint: made, x0, x1, y0, y1 });
+      if (y1 <= y0) continue;
+      const made = over(p.layer, q.layer);
+      if (made === 'white' || made === 'grey') out.push({ paint: made, x0, x1, y0, y1 });
     }
-  });
+  }
   return out;
 }
 
@@ -233,9 +266,161 @@ function runs(line: Paint[], at: number[]): number[] {
   return out;
 }
 
-/** Hold a composition up against the rules. */
-export function judge(blocks: Block[], rules: Rules): Report & { energy: number } {
-  const { xs, ys, cells, triples } = paint(blocks);
+/** One colour alone: balanced, big enough, and its blocks kept apart. */
+function judgeLayer(layer: Layer, own: Block[], rules: Rules) {
+  const b = balance(own);
+  let same = 0;
+  let crossings = 0;
+  // Two blocks of one colour keep apart. Black may cross black, but only as a real overlap.
+  own.forEach((p, i) => {
+    for (let k = i + 1; k < own.length; k++) {
+      const q = own[k];
+      const w = Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0);
+      const h = Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0);
+      if (layer === 'black') {
+        if (Math.min(w, h) > 0) {
+          crossings++;
+          same += above(rules.minPiece, Math.min(w, h));
+        } else if (Math.min(w, h) > -rules.minPiece && Math.max(w, h) > 0) same += 0.1;
+      } else if (layer === 'blue' || layer === 'slate') {
+        if (h > -rules.minPiece) same += above(w, -rules.minPiece) * 4;
+      } else if (Math.min(w, h) > 0) same += Math.min(w, h);
+    }
+  });
+  const crossing = layer !== 'black' ? 0 : crossings === 0 ? 1 : above(crossings, 2);
+  return {
+    balance: b,
+    // Every colour of the painting covers between 0.27 and 0.37 of the canvas.
+    faults:
+      above(b.off, rules.maxOff) * 12 +
+      (sq(above(b.area, 0.38)) + sq(above(0.26, b.area))) * 20 +
+      same * 3 +
+      crossing * 0.2,
+  };
+}
+
+interface Patch {
+  paint: Paint;
+  area: number;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+/** Cells of one paint that touch, joined into patches. */
+function patches({ xs, ys, cells }: ReturnType<typeof paint>): Patch[] {
+  const out: Patch[] = [];
+  const cols = xs.length - 1;
+  const seen = new Uint8Array(cols * cells.length);
+  const stack: number[] = [];
+  for (let start = 0; start < seen.length; start++) {
+    if (seen[start]) continue;
+    const p = cells[Math.floor(start / cols)][start % cols];
+    const patch: Patch = { paint: p, area: 0, x0: 1, x1: 0, y0: HEIGHT, y1: 0 };
+    seen[start] = 1;
+    stack.push(start);
+    while (stack.length) {
+      const n = stack.pop()!;
+      const i = n % cols;
+      const j = (n - i) / cols;
+      patch.area += ((xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) / HEIGHT;
+      patch.x0 = Math.min(patch.x0, xs[i]);
+      patch.x1 = Math.max(patch.x1, xs[i + 1]);
+      patch.y0 = Math.min(patch.y0, ys[j]);
+      patch.y1 = Math.max(patch.y1, ys[j + 1]);
+      const visit = (m: number, k: number, l: number) => {
+        if (seen[m] || cells[l][k] !== p) return;
+        seen[m] = 1;
+        stack.push(m);
+      };
+      if (i > 0) visit(n - 1, i - 1, j);
+      if (i < cols - 1) visit(n + 1, i + 1, j);
+      if (j > 0) visit(n - cols, i, j - 1);
+      if (j < cells.length - 1) visit(n + cols, i, j + 1);
+    }
+    out.push(patch);
+  }
+  return out;
+}
+
+/** The finished picture, held up against what no. 250 looks like finished. */
+function judgePicture(painted: ReturnType<typeof paint>, shares: Record<Paint, number>): number {
+  const { xs, ys, cells } = painted;
+  const sums = {} as Record<Paint, [number, number, number]>;
+  cells.forEach((row, j) =>
+    row.forEach((p, i) => {
+      const w = xs[i + 1] - xs[i];
+      const h = (ys[j + 1] - ys[j]) / HEIGHT;
+      const x = (xs[i] + xs[i + 1]) / 2 - 0.5;
+      const y = (ys[j] + ys[j + 1]) / 2 / HEIGHT - 0.5;
+      const s = (sums[p] ??= [0, 0, 0]);
+      s[0] += w * h * x;
+      s[1] += w * h * y;
+      s[2] += w * h * (x * x + y * y + (w * w + h * h) / 12);
+    }),
+  );
+  let faults = 0;
+  for (const p of Object.keys(VISIBLE_OFF) as (keyof typeof VISIBLE_OFF)[]) {
+    if (!shares[p]) {
+      faults += 0.5;
+      continue;
+    }
+    const x = sums[p][0] / shares[p];
+    const y = sums[p][1] / shares[p];
+    const off = Math.sqrt(x * x + y * y);
+    const spread = Math.sqrt(Math.max(0, sums[p][2] / shares[p] - off * off));
+    faults += above(off, VISIBLE_OFF[p]) * 3 + above(MIN_SPREAD, spread) * 2;
+    // Within a quarter of the painting's own share.
+    faults += above(Math.abs(shares[p] - SHARES[p]) / SHARES[p], 0.25) * 0.5;
+  }
+  let red = 0;
+  let white = 0;
+  let slim = 0;
+  for (const q of patches(painted)) {
+    if (q.paint === 'red') red++;
+    const least = q.paint === 'red' ? MIN_RED_PATCH : MIN_PATCH;
+    if (q.area < least) faults += 0.02 + (least - q.area) * 5;
+    if (q.paint !== 'white') continue;
+    white++;
+    if (q.x1 - q.x0 < SLIM && q.y1 - q.y0 > 4 * (q.x1 - q.x0)) slim++;
+  }
+  return faults + (above(red, MAX_PATCHES) + above(white, MAX_PATCHES) + above(slim, MAX_SLIM)) * 0.05;
+}
+
+/** Hold a composition up against the rules, the finished picture's included. */
+export const judge = (blocks: Block[], rules: Rules): Report => weigh(blocks, rules, Infinity)!;
+
+/** The same, giving up as soon as the faults pass `limit`: cheap rules first, painting last. */
+function weigh(blocks: Block[], rules: Rules, limit: number): Report | null {
+  const layers = {} as Record<Layer, Balance>;
+  let faults = 0;
+  for (const layer of LAYERS) {
+    const own = judgeLayer(
+      layer,
+      blocks.filter((b) => b.layer === layer),
+      rules,
+    );
+    layers[layer] = own.balance;
+    faults += own.faults;
+  }
+  if (faults >= limit) return null;
+
+  // Each overlap stays a plain rectangle: two of the same colour never share a side.
+  const marks = overlaps(blocks);
+  marks.forEach((p, i) => {
+    for (let k = i + 1; k < marks.length; k++) {
+      const q = marks[k];
+      if (p.paint !== q.paint) continue;
+      const w = Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0);
+      const h = Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0);
+      if (Math.min(w, h) >= 0 && Math.max(w, h) > 0) faults += 0.1 + Math.max(w, h) * 0.3;
+    }
+  });
+  if (faults >= limit) return null;
+
+  const painted = paint(blocks);
+  const { xs, ys, cells, triples } = painted;
   const shares = { yellow: 0, red: 0, blue: 0, slate: 0, black: 0, white: 0, grey: 0, bare: 0 };
   const across = cells.map((row) => runs(row, xs));
   const down = xs.slice(1).map((_, i) =>
@@ -256,60 +441,11 @@ export function judge(blocks: Block[], rules: Rules): Report & { energy: number 
     }),
   );
 
-  const layers = {} as Record<Layer, Balance>;
-  let off = 0;
-  let size = 0;
-  let same = 0;
-  let crossings = 0;
-  for (const layer of LAYERS) {
-    const own = blocks.filter((b) => b.layer === layer);
-    const b = (layers[layer] = balance(own));
-    off += above(b.off, rules.maxOff);
-    // Every colour of the painting covers between 0.27 and 0.37 of the canvas.
-    size += sq(above(b.area, 0.38)) + sq(above(0.26, b.area));
-    // Two blocks of one colour keep apart. Black may cross black, but only as a real overlap.
-    own.forEach((p, i) =>
-      own.slice(i + 1).forEach((q) => {
-        const w = Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0);
-        const h = Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0);
-        if (layer === 'black') {
-          if (Math.min(w, h) > 0) crossings++;
-          else if (Math.min(w, h) > -rules.minPiece && Math.max(w, h) > 0) same += 0.1;
-        } else if (layer === 'blue' || layer === 'slate') {
-          if (h > -rules.minPiece) same += above(w, -rules.minPiece) * 4;
-        } else if (Math.min(w, h) > 0) same += Math.min(w, h);
-      }),
-    );
-  }
-
-  // Each overlap stays a plain rectangle: two of the same colour never share a side.
-  let merged = 0;
-  const marks = overlaps(blocks);
-  marks.forEach((p, i) => {
-    for (const q of marks.slice(i + 1)) {
-      if (p.paint !== q.paint) continue;
-      const w = Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0);
-      const h = Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0);
-      if (Math.min(w, h) >= 0 && Math.max(w, h) > 0) merged += 0.05 + Math.max(w, h) * 0.3;
-    }
-  });
-
-  const bare = shares.bare;
-  let share = 0;
-  for (const p of Object.keys(SHARES) as Paint[]) {
-    if (p !== 'bare') share += sq(above(Math.abs(shares[p] - SHARES[p]) / SHARES[p], 0.25));
-  }
-  const crossing = crossings === 0 ? 1 : crossings > 2 ? crossings - 2 : 0;
-  const faults =
-    (bare > 0 ? 0.03 + bare * 10 : 0) +
-    thin +
-    off * 12 +
-    size * 20 +
-    same * 3 +
-    triples * 20 +
-    crossing * 0.2 +
-    merged;
-  return { faults, bare, thin, shares, balance: layers, energy: faults + share * 0.2 };
+  const { bare } = shares;
+  faults += (bare > 0 ? 0.08 + bare * 10 : 0) + thin + (triples > 0 ? 0.08 + triples * 10 : 0);
+  if (faults >= limit) return null;
+  faults += judgePicture(painted, shares);
+  return { faults, bare, thin, shares, balance: layers };
 }
 
 type Stance = 'top' | 'bottom' | 'float';
@@ -435,52 +571,93 @@ function nudge(rng: Rng, blocks: Block[], rules: Rules, reach: number): Block[] 
   return fits(b, rules) ? blocks.map((q, i) => (i === n ? b : q)) : null;
 }
 
-export interface Composition {
+const LAY_STEPS = 1500;
+
+/** First pass: each colour goes down on its own, nudged until it balances. Blind to the others. */
+export function lay(seed: string | number, rules: Rules = RULES): Block[] {
+  const rng = Random.createRandom(`${seed}/lay`);
+  const thrown = throwBlocks(rng, rules);
+  return LAYERS.flatMap((layer) => {
+    let best = thrown.filter((b) => b.layer === layer);
+    let faults = judgeLayer(layer, best, rules).faults;
+    for (let i = 0; i < LAY_STEPS && faults > CLEAN; i++) {
+      const next = nudge(rng, best, rules, 0.1);
+      if (!next) continue;
+      const then = judgeLayer(layer, next, rules).faults;
+      if (then > faults) continue;
+      best = next;
+      faults = then;
+    }
+    return best;
+  });
+}
+
+export interface Settled {
   blocks: Block[];
   report: Report;
 }
 
-/** Faults below this are rounding. */
-const CLEAN = 1e-6;
-const MOP_STEPS = 4000;
-const STEPS = 20_000;
+export interface Composition extends Settled {
+  /** The blocks as the first pass left them. */
+  laid: Block[];
+}
+
+/** Close enough. Bare canvas or a thin strip costs ten times this, so only a hair over a limit passes. */
+const CLEAN = 0.003;
+const THROWS = 12;
+const ROUNDS = 4;
+const STEPS = 8000;
+const REACH = 0.08;
+/** How much worse a step may leave the picture, early in the first round and in the later ones. */
+const LOOSE = 0.05;
+const GENTLE = 0.01;
 
 /**
- * Settle one throw: keep nudging, always taking better, taking worse less and less often.
- * Then mop up, looking at the rules alone, until none is broken.
+ * One round of settling. Better is always taken, worse less and less often. Stops as soon as no
+ * rule is broken.
  */
-function settle(rng: Rng, rules: Rules): Composition {
-  let blocks = throwBlocks(rng, rules);
-  let now = judge(blocks, rules);
-  let best = { blocks, report: now };
-  for (let i = 0; i < STEPS; i++) {
+function round(rng: Rng, from: Settled, rules: Rules, hot: number): Settled {
+  let { blocks, report: now } = from;
+  let best = from;
+  for (let i = 0; i < STEPS && best.report.faults > CLEAN; i++) {
     const t = i / STEPS;
-    const next = nudge(rng, blocks, rules, 0.12 * (1 - t) + 0.01);
+    const next = nudge(rng, blocks, rules, REACH * (1 - t) + 0.01);
     if (!next) continue;
-    const then = judge(next, rules);
-    const heat = 0.08 * sq(1 - t) + 1e-5;
-    if (then.energy < now.energy + heat * slack(rng)) {
+    const limit = now.faults + (hot * sq(1 - t) + 1e-5) * slack(rng);
+    const then = weigh(next, rules, limit);
+    if (then && then.faults < limit) {
       blocks = next;
       now = then;
-      if (now.energy < best.report.energy) best = { blocks, report: now };
+      if (now.faults < best.report.faults) best = { blocks, report: now };
     }
-  }
-  for (let i = 0; i < MOP_STEPS && best.report.faults > CLEAN; i++) {
-    const next = nudge(rng, best.blocks, rules, 0.05);
-    if (!next) continue;
-    const then = judge(next, rules);
-    if (then.faults <= best.report.faults) best = { blocks: next, report: then };
   }
   return best;
 }
 
-/** A new composition. The same seed always gives the same one. */
-export function compose(seed: string | number, rules: Rules = RULES, throws = 12): Composition {
-  let best: Composition | null = null;
-  for (let i = 0; i < throws; i++) {
-    const c = settle(Random.createRandom(`${seed}/${i}`), rules);
-    if (!best || c.report.faults < best.report.faults) best = c;
-    if (best.report.faults < CLEAN) break;
+/**
+ * Second pass: all layers are in, so look at the finished picture and nudge blocks until it holds.
+ * The first round is loose. Later ones shake the best so far, more gently. Every colour's own
+ * balance stays among the rules, so none tips over on the way.
+ */
+export function settle(seed: string | number, laid: Block[], rules: Rules = RULES): Settled {
+  const rng = Random.createRandom(`${seed}/settle`);
+  let best: Settled = { blocks: laid, report: judge(laid, rules) };
+  for (let i = 0; i < ROUNDS && best.report.faults > CLEAN; i++) {
+    best = round(rng, best, rules, i ? GENTLE : LOOSE);
+  }
+  return best;
+}
+
+/**
+ * A new composition. The same seed always gives the same one. Some layings cannot be settled by
+ * nudging, so after a few rounds it lays the colours again.
+ */
+export function compose(seed: string | number, rules: Rules = RULES): Composition {
+  let best: Composition | undefined;
+  for (let i = 0; i < THROWS && !(best && best.report.faults <= CLEAN); i++) {
+    const laid = lay(`${seed}/${i}`, rules);
+    const then = { laid, ...settle(`${seed}/${i}`, laid, rules) };
+    if (!best || then.report.faults < best.report.faults) best = then;
   }
   return best!;
 }

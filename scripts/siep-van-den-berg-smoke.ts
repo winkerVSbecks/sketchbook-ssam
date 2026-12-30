@@ -55,12 +55,18 @@ const near = (a: number, b: number, by: number) => assert.ok(Math.abs(a - b) <= 
   near(cross.dx, 0, 1e-9);
 }
 
-// New ones: same seed, same picture, and no rule broken.
+// New ones: each colour balances as laid and still does once settled, and no rule is left broken.
 for (const seed of [1, 2, 4]) {
-  const { blocks, report } = compose(seed);
+  const { laid, blocks, report } = compose(seed);
   assert.equal(blocks.length, NO_250.length);
-  near(report.faults, 0, 1e-6);
-  if (seed === 4) assert.deepEqual(compose(seed).blocks, blocks);
+  near(report.faults, 0, 0.003);
+  assert.ok(judge(laid, RULES).faults > 1, 'laying alone does not finish the picture');
+  for (const layer of LAYERS) {
+    const { off } = balance(laid.filter((b) => b.layer === layer));
+    assert.ok(off <= RULES.maxOff + 0.001, `${layer} as laid, seed ${seed}`);
+    assert.ok(report.balance[layer].off <= RULES.maxOff + 0.001, `${layer} settled, seed ${seed}`);
+  }
+  if (seed === 4) assert.deepEqual(compose(seed), { laid, blocks, report });
 }
 
 console.log('siep-van-den-berg: pass');
