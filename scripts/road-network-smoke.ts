@@ -126,14 +126,15 @@ for (const lanes of ['kept', 'packed'] as const) {
 // on the grid, every line has to end at its spots and turn without a corner
 for (const cells of [3, 5, 12]) {
   const place = ([x, y]: Vec2): Vec2 => [(x / 1080) * cells, (y / 1080) * cells];
-  const layout = { cell: 100, bundle: 0.8, widest: 12, neck: 30 };
-  const { lines, routes: sorted } = layOnGrid(network, bundle, place, layout);
-  assert.equal(sorted.length, bundle.length);
+  const layout = { cell: 100, bundle: 0.8, widest: 12, block: 40, neck: 30, merge: cells > 3 };
+  const { lines, routes: sorted, spots } = layOnGrid(network, bundle, place, layout);
+  assert.ok(sorted.length > 0 && sorted.length <= bundle.length);
+  if (!layout.merge) assert.equal(sorted.length, bundle.length, 'a route got lost');
   for (const line of lines) {
-    [0, B].forEach((spot, k) => {
+    spots.forEach(([sx, sy], k) => {
       const [x, y] = k ? line[line.length - 1] : line[0];
-      const [sx, sy] = place(network.nodes[spot]).map((v) => Math.round(v) * 100);
-      assert.ok(Math.hypot(x - sx, y - sy) < 0.01, 'a line misses its spot');
+      const [across, along] = [Math.abs(x - sx), Math.abs(y - sy)].sort((m, n) => m - n);
+      assert.ok(Math.abs(along - 20) < 0.01 && across < 15, 'a line does not end at its spot');
     });
     const steps = line
       .slice(1)

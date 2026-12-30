@@ -1,5 +1,5 @@
 import type { Vec2 } from '../city-map/packing';
-import { sortAcross } from './bundle';
+import { distinct, sortAcross } from './bundle';
 import type { LanePoint } from './bundle';
 import type { Network, Route } from './routes';
 
@@ -15,14 +15,20 @@ const STEP = 2;
 
 const less = (a: Vec2, b: Vec2): Vec2 => [a[0] - b[0], a[1] - b[1]];
 const plus = (a: Vec2, b: Vec2, k = 1): Vec2 => [a[0] + b[0] * k, a[1] + b[1] * k];
+const same = (a: Vec2, b: Vec2) => a[0] === b[0] && a[1] === b[1];
 const left = ([x, y]: Vec2): Vec2 => [-y, x];
+const unit = ([x, y]: Vec2): Vec2 => [Math.sign(x), Math.sign(y)];
+
+/** Length of the stem between a spot and the routes, in squares. A turn may take up half a square of
+ * it; the rest is for the lanes to draw together. */
+const STEM = 1.5;
 
 /** The grid crossings a line passes closest to, one side of a square at a time. */
 function snap(line: Vec2[]): Vec2[] {
   const path: Vec2[] = [line[0].map(Math.round) as Vec2];
   const visit = (next: Vec2) => {
     // Coming back to a crossing undoes the detour since the last visit.
-    const seen = path.findIndex(([x, y]) => x === next[0] && y === next[1]);
+    const seen = path.findIndex((p) => same(p, next));
     if (seen >= 0) path.length = seen + 1;
     else path.push(next);
   };
@@ -45,8 +51,43 @@ function snap(line: Vec2[]): Vec2[] {
   return path;
 }
 
-/** The routes as routes of a network of grid lines, sorted across the bundle. */
-function toGrid({ nodes, edges }: Network, routes: Route[], place: (p: Vec2) => Vec2) {
+/**
+ * The way from the start of the routes to their spot. The spot stands a little outside, so that all
+ * lanes reach it side by side. The best way is one that no route takes, then one that crosses none,
+ * then one that most routes leave straight on from.
+ */
+function stemOf(paths: Vec2[][]): Vec2 {
+  const start = paths[0][0];
+  const count = (test: (path: Vec2[]) => boolean) => paths.filter(test).length;
+  const cost = (way: Vec2) => {
+    const beside = [1, 2].map((k) => plus(start, way, k));
+    const taken = count((path) => same(path[1], beside[0]));
+    const crossed = count((path) => path.some((p) => beside.some((q) => same(p, q))));
+    const straight = count((path) => same(path[1], plus(start, way, -1)));
+    return taken * 1e6 + crossed * 1e3 - straight;
+  };
+  const ways: Vec2[] = [[0, -1], [0, 1], [-1, 0], [1, 0]]; // prettier-ignore
+  return ways.reduce((best, way) => (cost(way) < cost(best) ? way : best));
+}
+
+/** The routes as routes of a network of grid lines, stems included, sorted across the bundle. */
+function toGrid(
+  { nodes, edges }: Network,
+  routes: Route[],
+  place: (p: Vec2) => Vec2,
+  merge: boolean,
+) {
+  const snapped = routes.map((route) => {
+    const line = route.edges.flatMap((e, i) => {
+      const { a, points } = edges[e];
+      return a === route.nodes[i] ? points : [...points].reverse();
+    });
+    return snap([nodes[route.nodes[0]], ...line].map(place));
+  });
+  const back = snapped.map((path) => [...path].reverse());
+  const [first, last] = [snapped, back].map((paths) => plus(paths[0][0], stemOf(paths)));
+  const whole = snapped.map((path) => [first, ...path, last]);
+
   const grid: Network = { nodes: [], edges: [], at: [] };
   const crossings = new Map<string, number>();
   const sides = new Map<string, number>();
@@ -63,15 +104,16 @@ function toGrid({ nodes, edges }: Network, routes: Route[], place: (p: Vec2) => 
     }
     return sides.get(key)!;
   };
-  const moved = routes.map((route): Route => {
-    const line = route.edges.flatMap((e, i) => {
-      const { a, points } = edges[e];
-      return a === route.nodes[i] ? points : [...points].reverse();
-    });
-    const path = snap([nodes[route.nodes[0]], ...line].map(place)).map(nodeOf);
-    return { ...route, nodes: path, edges: path.slice(1).map((n, i) => sideOf(path[i], n)) };
+  const moved = routes.flatMap((route, i): Route[] => {
+    const path = whole[i];
+    // Where routes leave a spot all four ways, one way has to give up its place to the stem.
+    if (same(path[2], first) || same(path[path.length - 3], last)) return [];
+    const ids = path.map(nodeOf);
+    return [{ ...route, nodes: ids, edges: ids.slice(1).map((n, k) => sideOf(ids[k], n)) }];
   });
-  return { grid, routes: sortAcross(grid, moved) };
+  // The shortest of the routes that became the same on the grid stands for all of them.
+  const shortestLast = [...moved].sort((r, s) => s.length - r.length);
+  return { grid, routes: sortAcross(grid, merge ? distinct(shortestLast) : moved) };
 }
 
 export type GridLayout = {
@@ -80,8 +122,12 @@ export type GridLayout = {
   /** Width of all routes together, as a share of a grid square. */
   bundle: number;
   widest: number;
-  /** Width that all lanes share when they reach a spot. */
+  /** Size of the clear space round a spot, where the lines end. */
+  block: number;
+  /** Width of all lines together where they end. */
   neck: number;
+  /** Draw routes that follow the same grid lines all the way as one. */
+  merge: boolean;
 };
 
 /** Each route as a line in its own lane, along the grid. `place` gives positions in grid squares. */
@@ -89,31 +135,22 @@ export function layOnGrid(
   network: Network,
   streetRoutes: Route[],
   place: (p: Vec2) => Vec2,
-  { cell, bundle, widest, neck }: GridLayout,
+  { cell, bundle, widest, block, neck, merge }: GridLayout,
 ) {
-  const { grid, routes } = toGrid(network, streetRoutes, place);
+  const { grid, routes } = toGrid(network, streetRoutes, place, merge);
   const pitch = Math.min(widest, (cell * bundle) / routes.length);
-  const narrowest = Math.min(1, neck / (pitch * routes.length));
-  const paths = routes.map((r) => r.nodes.map((n) => grid.nodes[n]));
+  const share = Math.min(1, neck / (pitch * routes.length));
+  const paths = routes.map((r) => {
+    const path = r.nodes.map((n) => grid.nodes[n]);
+    const stretch = (end: Vec2, next: Vec2) => plus(next, less(end, next), STEM);
+    return [
+      stretch(path[0], path[1]),
+      ...path.slice(1, -1),
+      stretch(path[path.length - 1], path[path.length - 2]),
+    ];
+  });
 
-  // Lanes that leave a spot together open up over the same distance: as far as all go straight on.
-  const roomAt = (ends: Vec2[][]) => {
-    const room = new Map<string, number>();
-    ends.forEach((path) => {
-      const way = less(path[1], path[0]);
-      let straight = 1;
-      while (straight < 2 && path[straight + 1]) {
-        const [dx, dy] = less(path[straight + 1], path[straight]);
-        if (dx !== way[0] || dy !== way[1]) break;
-        straight++;
-      }
-      // The last half square is taken by the turn, or by the lanes opening up at the other spot.
-      room.set(way.join(), Math.min(room.get(way.join()) ?? Infinity, straight - 0.5));
-    });
-    return (path: Vec2[]) => room.get(less(path[1], path[0]).join())! * cell;
-  };
   const backwards = paths.map((path) => [...path].reverse());
-  const [roomOut, roomIn] = [roomAt(paths), roomAt(backwards)];
 
   const lines = paths.map((path, lane): LanePoint[] => {
     const offset = (lane - (routes.length - 1) / 2) * pitch;
@@ -121,7 +158,7 @@ export function layOnGrid(
     path.forEach((node, i) => {
       if (!i || i === path.length - 1) return;
       const center: Vec2 = [node[0] * cell, node[1] * cell];
-      const [come, go] = [less(node, path[i - 1]), less(path[i + 1], node)];
+      const [come, go] = [unit(less(node, path[i - 1])), unit(less(path[i + 1], node))];
       const turn = come[0] * go[1] - come[1] * go[0];
       if (!turn) return;
       // The middle of the arc is the middle of the grid square inside the turn.
@@ -135,47 +172,39 @@ export function layOnGrid(
         line.push([x, y, 1]);
       }
     });
-    const start = fan(path, offset, roomOut(path), cell, narrowest);
-    const end = fan(backwards[lane], -offset, roomIn(backwards[lane]), cell, narrowest);
+    const start = join(path, offset, cell, block, share);
+    const end = join(backwards[lane], -offset, cell, block, share);
     return [...start, ...line, ...end.reverse()];
   });
-  return { lines, routes, pitch };
+  const spots = [paths[0], backwards[0]].map(([[x, y]]): Vec2 => [x * cell, y * cell]);
+  return { lines, routes, pitch, spots };
 }
 
-/** A straight line from a spot out to a lane, and an arc that turns it into the lane. */
-function fan(path: Vec2[], offset: number, room: number, cell: number, narrowest: number) {
+/**
+ * The start of a lane. It leaves the clear space straight on, in its place among lines that are only
+ * `share` of their full width, and moves out to its lane by two equal arcs that bend opposite ways.
+ */
+function join(path: Vec2[], offset: number, cell: number, block: number, share: number) {
   const spot: Vec2 = [path[0][0] * cell, path[0][1] * cell];
-  const along = less(path[1], path[0]);
+  const along = unit(less(path[1], path[0]));
   const side = left(along);
-  const at = (u: number, v: number): Vec2 => plus(plus(spot, along, u), side, v);
+  const length = (STEM - 0.5) * cell - block / 2;
+  const out = Math.abs(offset) * (1 - share);
+  const radius = out > 0.01 ? (length ** 2 + out ** 2) / (4 * out) : Infinity;
+  const angle = 2 * Math.atan2(out, length);
 
-  // The arc touches the slanted line and the lane at the same distance from where they would meet.
-  const bend = room * 0.35;
-  const meet = room - bend;
-  const angle = Math.atan2(offset, meet);
-  const slant = Math.hypot(offset, meet);
-  const reach = Math.min(bend, slant * 0.8);
-  const radius = Math.abs(angle) > 1e-3 ? reach / Math.tan(Math.abs(angle) / 2) : 0;
-
-  const points: LanePoint[] = [[...spot, narrowest]];
-  const count = 24;
-  for (let k = 0; k <= count; k++) {
+  const count = 32;
+  return Array.from({ length: count + 1 }, (_, k): LanePoint => {
     const t = k / count;
-    if (!radius) {
-      points.push([...at(slant - reach + 2 * reach * t, offset), 1]);
-      continue;
-    }
-    // Turning back from the slant to the lane, measured from where the arc ends.
-    const rest = Math.abs(angle) * (1 - t);
-    const u = meet + reach - radius * Math.sin(rest);
-    const v = offset - Math.sign(offset) * radius * (1 - Math.cos(rest));
-    points.push([...at(u, v), 1]);
-  }
-  // Rays from one point come apart evenly, and so does the room for each.
-  const full = meet + reach;
-  return points.map(([x, y]): LanePoint => {
-    const [dx, dy] = less([x, y], spot);
-    const far = Math.min(1, (dx * along[0] + dy * along[1]) / full);
-    return [x, y, narrowest + (1 - narrowest) * far];
+    // The second half is the first one turned round.
+    const half = Math.min(t, 1 - t) * 2 * angle;
+    const u = radius < Infinity ? radius * Math.sin(half) : Math.min(t, 1 - t) * length;
+    const v = radius < Infinity ? radius * (1 - Math.cos(half)) : 0;
+    const [du, dv] = t < 0.5 ? [u, v] : [length - u, out - v];
+    const far = du / length;
+    const opened = far < 0.5 ? 2 * far ** 2 : 1 - 2 * (1 - far) ** 2;
+    const across = offset * share + Math.sign(offset) * dv;
+    const [x, y] = plus(plus(spot, along, block / 2 + du), side, across);
+    return [x, y, share + (1 - share) * opened];
   });
 }
