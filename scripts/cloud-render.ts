@@ -177,7 +177,8 @@ async function renderOnce(sketchPath: string): Promise<string> {
   try {
     const context = await browser.newContext({ viewport: HEADLESS_VIEWPORT });
     const page = await context.newPage();
-    await page.goto(`http://localhost:${VITE_PORT}/`, {
+    // `still`: a sketch listed in src/stills.ts is played to that moment and held.
+    await page.goto(`http://localhost:${VITE_PORT}/?still`, {
       waitUntil: 'domcontentloaded',
       timeout: 20_000,
     });

@@ -96,6 +96,7 @@ Follow them instead of reconstructing the steps:
 - `npm run archive:force` — re-render and re-upload every sketch.
 - `npm run archive -- --only <pattern>` — restrict to sketches whose id contains the pattern or starts with it as a folder prefix (`--only sketches/canvas-ui`, `--only canvas-ui`).
 - `npm run archive -- --dry-run` — print the plan without rendering.
+- A sketch whose opening shows too little gets a time in `src/stills.ts`, in seconds. The archive and the gallery both play it to there, faster than real time, and hold it. Then re-render it with `--only <id> --force`.
 - Requires `.env` at repo root with `CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>`.
 - Rendering runs its own detached Vite on :6173 — see [Rendering has side effects outside the working tree](#rendering-has-side-effects-outside-the-working-tree).
 
@@ -174,7 +175,7 @@ A tracked file at the repo root holds named, ordered sets of sketches. Edit it a
 ```
 
 - `id` is lower-case letters, digits and hyphens. `path` is a sketch, a folder (the sketches directly in it) or a standalone page (`/found-compositions/`), at most once per gallery. The shape and its checks are in `archive-app/src/galleries/model.ts`.
-- `gallery.html?set=<id>` on the root dev server opens a set: `npm run dev -- --open "/gallery.html?set=january"`. Each sketch draws its first frame and stops; click its label to see it move. `VITE_GALLERY` (a comma-separated list of paths) still works for a one-off set.
+- `gallery.html?set=<id>` on the root dev server opens a set: `npm run dev -- --open "/gallery.html?set=january"`. Each sketch draws its first frame and stops (or the moment set for it in `src/stills.ts`); click its label to see it move. `VITE_GALLERY` (a comma-separated list of paths) still works for a one-off set.
 - Both ways of editing are safe together: the app re-reads the file before every write, asks when a text changed underneath it, and refuses to write to a file it cannot read. After a hand edit, `npm run format -- galleries.json`.
 - A renamed or deleted sketch shows as missing. Correct its path by hand.
 - Captions are stored and copied only. Nothing here posts.

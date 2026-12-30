@@ -1,7 +1,10 @@
 import { Wrap, type Sketch, type SketchSettings } from 'ssam';
+import { STILLS, playTo } from './stills';
+
+type AnyMode = '2d' | 'webgl' | 'webgl2' | 'webgpu';
 
 type SsamSketchModule = {
-  sketch: Sketch<'2d' | 'webgl' | 'webgl2' | 'webgpu'>;
+  sketch: Sketch<AnyMode>;
   settings: SketchSettings;
 };
 
@@ -44,6 +47,19 @@ const params = new URLSearchParams(location.search);
 const sketchPath = params.get('sketch') ?? import.meta.env.VITE_SKETCH;
 const galleryMode = params.has('gallery');
 
+// The moment to play to and hold at. Only for the gallery and the archive (`?still`).
+const still = galleryMode || params.has('still') ? STILLS[sketchPath] : undefined;
+let stillPending = still !== undefined;
+let heldWrap: Wrap<AnyMode> | undefined;
+
+// Sketches read their seed from the address as they load. One given by hand wins.
+if (still?.seed !== undefined && !params.has('seed')) {
+  params.set('seed', String(still.seed));
+  history.replaceState(null, '', `?${params}`);
+}
+
+const ssamRun = Wrap.prototype.run;
+
 if (galleryMode) {
   const style = document.createElement('style');
   style.textContent = '.tp-dfwv { display: none !important; }';
@@ -52,6 +68,15 @@ if (galleryMode) {
   // One still per cell: ssam draws the first frame at the end of its setup, and
   // `run` only starts the loop after it. A page of loops is slow to look at.
   Wrap.prototype.run = () => {};
+}
+
+if (still !== undefined) {
+  Wrap.prototype.run = function (this: Wrap<AnyMode>) {
+    heldWrap = this;
+    void playTo(this, ssamRun, still.at).then(() => {
+      stillPending = false;
+    });
+  };
 }
 
 const importedModule: SsamSketchModule = await import(
@@ -63,7 +88,12 @@ if (import.meta.hot) {
   import.meta.hot.on('mcp:export', async () => {
     // Animated sketches export the first frame unless we let ssam play first;
     // give it a fixed warm-up so stateful sims accumulate something visible.
-    if (importedModule.settings.animate !== false) {
+    if (heldWrap) {
+      // Held at its still. Draw it again, because a WebGPU canvas can only be
+      // read in the same task as the draw.
+      heldWrap.props.deltaTime = 0;
+      heldWrap.render(heldWrap.props);
+    } else if (importedModule.settings.animate !== false) {
       await new Promise((resolve) => setTimeout(resolve, EXPORT_WARMUP_MS));
     }
     window.dispatchEvent(
@@ -81,7 +111,7 @@ if (import.meta.env.DEV) {
   const w = window as ReadyWindow;
   const armReadySignal = () => {
     const canvas = document.querySelector('canvas');
-    if (ssamSetupDone && canvas && canvas.width > 0 && canvas.height > 0) {
+    if (ssamSetupDone && !stillPending && canvas && canvas.width > 0 && canvas.height > 0) {
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           w.__ssam_ready = true;
