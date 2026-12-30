@@ -28,7 +28,7 @@ import { walkerToPaths } from '../walker';
 type Glyphs = 'ascii' | 'box';
 
 const config = {
-  glyphs: 'ascii' as Glyphs,
+  glyphs: 'box' as Glyphs,
   seed: 5,
   /** Lines of type down the page. Divides the height evenly, so rows land on whole pixels. */
   rows: 60,
@@ -37,7 +37,7 @@ const config = {
   margin: 1,
 
   /** The way the wave travels, in degrees clockwise from rightwards. */
-  angle: 0,
+  angle: 12,
   /** How much of the page is changing at once, as a share of its width. */
   band: 0.2,
   /** Symbols a dot runs through before it settles. */
