@@ -22,7 +22,7 @@ const config = {
   dither: 'wave' as Dither,
   /** Swap black and white: pale marks on a black ground. */
   invert: true,
-  walk: false,
+  walk: true,
   ...RULES,
 };
 
