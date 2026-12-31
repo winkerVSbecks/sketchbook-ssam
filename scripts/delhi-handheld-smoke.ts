@@ -11,6 +11,8 @@ import {
 const SEEDS = 60;
 for (let seed = 0; seed < SEEDS; seed++) {
   const { blocks, flat, cloth } = weave(seed);
+  if (seed < 10)
+    assert.deepEqual(weave(seed, {}, 2).blocks, blocks, `seed ${seed}: finer, same blocks`);
   const area = blocks.reduce((sum, b) => sum + b.w * b.h * TILE * TILE, 0);
   assert.equal(area, MAP * MAP, `seed ${seed}: blocks do not overlap`);
   assert.ok(

@@ -3,7 +3,8 @@ import { makeRng } from './delhi-system';
 /**
  * The Delhi carpet within the limits of the first Game Boy: a 160 by 144 screen looking onto a
  * 256 by 256 map that wraps, built from 8 by 8 pixel tiles, at most 256 different ones in any
- * frame. Pixels are black or white only.
+ * frame. Pixels are black or white only. `fine` goes past those limits: at 2 every tile is cut into
+ * 2 by 2, so the blocks keep their size in the picture and the dither inside them is half as big.
  *
  * No stripe is drawn. Every block holds the same thing, a grey wave rolling through it, and each
  * cloth is a threshold matrix of its own shape that the wave is dithered with. A matrix ranked by
@@ -51,17 +52,18 @@ const int = (rng: Rng, lo: number, hi: number) => lo + Math.floor(rng() * (hi - 
 const pick = <T>(rng: Rng, from: readonly T[]): T => from[Math.floor(rng() * from.length)];
 
 /** Tries again if the tiles do not fit. */
-export function weave(seed: number, rules: Partial<Rules> = {}) {
+export function weave(seed: number, rules: Partial<Rules> = {}, fine = 1) {
   const all = { ...RULES, ...rules };
   const rng = makeRng(seed);
   for (;;) {
     const blocks = pack(rng);
     if (!blocks) continue;
     dress(blocks, rng, all);
-    const flat = draw(blocks);
-    const cloth = lay(blocks);
-    const fits = [flat, frame(cloth, 0), frame(cloth, 0.3)].every((p) => countTiles(p) <= MAX_TILES);
-    if (fits) return { blocks, flat, cloth };
+    // Judged at the handheld's own resolution, so a seed is the same carpet however fine.
+    const cloth = lay(blocks, 1);
+    const frames = [draw(blocks, 1), frame(cloth, 0), frame(cloth, 0.3)];
+    if (frames.some((pixels) => countTiles(pixels) > MAX_TILES)) continue;
+    return { blocks, side: MAP * fine, flat: draw(blocks, fine), cloth: lay(blocks, fine) };
   }
 }
 
@@ -161,19 +163,23 @@ function touches(a: Block, b: Block): boolean {
   return meet(a.x, a.w, b.x, b.w) && meet(a.y, a.h, b.y, b.h);
 }
 
-function draw(blocks: Block[]): Uint8Array {
-  const pixels = new Uint8Array(MAP * MAP).fill(255);
-  eachPixel(blocks, (b, i, j, at) => {
-    pixels[at] = (solid(b, i, j) ?? dither(level(b, i, j), i, j)) ? 1 : 0;
+function draw(blocks: Block[], fine: number): Uint8Array {
+  const pixels = new Uint8Array((MAP * fine) ** 2).fill(255);
+  eachPixel(blocks, fine, (b, i, j, at) => {
+    pixels[at] = (solid(b, i, j, fine) ?? dither(level(b, i, j, fine), i, j)) ? 1 : 0;
   });
   return pixels;
 }
 
-function eachPixel(blocks: Block[], visit: (b: Block, i: number, j: number, at: number) => void) {
+/** i and j count pixels from the block's corner. */
+type Visit = (b: Block, i: number, j: number, at: number) => void;
+
+function eachPixel(blocks: Block[], fine: number, visit: Visit) {
+  const [size, side] = [TILE * fine, MAP * fine];
   for (const b of blocks) {
-    for (let j = 0; j < b.h * TILE; j++) {
-      for (let i = 0; i < b.w * TILE; i++) {
-        visit(b, i, j, mod(b.y * TILE + j, MAP) * MAP + mod(b.x * TILE + i, MAP));
+    for (let j = 0; j < b.h * size; j++) {
+      for (let i = 0; i < b.w * size; i++) {
+        visit(b, i, j, mod(b.y * size + j, side) * side + mod(b.x * size + i, side));
       }
     }
   }
@@ -187,7 +193,7 @@ export interface ClothMap {
   phase: Float32Array;
 }
 
-/** Wavelength in pixels. A whole number of tiles, so the blocks can share theirs. */
+/** Wavelength in handheld pixels. A whole number of tiles, so the blocks can share theirs. */
 const WAVE = 64;
 
 /** The palest and darkest grey each cloth reaches. */
@@ -237,31 +243,31 @@ function rank(shape: (x: number, y: number) => number, scatter: number): Float32
   return matrix;
 }
 
-function lay(blocks: Block[]): ClothMap {
-  const make = () => new Float32Array(MAP * MAP);
+function lay(blocks: Block[], fine: number): ClothMap {
+  const make = () => new Float32Array((MAP * fine) ** 2);
   const map: ClothMap = { threshold: make(), low: make(), range: make(), phase: make() };
-  eachPixel(blocks, (b, i, j, at) => {
-    const fixed = solid(b, i, j);
+  eachPixel(blocks, fine, (b, i, j, at) => {
+    const fixed = solid(b, i, j, fine);
     if (fixed !== null) {
       map.threshold[at] = fixed ? -1 : 9;
       return;
     }
-    const dark = isDark(b, i, j);
+    const dark = isDark(b, i, j, fine);
     const cloth = dark ? 'dark' : b.cloth;
     const [low, high] = GREYS[cloth];
     map.threshold[at] = MATRICES[cloth][(j % 8) * 8 + (i % 8)];
-    map.low[at] = low + (!dark && crossed(b, i, j) ? 0.3 : 0);
+    map.low[at] = low + (!dark && crossed(b, i, j, fine) ? 0.3 : 0);
     map.range[at] = high - low;
     // Bars darken along their length, rules along theirs. Neighbours roll in opposite directions.
     const along = b.cloth === 'rules' || b.cloth === 'sand' || dark ? i : j;
-    map.phase[at] = ((b.x + b.y) % 2 ? along : -along - 1) / WAVE;
+    map.phase[at] = ((b.x + b.y) % 2 ? along : -along - 1) / (WAVE * fine);
   });
   return map;
 }
 
 /** The map at time t, 0 to 1. One byte per pixel, 1 for black. t = 1 is t = 0 again. */
 export function frame({ threshold, low, range, phase }: ClothMap, t: number): Uint8Array {
-  const pixels = new Uint8Array(MAP * MAP);
+  const pixels = new Uint8Array(threshold.length);
   for (let at = 0; at < pixels.length; at++) {
     const along = phase[at] + t;
     const saw = along - Math.floor(along);
@@ -272,39 +278,41 @@ export function frame({ threshold, low, range, phase }: ClothMap, t: number): Ui
 }
 
 /** Black or white where the pixel never changes: accents and foot lines. */
-function solid(b: Block, i: number, j: number): boolean | null {
-  const right = b.w * TILE - 1 - i;
-  const up = b.h * TILE - 1 - j;
+function solid(b: Block, i: number, j: number, fine: number): boolean | null {
+  const right = b.w * TILE * fine - 1 - i;
+  const up = b.h * TILE * fine - 1 - j;
   if (b.accent) {
     const { side, yarn } = b.accent;
     const [d, along] = { left: [i, j], right: [right, j], top: [j, i], bottom: [up, i] }[side];
     // Crimson is a solid bar, yellow a hollow one with rungs. White on both sides keeps them clear.
-    if (d < 6) {
-      if (d === 0 || d === 5) return false;
-      return yarn === 'crimson' || d === 1 || d === 4 || along % 4 === 0;
+    // They keep their thickness in the picture, while the outline and rungs get finer.
+    if (d < 6 * fine) {
+      if (d < fine || d >= 5 * fine) return false;
+      return yarn === 'crimson' || d === fine || d === 5 * fine - 1 || along % 4 === 0;
     }
   }
   return b.foot && up === 1 ? true : null;
 }
 
-function isDark(b: Block, i: number, j: number): boolean {
+function isDark(b: Block, i: number, j: number, fine: number): boolean {
   if (!b.dark) return false;
   const { corner, run, rise } = b.dark;
   if (!corner) return true;
-  const u = (corner[1] === 'l' ? i : b.w * TILE - 1 - i) + 0.5;
-  const v = (corner[0] === 't' ? j : b.h * TILE - 1 - j) + 0.5;
-  return u / (run * TILE) + v / (rise * TILE) >= 1;
+  const size = TILE * fine;
+  const u = (corner[1] === 'l' ? i : b.w * size - 1 - i) + 0.5;
+  const v = (corner[0] === 't' ? j : b.h * size - 1 - j) + 0.5;
+  return u / (run * size) + v / (rise * size) >= 1;
 }
 
-function crossed({ band }: Block, i: number, j: number): boolean {
-  return !!band && Math.floor((band.across ? j : i) / TILE) === band.at;
+function crossed({ band }: Block, i: number, j: number, fine: number): boolean {
+  return !!band && Math.floor((band.across ? j : i) / (TILE * fine)) === band.at;
 }
 
-function level(b: Block, i: number, j: number): number {
+function level(b: Block, i: number, j: number, fine: number): number {
   // One pale thread just inside each upright edge.
-  const thread = i === 3 || i === b.w * TILE - 4;
-  if (isDark(b, i, j)) return thread && j % 2 === 0 ? CREAM : UMBER;
-  return Math.min(UMBER, yarn(b, i, j) + (crossed(b, i, j) ? 2 : 0));
+  const thread = i === 3 || i === b.w * TILE * fine - 4;
+  if (isDark(b, i, j, fine)) return thread && j % 2 === 0 ? CREAM : UMBER;
+  return Math.min(UMBER, yarn(b, i, j) + (crossed(b, i, j, fine) ? 2 : 0));
 }
 
 function dither(level: number, i: number, j: number): boolean {
