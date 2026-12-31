@@ -2,9 +2,13 @@ import { makeRng } from './delhi-system';
 
 /**
  * The Delhi carpet within the limits of the first Game Boy: a 160 by 144 screen looking onto a
- * 256 by 256 map that wraps, built from 8 by 8 pixel tiles, at most 256 different ones. Pixels
- * are black or white only. A yarn is a level of ordered dither, and where a band crosses a cloth
- * the level steps up, as the yarn steps darker in the colour version.
+ * 256 by 256 map that wraps, built from 8 by 8 pixel tiles, at most 256 different ones in any
+ * frame. Pixels are black or white only.
+ *
+ * No stripe is drawn. Every block holds the same thing, a grey wave rolling through it, and each
+ * cloth is a threshold matrix of its own shape that the wave is dithered with. A matrix ranked by
+ * column breaks grey into bars, one ranked by row into rules, one ranked along the diagonal into
+ * twill. The `flat` dither is the plainer version: one fixed density of dots for each yarn.
  */
 export const SCREEN = [160, 144] as const;
 export const TILE = 8;
@@ -33,6 +37,8 @@ export interface Block {
   accent?: { yarn: 'crimson' | 'yellow'; side: 'left' | 'right' | 'top' | 'bottom' };
 }
 
+export type Dither = 'wave' | 'flat';
+
 export interface Rules {
   dark: number;
   accents: number;
@@ -44,7 +50,7 @@ const mod = (a: number, n: number) => ((a % n) + n) % n;
 const int = (rng: Rng, lo: number, hi: number) => lo + Math.floor(rng() * (hi - lo + 1));
 const pick = <T>(rng: Rng, from: readonly T[]): T => from[Math.floor(rng() * from.length)];
 
-/** One byte per pixel of the map, 1 for black. Tries again if the tiles do not fit. */
+/** Tries again if the tiles do not fit. */
 export function weave(seed: number, rules: Partial<Rules> = {}) {
   const all = { ...RULES, ...rules };
   const rng = makeRng(seed);
@@ -52,9 +58,10 @@ export function weave(seed: number, rules: Partial<Rules> = {}) {
     const blocks = pack(rng);
     if (!blocks) continue;
     dress(blocks, rng, all);
-    const pixels = draw(blocks);
-    const tiles = countTiles(pixels);
-    if (tiles <= MAX_TILES) return { blocks, pixels, tiles };
+    const flat = draw(blocks);
+    const cloth = lay(blocks);
+    const fits = [flat, frame(cloth, 0), frame(cloth, 0.3)].every((p) => countTiles(p) <= MAX_TILES);
+    if (fits) return { blocks, flat, cloth };
   }
 }
 
@@ -156,19 +163,116 @@ function touches(a: Block, b: Block): boolean {
 
 function draw(blocks: Block[]): Uint8Array {
   const pixels = new Uint8Array(MAP * MAP).fill(255);
+  eachPixel(blocks, (b, i, j, at) => {
+    pixels[at] = (solid(b, i, j) ?? dither(level(b, i, j), i, j)) ? 1 : 0;
+  });
+  return pixels;
+}
+
+function eachPixel(blocks: Block[], visit: (b: Block, i: number, j: number, at: number) => void) {
   for (const b of blocks) {
     for (let j = 0; j < b.h * TILE; j++) {
       for (let i = 0; i < b.w * TILE; i++) {
-        const x = mod(b.x * TILE + i, MAP);
-        const y = mod(b.y * TILE + j, MAP);
-        pixels[y * MAP + x] = black(b, i, j) ? 1 : 0;
+        visit(b, i, j, mod(b.y * TILE + j, MAP) * MAP + mod(b.x * TILE + i, MAP));
       }
     }
+  }
+}
+
+/** Per pixel: the threshold to beat, the wave's range there, and how far along the wave it is. */
+export interface ClothMap {
+  threshold: Float32Array;
+  low: Float32Array;
+  range: Float32Array;
+  phase: Float32Array;
+}
+
+/** Wavelength in pixels. A whole number of tiles, so the blocks can share theirs. */
+const WAVE = 64;
+
+/** The palest and darkest grey each cloth reaches. */
+const GREYS: Record<Cloth | 'dark', [number, number]> = {
+  plain: [0, 0.22],
+  sand: [0.02, 0.5],
+  ticks: [0.04, 0.4],
+  bars: [0.2, 0.8],
+  rules: [0.12, 0.7],
+  wash: [0.25, 0.85],
+  posts: [0.35, 0.9],
+  dark: [0.8, 1.08],
+};
+
+/**
+ * What each matrix is ranked by. The lowest places turn black first as the grey deepens, and a
+ * Bayer matrix settles the ties, so shapes grow by a scatter of pixels and not a hard edge.
+ */
+const SHAPES: Record<Cloth | 'dark', (x: number, y: number) => number> = {
+  plain: (x, y) => Math.abs(x - 3.5) + Math.abs(y - 3.5),
+  sand: () => 0,
+  ticks: (x, y) => Math.abs(x - 4) * 2 + (y === 7 ? 1 : 0),
+  bars: (x) => Math.abs(x - 3.5),
+  rules: (_, y) => Math.abs((y % 4) - 1.5),
+  wash: (x, y) => Math.abs(((x + y) % 8) - 3.5),
+  posts: (x, y) => ((x < 4) === (y < 4) ? 0 : 3) + Math.abs((x % 4) - 1.5),
+  dark: (x, y) => -Math.abs(x - 3.5) - Math.abs(y - 3.5),
+};
+/** How far the Bayer matrix reaches across the steps of a shape. Little, where it would spoil a diamond. */
+const SCATTER = 1.6;
+const TIDY = 0.4;
+
+const MATRICES = Object.fromEntries(
+  Object.entries(SHAPES).map(([name, shape]) => [name, rank(shape, name === 'plain' || name === 'dark' ? TIDY : SCATTER)]),
+) as Record<Cloth | 'dark', Float32Array>;
+
+function rank(shape: (x: number, y: number) => number, scatter: number): Float32Array {
+  const keys = Array.from({ length: 64 }, (_, k) => {
+    const [x, y] = [k % 8, k >> 3];
+    // Bayer 8 by 8, from the 4 by 4 one.
+    const fine = [0, 2, 3, 1][(y >> 2) * 2 + (x >> 2)];
+    const bayer = (BAYER[(y % 4) * 4 + (x % 4)] * 4 + fine) / 64;
+    return { k, key: shape(x, y) + bayer * scatter };
+  });
+  const matrix = new Float32Array(64);
+  keys.sort((a, b) => a.key - b.key || a.k - b.k).forEach(({ k }, i) => (matrix[k] = (i + 0.5) / 64));
+  return matrix;
+}
+
+function lay(blocks: Block[]): ClothMap {
+  const make = () => new Float32Array(MAP * MAP);
+  const map: ClothMap = { threshold: make(), low: make(), range: make(), phase: make() };
+  eachPixel(blocks, (b, i, j, at) => {
+    const fixed = solid(b, i, j);
+    if (fixed !== null) {
+      map.threshold[at] = fixed ? -1 : 9;
+      return;
+    }
+    const dark = isDark(b, i, j);
+    const cloth = dark ? 'dark' : b.cloth;
+    const [low, high] = GREYS[cloth];
+    map.threshold[at] = MATRICES[cloth][(j % 8) * 8 + (i % 8)];
+    map.low[at] = low + (!dark && crossed(b, i, j) ? 0.3 : 0);
+    map.range[at] = high - low;
+    // Bars darken along their length, rules along theirs. Neighbours roll in opposite directions.
+    const along = b.cloth === 'rules' || b.cloth === 'sand' || dark ? i : j;
+    map.phase[at] = ((b.x + b.y) % 2 ? along : -along - 1) / WAVE;
+  });
+  return map;
+}
+
+/** The map at time t, 0 to 1. One byte per pixel, 1 for black. t = 1 is t = 0 again. */
+export function frame({ threshold, low, range, phase }: ClothMap, t: number): Uint8Array {
+  const pixels = new Uint8Array(MAP * MAP);
+  for (let at = 0; at < pixels.length; at++) {
+    const along = phase[at] + t;
+    const saw = along - Math.floor(along);
+    const wave = 1 - Math.abs(saw * 2 - 1);
+    pixels[at] = low[at] + range[at] * wave > threshold[at] ? 1 : 0;
   }
   return pixels;
 }
 
-function black(b: Block, i: number, j: number): boolean {
+/** Black or white where the pixel never changes: accents and foot lines. */
+function solid(b: Block, i: number, j: number): boolean | null {
   const right = b.w * TILE - 1 - i;
   const up = b.h * TILE - 1 - j;
   if (b.accent) {
@@ -180,18 +284,27 @@ function black(b: Block, i: number, j: number): boolean {
       return yarn === 'crimson' || d === 1 || d === 4 || along % 4 === 0;
     }
   }
-  if (b.dark) {
-    const { corner, run, rise } = b.dark;
-    const u = (corner?.[1] === 'l' ? i : right) + 0.5;
-    const v = (corner?.[0] === 't' ? j : up) + 0.5;
-    const edge = corner ? u / (run * TILE) + v / (rise * TILE) : 2;
-    // Solid, but for one pale thread just inside each upright edge.
-    if (edge >= 1) return !((i === 3 || right === 3) && j % 2 === 0);
-  }
-  if (b.foot && up === 1) return true;
-  const { band } = b;
-  const crossed = band && Math.floor((band.across ? j : i) / TILE) === band.at;
-  return dither(Math.min(UMBER, yarn(b, i, j) + (crossed ? 2 : 0)), i, j);
+  return b.foot && up === 1 ? true : null;
+}
+
+function isDark(b: Block, i: number, j: number): boolean {
+  if (!b.dark) return false;
+  const { corner, run, rise } = b.dark;
+  if (!corner) return true;
+  const u = (corner[1] === 'l' ? i : b.w * TILE - 1 - i) + 0.5;
+  const v = (corner[0] === 't' ? j : b.h * TILE - 1 - j) + 0.5;
+  return u / (run * TILE) + v / (rise * TILE) >= 1;
+}
+
+function crossed({ band }: Block, i: number, j: number): boolean {
+  return !!band && Math.floor((band.across ? j : i) / TILE) === band.at;
+}
+
+function level(b: Block, i: number, j: number): number {
+  // One pale thread just inside each upright edge.
+  const thread = i === 3 || i === b.w * TILE - 4;
+  if (isDark(b, i, j)) return thread && j % 2 === 0 ? CREAM : UMBER;
+  return Math.min(UMBER, yarn(b, i, j) + (crossed(b, i, j) ? 2 : 0));
 }
 
 function dither(level: number, i: number, j: number): boolean {
