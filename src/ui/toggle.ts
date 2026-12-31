@@ -140,6 +140,20 @@ export function createToggleGroup({
   return group;
 }
 
+/** A toolbar button that does something once and never stays pressed. */
+export function createButton(id: string, drawIcon: IconPainter, onPress: () => void): ToggleGroup {
+  const button = createToggleGroup({
+    items: [{ id, drawIcon }],
+    exclusive: false,
+    onChange: (active) => {
+      if (!active.length) return;
+      button.setActive(id, false);
+      onPress();
+    },
+  });
+  return button;
+}
+
 /** Icon painters matching the reference toolbar. */
 /** Foreground/background for an icon given the button's selected state (selected is inverted). */
 export const iconColors = (active: boolean) => ({
@@ -147,7 +161,10 @@ export const iconColors = (active: boolean) => ({
   bg: active ? theme.ink : theme.paper,
 });
 
-export const icons: Record<'dot' | 'ring' | 'line' | 'zoom', IconPainter> = {
+export const icons: Record<
+  'dot' | 'ring' | 'line' | 'zoom' | 'eye' | 'shuffle' | 'loop',
+  IconPainter
+> = {
   dot: (ctx, { x, y, w, h }, active) => {
     ctx.beginPath();
     ctx.arc(x + w / 2, y + h / 2, Math.min(w, h) * 0.42, 0, Math.PI * 2);
@@ -187,5 +204,14 @@ export const icons: Record<'dot' | 'ring' | 'line' | 'zoom', IconPainter> = {
   },
   zoom: (ctx, rect, active) => {
     drawFeather(ctx, rect, feather.zoomIn, iconColors(active).fg);
+  },
+  eye: (ctx, rect, active) => {
+    drawFeather(ctx, rect, feather.eye, iconColors(active).fg);
+  },
+  shuffle: (ctx, rect, active) => {
+    drawFeather(ctx, rect, feather.shuffle, iconColors(active).fg);
+  },
+  loop: (ctx, rect, active) => {
+    drawFeather(ctx, rect, feather.loop, iconColors(active).fg);
   },
 };

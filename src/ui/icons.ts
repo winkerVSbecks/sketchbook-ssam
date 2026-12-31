@@ -37,6 +37,35 @@ export const feather = {
   chevronsDown: [polyline(7, 13, 12, 18, 17, 13), polyline(7, 6, 12, 11, 17, 6)],
   /** feather-zoom-in */
   zoomIn: [circle(11, 11, 8), line(21, 21, 16.65, 16.65), line(11, 8, 11, 14), line(8, 11, 14, 11)],
+  /** feather-eye */
+  eye: [
+    (ctx) => {
+      ctx.moveTo(1, 12);
+      ctx.bezierCurveTo(1, 12, 5, 4, 12, 4);
+      ctx.bezierCurveTo(19, 4, 23, 12, 23, 12);
+      ctx.bezierCurveTo(23, 12, 19, 20, 12, 20);
+      ctx.bezierCurveTo(5, 20, 1, 12, 1, 12);
+    },
+    circle(12, 12, 3),
+  ],
+  /** feather-shuffle */
+  shuffle: [
+    polyline(16, 3, 21, 3, 21, 8),
+    line(4, 20, 21, 3),
+    polyline(21, 16, 21, 21, 16, 21),
+    line(15, 15, 21, 21),
+    line(4, 4, 9, 9),
+  ],
+  /** A figure of eight on its side (not from Feather). */
+  loop: [
+    (ctx) => {
+      ctx.moveTo(12, 12);
+      ctx.bezierCurveTo(15, 7, 22, 6, 22, 12);
+      ctx.bezierCurveTo(22, 18, 15, 17, 12, 12);
+      ctx.bezierCurveTo(9, 7, 2, 6, 2, 12);
+      ctx.bezierCurveTo(2, 18, 9, 17, 12, 12);
+    },
+  ],
 } satisfies Record<string, FeatherPath[]>;
 
 /** Stroke `paths` (24-unit space) into the largest centred square inside `box`. */

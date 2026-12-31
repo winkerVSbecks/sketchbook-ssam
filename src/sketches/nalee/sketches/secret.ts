@@ -1,10 +1,10 @@
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
-import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../../colors/cusphanger';
 import type { Ground } from '../../../colors/cusphanger';
-import { attachPointer, createCamera, createLoupe, createUI } from '../../../ui';
+import { createButton, createDrift, createShell, createToggleGroup, icons } from '../../../ui';
+import type { Camera, SceneView } from '../../../ui';
 
 /**
  * A pattern with a secret: a page of nalee in one ink, which looks like a
@@ -18,13 +18,16 @@ import { attachPointer, createCamera, createLoupe, createUI } from '../../../ui'
  * 3. The pieces that belong to one shape are joined into a tree, and the line
  *    is the outline of that tree: one closed line through every node, four to
  *    a cell. Nothing joins two shapes, and that is the whole secret.
+ *
+ * Toolbar: light or dark ground, the loupe, everything shown at once, a drifting loupe (its path
+ * loops, for recording) and new colours. What the window leaves out is in `config`.
  */
 
 const config = {
   seed: 2,
   // cells along one side; the line passes twice through each
   cells: 76,
-  margin: 54,
+  margin: 36,
   // line width as a fraction of the distance between lines
   weight: 0.42,
   // chance per step that a walker turns although the way ahead is free
@@ -40,10 +43,7 @@ const config = {
   paletteSeed: 7,
   magnification: 2,
   loupeSize: 0.25,
-  drift: false,
-  reveal: false,
 };
-const START = structuredClone(config);
 
 type Pt = [number, number];
 
@@ -313,9 +313,7 @@ export const sketch = ({
 }: SketchProps) => {
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
-      pane.dispose();
-      disposePointer();
-      disposeWheel();
+      shell.dispose();
       wrap.dispose();
     });
     import.meta.hot.accept(() => wrap.hotReload());
@@ -324,20 +322,67 @@ export const sketch = ({
     props.exportFrame();
   });
 
+  const tools = createToggleGroup({
+    items: [
+      { id: 'reveal', drawIcon: icons.eye },
+      { id: 'drift', drawIcon: icons.loop },
+    ],
+    exclusive: false,
+  });
+  const recolour = createButton('colours', icons.shuffle, () => {
+    config.paletteSeed = 1 + Math.floor(Math.random() * 999);
+  });
+
+  const shell = createShell({
+    ctx: context,
+    canvas,
+    width,
+    height,
+    pixelRatio,
+    modes: [
+      { id: 'light', icon: 'ring' },
+      { id: 'dark', icon: 'dot' },
+    ],
+    active: config.ground,
+    tools: [tools, recolour],
+    loupe: {
+      radiusFactor: config.loupeSize,
+      magnification: config.magnification,
+      steps: [1, 2, 4],
+      visible: true,
+    },
+    params: [
+      { id: 'seed', label: 'Seed', min: 1, max: 99, step: 1, value: config.seed },
+      { id: 'shapes', label: 'Shapes', min: 1, max: 5, step: 1, value: config.shapes, knobColor: '#8a5cf5' },
+      { id: 'disguise', label: 'Disguise', min: 1, max: 20, step: 1, value: config.disguise, knobColor: '#8a5cf5' },
+      { id: 'cells', label: 'Cells', min: 30, max: 100, step: 2, value: config.cells },
+      { id: 'hue', label: 'Hue', min: 0, max: 360, step: 1, value: config.hue, knobColor: '#e8541e' },
+    ],
+    panel: { x: width - 288, y: height - 500, width: 190 },
+    onChange: () => render(),
+  });
+
+  // A square of pattern in the middle of a page that is a little taller than wide
+  const { w, h } = shell.inner;
+  const top = (h - w) / 2;
+
   let lines: Line[] = [];
+  let laid = '';
+  let painted = '';
   let bg = '';
   let ink = '';
   let fills: string[] = [];
 
-  // The pattern never moves, so it is drawn once and only the loupe is redrawn
+  // The pattern never moves, so at the fit view it is drawn once and only the loupe is redrawn
   const page = document.createElement('canvas');
-  page.width = width * pixelRatio;
-  page.height = height * pixelRatio;
+  page.width = w * pixelRatio;
+  page.height = h * pixelRatio;
   const pageContext = page.getContext('2d', { colorSpace: 'display-p3' })!;
 
-  const pitch = () => (width - config.margin * 2) / config.cells / 2;
+  const pitch = () => (w - config.margin * 2) / config.cells / 2;
+  const revealed = () => tools.isActive('reveal');
 
-  function drawPattern(c: CanvasRenderingContext2D, only?: (line: Line) => boolean) {
+  function drawLines(c: CanvasRenderingContext2D, only?: (line: Line) => boolean) {
     c.strokeStyle = ink;
     c.lineWidth = pitch() * config.weight;
     lines.forEach((line) => {
@@ -345,11 +390,19 @@ export const sketch = ({
     });
   }
 
-  /** What the loupe sees: the lines that make a shape, filled in the shape's colour. */
-  function drawSecret(c: CanvasRenderingContext2D) {
+  /** The page as it is, or as the loupe sees it: each shape's line filled in its own colour. */
+  function drawPage(c: CanvasRenderingContext2D, secret: boolean) {
+    c.save();
     c.fillStyle = bg;
-    c.fillRect(0, 0, width, height);
-    drawPattern(c, (line) => line.shape === GROUND);
+    c.fillRect(0, 0, w, h);
+    c.translate(0, top);
+    c.lineJoin = 'round';
+    if (!secret) {
+      drawLines(c);
+      c.restore();
+      return;
+    }
+    drawLines(c, (line) => line.shape === GROUND);
     c.lineWidth = pitch() * 0.75;
     lines.forEach((line) => {
       if (line.shape === GROUND) return;
@@ -357,6 +410,7 @@ export const sketch = ({
       c.fill(line.path);
       c.stroke(line.path);
     });
+    c.restore();
   }
 
   function colour() {
@@ -374,117 +428,44 @@ export const sketch = ({
     ink = tiers.high[0].css;
     const others = tiers.mid.length > 1 ? tiers.mid.slice(1) : tiers.mid;
     fills = Array.from({ length: config.shapes }, (_, i) => others[i % others.length].css);
-
-    pageContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-    pageContext.fillStyle = bg;
-    pageContext.fillRect(0, 0, width, height);
-    drawPattern(pageContext);
   }
 
+  /** Bring the lines and the page up to the config, doing only what has changed. */
   function build() {
-    Random.setSeed(config.seed);
-    lines = buildLines(width);
+    const { seed, shapes, disguise, cells } = config;
+    const now = JSON.stringify([seed, shapes, disguise, cells]);
+    const look = JSON.stringify([config, revealed()]);
+    if (look === painted) return;
+    painted = look;
+    if (now !== laid) {
+      laid = now;
+      Random.setSeed(seed);
+      lines = buildLines(w);
+    }
     colour();
+    pageContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    drawPage(pageContext, revealed());
   }
 
-  const size: [number, number] = [width, height];
-  const ui = createUI();
-  const loupe = createLoupe({
-    camera: createCamera({ viewport: { x: 0, y: 0, w: width, h: height }, units: width }),
-    size,
-    radiusFactor: config.loupeSize,
-    magnification: config.magnification,
-    steps: [1, 2, 4],
-    render: (c, lens) => {
-      lens.apply(c);
-      drawSecret(c);
-    },
-  });
-  ui.add(loupe);
-  const home = { x: width * 0.52, y: height * 0.51 };
-  loupe.placeAt(home);
+  const drawScene = (ctx: CanvasRenderingContext2D, cam: Camera, view: SceneView) => {
+    ctx.save();
+    shell.applyPixels(ctx, cam);
+    if (!view.magnified && cam.zoom <= 1) ctx.drawImage(page, 0, 0, w, h);
+    else drawPage(ctx, view.magnified || revealed());
+    ctx.restore();
+  };
 
-  // refresh() fires a change event per control it moves; those are not edits
-  let refreshing = false;
-  function refreshPane() {
-    refreshing = true;
-    pane.refresh();
-    refreshing = false;
-  }
-
-  /** The loupe was used directly: show that in the panel. */
-  function onLoupe() {
-    config.magnification = loupe.magnification;
-    config.loupeSize = loupe.radius / Math.min(width, height);
-    refreshPane();
-    render();
-  }
-  const disposePointer = attachPointer(canvas, ui, () => size, { onChange: onLoupe });
-  const disposeWheel = loupe.attachWheel(canvas, () => size, onLoupe);
-
-  build();
-
-  const pane = new Pane({ title: 'A Pattern with a Secret' }) as any;
-  pane.containerElem_.style.zIndex = 1;
-  pane.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
-  pane.addBinding(config, 'shapes', { min: 1, max: 5, step: 1 });
-  pane.addBinding(config, 'disguise', { min: 1, max: 20, step: 1 });
-  pane.addBinding(config, 'cells', { min: 30, max: 100, step: 2 });
-  pane.addBinding(config, 'turnChance', { label: 'turn chance', min: 0, max: 0.5, step: 0.01 });
-  pane.addBinding(config, 'weight', { min: 0.1, max: 0.8, step: 0.01 });
-  pane.addBinding(config, 'reveal', { label: 'show all' });
-
-  const lens = pane.addFolder({ title: 'Loupe' });
-  lens.addBinding(config, 'drift');
-  lens.addBinding(config, 'magnification', { min: 1, max: 4, step: 0.1 });
-  lens.addBinding(config, 'loupeSize', { label: 'size', min: 0.08, max: 0.45, step: 0.01 });
-
-  const colours = pane.addFolder({ title: 'Colour' });
-  colours.addBinding(config, 'ground', { options: { light: 'light', dark: 'dark' } });
-  colours.addBinding(config, 'hue', { min: 0, max: 360, step: 1 });
-  colours.addBinding(config, 'hueAngle', { label: 'hue angle', min: 1, max: 180, step: 1 });
-  colours.addBinding(config, 'saturation', { min: 0, max: 1, step: 0.01 });
-  colours.addBinding(config, 'coolWarm', { label: 'cool to warm', min: 0, max: 1, step: 0.01 });
-  colours.addBinding(config, 'paletteSeed', { label: 'colour seed', min: 1, max: 999, step: 1 });
-  pane.addButton({ title: 'Reset' }).on('click', () => {
-    Object.assign(config, structuredClone(START));
-    refreshPane();
-    apply();
-    loupe.placeAt(home);
-    render();
-  });
-
-  function apply() {
-    loupe.setMagnification(config.magnification);
-    loupe.setRadius(config.loupeSize * Math.min(width, height));
-    build();
-    render();
-  }
-  pane.on('change', (ev: { last: boolean }) => {
-    if (ev.last && !refreshing) apply();
-  });
+  const drift = createDrift(shell, tools);
 
   wrap.render = ({ playhead }: SketchProps) => {
-    context.lineJoin = 'round';
-    if (config.reveal) {
-      drawSecret(context);
-      return;
+    // a rebuild is too slow to follow a slider, so it waits for the release
+    if (!shell.ui.dragging) {
+      Object.assign(config, shell.params.values());
+      config.ground = shell.mode as Ground;
+      build();
     }
-    // taking hold of the loupe stops it drifting
-    if (config.drift && ui.dragging) {
-      config.drift = false;
-      refreshPane();
-    }
-    if (config.drift) {
-      // a closed path over the page, so a recording loops
-      const t = playhead * Math.PI * 2;
-      loupe.placeAt({
-        x: width * (0.5 + 0.24 * Math.sin(t)),
-        y: height * (0.5 + 0.24 * Math.sin(2 * t + 0.6)),
-      });
-    }
-    context.drawImage(page, 0, 0, width, height);
-    ui.draw(context);
+    drift(playhead);
+    shell.render(drawScene);
   };
 };
 

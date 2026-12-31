@@ -1,10 +1,10 @@
 import { ssam } from 'ssam';
 import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
-import { Pane } from 'tweakpane';
 import { interpolate, formatHex, wcagContrast } from 'culori';
 import { logColors, randomPalette } from '../../colors';
-import { attachPointer, createCamera, createLoupe, createUI } from '../../ui';
+import { createButton, createDrift, createShell, createToggleGroup, iconColors, icons } from '../../ui';
+import type { Camera, IconPainter, Rect, SceneView } from '../../ui';
 
 /**
  * A pattern with a secret: flow-field-nalee with the light taken out of it.
@@ -14,6 +14,9 @@ import { attachPointer, createCamera, createLoupe, createUI } from '../../ui';
  * weight, so the form is there only in which way the lines run. The loupe reads
  * the same lines and gives back what was left out: the light, as line weight,
  * and the parts of the form, as colour.
+ *
+ * Toolbar: the five forms, the loupe, everything shown at once, a drifting loupe (its path loops,
+ * for recording) and new colours. What the window leaves out is in `config`.
  */
 
 const FORMS = { knot: 0, gyroid: 1, pebble: 2, rings: 3, 'twisted ring': 4 };
@@ -40,8 +43,6 @@ interface Config {
   lightHeight: number;
   magnification: number;
   loupeSize: number;
-  drift: boolean;
-  reveal: boolean;
 }
 
 const config: Config = {
@@ -72,12 +73,9 @@ const config: Config = {
   lightHeight: 0.9,
   magnification: 2,
   loupeSize: 0.25,
-  drift: false,
-  reveal: false,
 };
-const START = structuredClone(config);
 
-/** Turns that show each form well, set when the panel switches to it. */
+/** Turns that show each form well, set when the toolbar switches to it. */
 const VIEWS: Record<number, Pick<Config, 'spin' | 'tilt' | 'size'>> = {
   [FORMS.knot]: { spin: 0.35, tilt: 0.4, size: 1 },
   [FORMS.gyroid]: { spin: 0.5, tilt: 0.9, size: 1.1 },
@@ -788,6 +786,92 @@ function pickColors() {
   return { bg, ink, pale, parts };
 }
 
+const LINE = 2.5;
+
+const ring = (
+  ctx: CanvasRenderingContext2D,
+  { x, y, w }: Rect,
+  [cx, cy, rx, ry]: number[],
+  turn = 0,
+) => {
+  ctx.beginPath();
+  ctx.ellipse(x + cx * w, y + cy * w, rx * w, ry * w, turn, 0, Math.PI * 2);
+};
+
+/** One painter per form, in a box one unit wide. */
+const FORM_ICONS: Record<keyof typeof FORMS, IconPainter> = {
+  knot: (ctx, box, on) => {
+    ctx.strokeStyle = iconColors(on).fg;
+    ctx.lineWidth = LINE;
+    ctx.beginPath();
+    for (let i = 0; i <= 90; i++) {
+      const t = (i / 90) * Math.PI * 2;
+      const x = (Math.sin(t) + 2 * Math.sin(2 * t)) / 6.4;
+      const y = (Math.cos(t) - 2 * Math.cos(2 * t)) / 6.4;
+      ctx.lineTo(box.x + box.w * (0.5 + x), box.y + box.w * (0.46 - y));
+    }
+    ctx.closePath();
+    ctx.stroke();
+  },
+  gyroid: (ctx, box, on) => {
+    ctx.strokeStyle = iconColors(on).fg;
+    ctx.lineWidth = LINE;
+    ctx.save();
+    ring(ctx, box, [0.5, 0.5, 0.42, 0.42]);
+    ctx.stroke();
+    ctx.clip();
+    for (const y0 of [0.26, 0.5, 0.74]) {
+      ctx.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const y = y0 + 0.08 * Math.sin((i / 40) * Math.PI * 4);
+        ctx.lineTo(box.x + (i / 40) * box.w, box.y + y * box.w);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+  pebble: (ctx, box, on) => {
+    const { fg, bg } = iconColors(on);
+    ctx.fillStyle = fg;
+    ring(ctx, box, [0.38, 0.42, 0.28, 0.34]);
+    ctx.fill();
+    ring(ctx, box, [0.66, 0.62, 0.28, 0.24]);
+    ctx.fill();
+    ctx.fillStyle = bg;
+    ring(ctx, box, [0.36, 0.38, 0.1, 0.13]);
+    ctx.fill();
+    ring(ctx, box, [0.7, 0.63, 0.11, 0.08]);
+    ctx.fill();
+  },
+  rings: (ctx, box, on) => {
+    ctx.strokeStyle = iconColors(on).fg;
+    ctx.lineWidth = LINE;
+    for (let k = 0; k < 3; k++) {
+      ring(ctx, box, [0.5, 0.5, 0.45, 0.2], (k * Math.PI) / 3 + Math.PI / 2);
+      ctx.stroke();
+    }
+  },
+  'twisted ring': (ctx, box, on) => {
+    ctx.strokeStyle = iconColors(on).fg;
+    ctx.lineWidth = LINE;
+    ring(ctx, box, [0.5, 0.5, 0.44, 0.44]);
+    ctx.stroke();
+    ring(ctx, box, [0.5, 0.5, 0.2, 0.2]);
+    ctx.stroke();
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      const at = (r: number, b: number): [number, number] => [
+        box.x + box.w * (0.5 + r * Math.cos(b)),
+        box.y + box.w * (0.5 + r * Math.sin(b)),
+      ];
+      ctx.beginPath();
+      ctx.moveTo(...at(0.2, a));
+      ctx.lineTo(...at(0.44, a + 0.8));
+      ctx.stroke();
+    }
+  },
+};
+
 export const sketch = ({
   wrap,
   context,
@@ -798,13 +882,9 @@ export const sketch = ({
   render,
   ...props
 }: SketchProps) => {
-  const fieldRenderer = createFieldRenderer(width, height);
-
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
-      pane.dispose();
-      disposePointer();
-      disposeWheel();
+      shell.dispose();
       fieldRenderer.dispose();
       wrap.dispose();
     });
@@ -814,180 +894,155 @@ export const sketch = ({
     props.exportFrame();
   });
 
+  const tools = createToggleGroup({
+    items: [
+      { id: 'reveal', drawIcon: icons.eye },
+      { id: 'drift', drawIcon: icons.loop },
+    ],
+    exclusive: false,
+  });
+  const recolour = createButton('colours', icons.shuffle, () => {
+    config.paletteSeed = 1 + Math.floor(Math.random() * 999);
+  });
+
+  const names = Object.keys(FORMS) as (keyof typeof FORMS)[];
+  const first = names.find((name) => FORMS[name] === config.form)!;
+  const shell = createShell({
+    ctx: context,
+    canvas,
+    width,
+    height,
+    pixelRatio,
+    modes: names.map((name) => ({ id: name, icon: FORM_ICONS[name] })),
+    active: first,
+    tools: [tools, recolour],
+    loupe: {
+      radiusFactor: config.loupeSize,
+      magnification: config.magnification,
+      steps: [1, 2, 4],
+      visible: true,
+    },
+    params: [
+      { id: 'spin', label: 'Spin', min: -3.14, max: 3.14, step: 0.01, value: config.spin, knobColor: '#8a5cf5' },
+      { id: 'tilt', label: 'Tilt', min: -3.14, max: 3.14, step: 0.01, value: config.tilt, knobColor: '#8a5cf5' },
+      { id: 'ripple', label: 'Ripple', min: 0, max: 3, step: 0.01, value: config.ripple, knobColor: '#e8541e' },
+      { id: 'pitch', label: 'Line spacing', min: 5, max: 24, step: 0.5, value: config.pitch },
+      { id: 'hint', label: 'Hint', min: 0, max: 1, step: 0.01, value: config.hint },
+    ],
+    panel: { x: width - 288, y: height - 500, width: 190 },
+    onChange: () => render(),
+  });
+
+  const { w, h } = shell.inner;
+  const fieldRenderer = createFieldRenderer(w, h);
+
   let marks: Stretch[] = [];
   let laid = '';
+  let painted = '';
   let bg = '';
   let ink = '';
   let pale = '';
   let parts: string[] = [];
 
-  // The pattern never moves, so it is drawn once and only the loupe is redrawn
+  // The pattern never moves, so at the fit view it is drawn once and only the loupe is redrawn
   const page = document.createElement('canvas');
-  page.width = width * pixelRatio;
-  page.height = height * pixelRatio;
+  page.width = w * pixelRatio;
+  page.height = h * pixelRatio;
   const pageContext = page.getContext('2d', { colorSpace: 'display-p3' })!;
 
-  /** What the loupe sees within `r` of a point: the same lines, with their light and parts. */
-  function drawSecret(c: CanvasRenderingContext2D, x = width / 2, y = height / 2, r = Infinity) {
+  const whole: Rect = { x: 0, y: 0, w, h };
+  const within = (m: Stretch, area: Rect) => {
+    const slack = config.pitch * 2;
+    return (
+      m.x > area.x - slack &&
+      m.y > area.y - slack &&
+      m.x < area.x + area.w + slack &&
+      m.y < area.y + area.h + slack
+    );
+  };
+
+  /** What the loupe sees: the same lines, with their light and parts. */
+  function drawSecret(c: CanvasRenderingContext2D, area: Rect) {
     c.fillStyle = bg;
-    c.fillRect(0, 0, width, height);
+    c.fillRect(0, 0, w, h);
     c.lineCap = 'round';
-    for (const m of marks) {
-      if (Math.hypot(m.x - x, m.y - y) > r + config.pitch * 2) continue;
-      if (m.part === 1) drawStretch(c, m, pale, 0);
-    }
-    for (const m of marks) {
-      if (Math.hypot(m.x - x, m.y - y) > r + config.pitch * 2) continue;
+    const seen = marks.filter((m) => within(m, area));
+    for (const m of seen) if (m.part === 1) drawStretch(c, m, pale, 0);
+    for (const m of seen) {
       if (m.part > 1) drawStretch(c, m, parts[(m.part - 2) % parts.length], 1);
     }
   }
 
+  /** What the page shows. The backdrop has no light of its own, so a hint shows only on the form. */
+  function drawPattern(c: CanvasRenderingContext2D, area: Rect) {
+    c.fillStyle = bg;
+    c.fillRect(0, 0, w, h);
+    c.lineCap = 'round';
+    for (const m of marks) {
+      if (within(m, area)) drawStretch(c, m, ink, m.part > 1 ? config.hint : 0);
+    }
+  }
+
+  /** Bring the lines and the page up to the config, doing only what has changed. */
   function build() {
+    // raymarching and walking is the slow part, so skip it when only the look has changed
+    const { paletteSeed, hint, weight, ...rest } = config;
+    const now = JSON.stringify(rest);
+    const look = JSON.stringify([now, paletteSeed, hint, weight, revealed()]);
+    if (look === painted) return;
+    painted = look;
+
     ({ bg, ink, pale, parts } = pickColors());
     logColors([bg, ink, pale, ...parts]);
-
-    // raymarching and walking is the slow part, so skip it when only the look has changed
-    const { seed, form, lattice, pitch, ripple, turnChance, hatchDir, spin, tilt, size: scale } = config;
-    const { lightAngle, lightHeight, maxSteps } = config;
-    const now = JSON.stringify([
-      [seed, form, lattice, pitch, ripple, turnChance, hatchDir],
-      [spin, tilt, scale, lightAngle, lightHeight, maxSteps],
-    ]);
     if (now !== laid) {
       laid = now;
-      Random.setSeed(seed);
+      Random.setSeed(config.seed);
       const field = fieldRenderer.render();
-      marks = stretches(runWalkers(lattice === 'flow' ? flowLattice(field) : gridLattice(field)));
+      const nodes = config.lattice === 'flow' ? flowLattice(field) : gridLattice(field);
+      marks = stretches(runWalkers(nodes));
     }
 
     pageContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-    pageContext.lineCap = 'round';
-    if (config.reveal) {
-      drawSecret(pageContext);
-      return;
+    if (revealed()) drawSecret(pageContext, whole);
+    else drawPattern(pageContext, whole);
+  }
+  const revealed = () => tools.isActive('reveal');
+
+  /** Take what the toolbar and the window say. A new form comes with its own turn. */
+  function readControls() {
+    const form = FORMS[shell.mode as keyof typeof FORMS];
+    if (form !== config.form) {
+      config.form = form;
+      Object.assign(config, VIEWS[form]);
+      shell.params.get('spin')!.value = config.spin;
+      shell.params.get('tilt')!.value = config.tilt;
     }
-    pageContext.fillStyle = bg;
-    pageContext.fillRect(0, 0, width, height);
-    // the backdrop has no light of its own, so a hint shows only on the form
-    marks.forEach((m) => drawStretch(pageContext, m, ink, m.part > 1 ? config.hint : 0));
+    Object.assign(config, shell.params.values());
   }
 
-  const size: [number, number] = [width, height];
-  const ui = createUI();
-  const loupe = createLoupe({
-    camera: createCamera({ viewport: { x: 0, y: 0, w: width, h: height }, units: width }),
-    size,
-    radiusFactor: config.loupeSize,
-    magnification: config.magnification,
-    steps: [1, 2, 4],
-    render: (c, lens, info) => {
-      lens.apply(c);
-      const at = lens.center;
-      drawSecret(c, at.x, at.y, info.radius / info.magnification);
-    },
-  });
-  ui.add(loupe);
-  const home = { x: width * 0.52, y: height * 0.51 };
-  loupe.placeAt(home);
+  const drawScene = (ctx: CanvasRenderingContext2D, cam: Camera, view: SceneView) => {
+    ctx.save();
+    const area = shell.applyPixels(ctx, cam);
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.clip();
+    ctx.lineJoin = 'round';
+    if (!view.magnified && cam.zoom <= 1) ctx.drawImage(page, 0, 0, w, h);
+    else if (view.magnified || revealed()) drawSecret(ctx, area);
+    else drawPattern(ctx, area);
+    ctx.restore();
+  };
 
-  // refresh() fires a change event per control it moves; those are not edits
-  let refreshing = false;
-  function refreshPane() {
-    refreshing = true;
-    pane.refresh();
-    refreshing = false;
-  }
-
-  /** The loupe was used directly: show that in the panel. */
-  function onLoupe() {
-    config.magnification = loupe.magnification;
-    config.loupeSize = loupe.radius / Math.min(width, height);
-    refreshPane();
-    render();
-  }
-  const disposePointer = attachPointer(canvas, ui, () => size, { onChange: onLoupe });
-  const disposeWheel = loupe.attachWheel(canvas, () => size, onLoupe);
-
-  build();
-
-  const pane = new Pane({ title: 'A Pattern with a Secret' }) as any;
-  pane.containerElem_.style.zIndex = 1;
-  pane.addBinding(config, 'form', { options: FORMS }).on('change', () => {
-    if (refreshing) return;
-    Object.assign(config, VIEWS[config.form]);
-    refreshPane();
-  });
-  pane.addBinding(config, 'lattice', { options: { curved: 'flow', 'square grid': 'grid' } });
-  pane.addBinding(config, 'hint', { min: 0, max: 1, step: 0.01 });
-  pane.addBinding(config, 'reveal', { label: 'show all' });
-  pane.addBinding(config, 'spin', { min: -3.14, max: 3.14, step: 0.01 });
-  pane.addBinding(config, 'tilt', { min: -3.14, max: 3.14, step: 0.01 });
-  pane.addBinding(config, 'size', { min: 0.4, max: 1.6, step: 0.01 });
-  pane.addBinding(config, 'ripple', { min: 0, max: 3, step: 0.01 });
-  pane.addBinding(config, 'pitch', { label: 'line spacing', min: 5, max: 24, step: 0.5 });
-  pane.addBinding(config, 'weight', { min: 0.1, max: 0.8, step: 0.01 });
-  pane.addBinding(config, 'seed', { min: 1, max: 9999, step: 1 });
-
-  const lens = pane.addFolder({ title: 'Loupe', expanded: false });
-  lens.addBinding(config, 'drift');
-  lens.addBinding(config, 'magnification', { min: 1, max: 4, step: 0.1 });
-  lens.addBinding(config, 'loupeSize', { label: 'size', min: 0.08, max: 0.45, step: 0.01 });
-
-  pane.addBinding(config, 'paletteSeed', { label: 'colours', min: 1, max: 999, step: 1 });
-  pane.addButton({ title: 'New colours' }).on('click', () => {
-    config.paletteSeed = 1 + Math.floor(Math.random() * 999);
-    refreshPane();
-    apply();
-  });
-
-  const more = pane.addFolder({ title: 'More', expanded: false });
-  more.addBinding(config, 'lightAngle', { label: 'light around', min: -3.14, max: 3.14, step: 0.01 });
-  more.addBinding(config, 'lightHeight', { label: 'light height', min: 0.1, max: 3, step: 0.01 });
-  more.addBinding(config.hatchDir, 'x', { label: 'hatch axis x', min: -1, max: 1, step: 0.01 });
-  more.addBinding(config.hatchDir, 'y', { label: 'hatch axis y', min: -1, max: 1, step: 0.01 });
-  more.addBinding(config.hatchDir, 'z', { label: 'hatch axis z', min: -1, max: 1, step: 0.01 });
-  more.addBinding(config, 'minWeight', { label: 'thinnest', min: 0.02, max: 0.9, step: 0.01 });
-  more.addBinding(config, 'maxWeight', { label: 'thickest', min: 0.1, max: 1, step: 0.01 });
-  more.addBinding(config, 'gamma', { min: 0.3, max: 4, step: 0.05 });
-  more.addBinding(config, 'turnChance', { label: 'turn chance', min: 0, max: 0.5, step: 0.005 });
-  more.addBinding(config, 'maxSteps', { label: 'max steps', min: 2, max: 2000, step: 1 });
-  pane.addButton({ title: 'Reset' }).on('click', () => {
-    const { hatchDir, ...rest } = structuredClone(START);
-    Object.assign(config, rest);
-    Object.assign(config.hatchDir, hatchDir);
-    refreshPane();
-    apply();
-    loupe.placeAt(home);
-    render();
-  });
-
-  function apply() {
-    loupe.setMagnification(config.magnification);
-    loupe.setRadius(config.loupeSize * Math.min(width, height));
-    build();
-    render();
-  }
-  pane.on('change', (ev: { last: boolean }) => {
-    if (ev.last && !refreshing) apply();
-  });
+  const drift = createDrift(shell, tools);
 
   wrap.render = ({ playhead }: SketchProps) => {
-    context.lineJoin = 'round';
-    // taking hold of the loupe stops it drifting
-    if (config.drift && ui.dragging) {
-      config.drift = false;
-      refreshPane();
+    // a rebuild is too slow to follow a slider, so it waits for the release
+    if (!shell.ui.dragging) {
+      readControls();
+      build();
     }
-    if (config.drift) {
-      // a closed path over the page, so a recording loops
-      const t = playhead * Math.PI * 2;
-      loupe.placeAt({
-        x: width * (0.5 + 0.24 * Math.sin(t)),
-        y: height * (0.5 + 0.24 * Math.sin(2 * t + 0.6)),
-      });
-    }
-    context.drawImage(page, 0, 0, width, height);
-    if (!config.reveal) ui.draw(context);
+    drift(playhead);
+    shell.render(drawScene);
   };
 };
 

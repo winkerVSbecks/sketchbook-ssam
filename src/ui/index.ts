@@ -10,4 +10,5 @@ export * from './camera';
 export * from './gestures';
 export * from './loupe';
 export * from './shell';
+export * from './drift';
 export * from './handles';

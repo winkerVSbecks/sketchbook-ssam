@@ -48,10 +48,20 @@ export interface ShellOptions {
   >;
   /** Exclusive render modes shown as toolbar toggles. Omit for no mode buttons. */
   modes?: ShellMode[];
+  /** The mode to start in; the first one when omitted. */
+  active?: string;
   /** Parameters shown as range sliders in the panel window. */
   params?: RangeOptions[];
   /** Loupe (magnifier) — enabled by default; pass `false` to remove it. */
-  loupe?: false | { radiusFactor?: number; steps?: number[]; magnification?: number };
+  loupe?:
+    | false
+    | {
+        radiusFactor?: number;
+        steps?: number[];
+        magnification?: number;
+        /** Open in the middle of the grid from the start. */
+        visible?: boolean;
+      };
   /** Draggable world-space points, hosted below the loupe and windows. */
   handles?: Omit<HandlesOptions, 'camera'>;
   /** Extra toggle groups appended to the toolbar after the magnifier. */
@@ -88,6 +98,11 @@ export interface Shell {
   readonly grid: GridMarkersOptions;
   /** Paint one frame: background, grid, `drawScene` (outside and, if visible, inside the loupe), readout, UI. */
   render(drawScene: DrawScene): void;
+  /**
+   * For a subject laid out in pixels: move `ctx` so (0, 0) is the top-left of `inner` at the fit
+   * view, x right and y down, one unit per pixel. Returns the part of that page `cam` can see.
+   */
+  applyPixels(ctx: CanvasRenderingContext2D, cam: Camera): Rect;
   /** Dot-hatched pattern in `color`, for the magnified look. Cached per colour. */
   hatch(color: string): CanvasPattern | string;
   dispose(): void;
@@ -108,6 +123,7 @@ export function createShell({
   background = '#f6f6f5',
   grid: gridOpts = {},
   modes = [],
+  active,
   params: paramOpts = [],
   loupe: loupeOpts = {},
   handles: handleOpts,
@@ -138,6 +154,16 @@ export function createShell({
     flipY: grid.yOrigin !== 'top',
   });
   const px = 1 / camera.fitScale;
+  // The camera has not moved yet, so this is the fit view's corner.
+  const corner = camera.screenToWorld(inner);
+  const applyPixels = (c: CanvasRenderingContext2D, cam: Camera): Rect => {
+    const at = cam.worldToScreen(corner);
+    const s = cam.scale * px;
+    c.translate(at.x, at.y);
+    c.scale(s, s);
+    const { x, y, w, h } = cam.viewport;
+    return { x: (x - at.x) / s, y: (y - at.y) / s, w: w / s, h: h / s };
+  };
   const size = (): [number, number] => [width, height];
 
   // --- Controls ---------------------------------------------------------------
@@ -148,7 +174,7 @@ export function createShell({
           drawIcon: typeof m.icon === 'string' ? icons[m.icon] : m.icon,
         })),
         exclusive: true,
-        active: modes[0].id,
+        active: active ?? modes[0].id,
       })
     : null;
 
@@ -224,6 +250,7 @@ export function createShell({
       },
     });
     toolbarChildren.push(magnifier);
+    if (loupeOpts.visible) magnifier.setActive('zoom', true);
     ui.add(loupe);
   }
   toolbarChildren.push(...tools);
@@ -343,6 +370,7 @@ export function createShell({
     windows: { toolbar, panel },
     grid,
     render,
+    applyPixels,
     hatch,
     dispose: () => {
       disposePointer();
