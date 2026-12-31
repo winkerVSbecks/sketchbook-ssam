@@ -12,6 +12,7 @@ type Still = {
  */
 export const STILLS: Record<string, Still> = {
   'sketches/boids/flock-nalee': { at: 10 },
+  'sketches/boids/gradient-hunt': { at: 8 },
   'sketches/domain-polygon/infinite/infinite-list': { at: 13, seed: 3 },
   'sketches/domain-polygon/window/sketch-distort-bevel': { at: 5, seed: 7 },
   'sketches/road-network/every-route': { at: 10 },
