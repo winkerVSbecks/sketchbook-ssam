@@ -13,8 +13,8 @@ import type { Cell, Ink } from './yellow-to-violet-system';
  * and the other through red, and both arrive at the same violet. No colour is ever blended:
  * there are three paints, and only the count of lines changes. The rule is in the system file.
  *
- * `?seed=` picks the path, `?motion=` still, draw or turn. `?colours=cusp hanger` swaps the paints
- * for cusphanger ones, hues spaced as in the painting, with `?hue=` and `?ground=`.
+ * `?seed=` picks the path, `?motion=` still, draw or turn. `?colours=` is `cusp hanger`, hues
+ * spaced as in the painting, with `?hue=` and `?ground=`; or `painting`, Morellet's own paints.
  */
 
 // Sampled from a photo of the painting.
@@ -43,7 +43,11 @@ const CONTRAST: Record<Ground, { targets: Record<Tier, number>; tier: Record<Ink
   },
 };
 
-const cuspPaints = (hue: number, ground: Ground, saturation: number): Paints => {
+/** `light` and `dark` are cusphanger's tinted grounds; `white` is the light paints on plain white. */
+type Backdrop = 'white' | Ground;
+
+const cuspPaints = (hue: number, backdrop: Backdrop, saturation: number): Paints => {
+  const ground = backdrop === 'dark' ? 'dark' : 'light';
   Random.setSeed(1); // the ground's lightness is drawn at random; keep it put
   const { targets, tier } = CONTRAST[ground];
   const { bg, tiers, hues, ring } = cuspPalette({
@@ -57,7 +61,12 @@ const cuspPaints = (hue: number, ground: Ground, saturation: number): Paints => 
     targets,
   });
   const paint = (ink: Ink) => tiers[tier[ink]][hues.indexOf(ring[PLACE[ink]])].css;
-  return { yellow: paint('yellow'), blue: paint('blue'), red: paint('red'), ground: bg.css };
+  return {
+    yellow: paint('yellow'),
+    blue: paint('blue'),
+    red: paint('red'),
+    ground: backdrop === 'white' ? '#ffffff' : bg.css,
+  };
 };
 
 // As in the painting, the band, the space between bands and the margin are all one width.
@@ -71,9 +80,9 @@ const config = {
   seed: Number(query.get('seed') ?? 1),
   lines: 16,
   motion: (query.get('motion') ?? 'still') as Motion,
-  colours: query.get('colours') ?? 'painting',
+  colours: query.get('colours') ?? 'cusp hanger',
   hue: Number(query.get('hue') ?? 62), // 107 is the painting's yellow
-  ground: (query.get('ground') ?? 'light') as Ground,
+  ground: (query.get('ground') ?? 'white') as Backdrop,
   saturation: Number(query.get('saturation') ?? 0.6),
 };
 
@@ -111,10 +120,12 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
   mix();
   const colours = pane.addFolder({ title: 'Colours' });
   colours.addBinding(config, 'colours', {
-    options: { painting: 'painting', 'cusp hanger': 'cusp hanger' },
+    options: { 'cusp hanger': 'cusp hanger', painting: 'painting' },
   });
   colours.addBinding(config, 'hue', { min: 0, max: 359, step: 1 });
-  colours.addBinding(config, 'ground', { options: { light: 'light', dark: 'dark' } });
+  colours.addBinding(config, 'ground', {
+    options: { white: 'white', light: 'light', dark: 'dark' },
+  });
   colours.addBinding(config, 'saturation', { min: 0, max: 1, step: 0.05 });
   colours.on('change', mix);
 
