@@ -14,7 +14,7 @@ import type { Cell, Ink } from './yellow-to-violet-system';
  * there are three paints, and only the count of lines changes. The rule is in the system file.
  *
  * `?seed=` picks the path, `?motion=` still, draw or turn. `?colours=` is `cusp hanger`, hues
- * spaced as in the painting, with `?hue=` and `?ground=`; or `painting`, Morellet's own paints.
+ * spaced as in the painting, with `?hue=` and `?ground=`; or `original`, Morellet's own paints.
  */
 
 // Sampled from a photo of the painting.
@@ -43,7 +43,7 @@ const CONTRAST: Record<Ground, { targets: Record<Tier, number>; tier: Record<Ink
   },
 };
 
-/** `light` and `dark` are cusphanger's tinted grounds; `white` is the light paints on plain white. */
+/** `light` and `dark` are cusphanger's tinted grounds; `white` is the light paints on white. */
 type Backdrop = 'white' | Ground;
 
 const cuspPaints = (hue: number, backdrop: Backdrop, saturation: number): Paints => {
@@ -67,6 +67,12 @@ const cuspPaints = (hue: number, backdrop: Backdrop, saturation: number): Paints
     red: paint('red'),
     ground: backdrop === 'white' ? '#ffffff' : bg.css,
   };
+};
+
+/** Morellet's paints. Their `light` ground is the painting's own. */
+const originalPaints = (backdrop: Backdrop): Paints => {
+  if (backdrop === 'white') return { ...PAINTING, ground: '#ffffff' };
+  return backdrop === 'dark' ? { ...PAINTING, ground: cuspPaints(107, 'dark', 0.6).ground } : PAINTING;
 };
 
 // As in the painting, the band, the space between bands and the margin are all one width.
@@ -103,31 +109,33 @@ export const sketch = ({ wrap, context, width, height, ...props }: SketchProps) 
     props.exportFrame();
   });
 
+  let paints = PAINTING;
+  const mix = () => {
+    const original = config.colours === 'original';
+    paints = original
+      ? originalPaints(config.ground)
+      : cuspPaints(config.hue, config.ground, config.saturation);
+    // The dials that only steer cusphanger.
+    dials.forEach((dial) => (dial.disabled = original));
+  };
+  pane.addBinding(config, 'colours', {
+    options: { original: 'original', 'cusp hanger': 'cusp hanger' },
+  });
+  pane.addBinding(config, 'ground', { options: { white: 'white', light: 'light', dark: 'dark' } });
+  const dials = [
+    pane.addBinding(config, 'hue', { min: 0, max: 359, step: 1 }),
+    pane.addBinding(config, 'saturation', { min: 0, max: 1, step: 0.05 }),
+  ];
+  mix();
+  pane.on('change', mix);
+  pane.addBlade({ view: 'separator' });
+
   let loop = closedLoop(config.seed);
   pane
     .addBinding(config, 'seed', { min: 1, max: 999, step: 1 })
     .on('change', () => (loop = closedLoop(config.seed)));
   pane.addBinding(config, 'lines', { options: { 4: 4, 8: 8, 16: 16 } });
   pane.addBinding(config, 'motion', { options: { still: 'still', draw: 'draw', turn: 'turn' } });
-
-  let paints = PAINTING;
-  const mix = () => {
-    paints =
-      config.colours === 'painting'
-        ? PAINTING
-        : cuspPaints(config.hue, config.ground, config.saturation);
-  };
-  mix();
-  const colours = pane.addFolder({ title: 'Colours' });
-  colours.addBinding(config, 'colours', {
-    options: { 'cusp hanger': 'cusp hanger', painting: 'painting' },
-  });
-  colours.addBinding(config, 'hue', { min: 0, max: 359, step: 1 });
-  colours.addBinding(config, 'ground', {
-    options: { white: 'white', light: 'light', dark: 'dark' },
-  });
-  colours.addBinding(config, 'saturation', { min: 0, max: 1, step: 0.05 });
-  colours.on('change', mix);
 
   const cell = (i: number) => loop[((i % CELLS) + CELLS) % CELLS];
   const centre = ([x, y]: Cell): Cell => [BAND + BAND / 2 + x * PITCH, BAND + BAND / 2 + y * PITCH];
