@@ -1,7 +1,10 @@
 /** Numbers in the uniform block, and the sizes both sides have to agree on. */
-export const UNIFORM_FLOATS = 34 * 4;
-/** The scan below sums 256 blocks of 256 cells, so the grid can have up to 40 cells a side. */
-export const CELLS = 65536;
+export const UNIFORM_FLOATS = 35 * 4;
+/**
+ * Two grids of up to 40 cells a side. The scan below sums them in 512 blocks of 256 cells. The second
+ * grid is for birds of the last loop that are still about: see `clockOf`.
+ */
+export const CELLS = 131072;
 export const MAX_HUNTERS = 16;
 /** Points in each hunter's tail. */
 export const HUNTER_TAIL = 128;
@@ -22,8 +25,19 @@ struct U {
   light: vec4f,
   bg: vec4f, head: vec4f, hunterHead: vec4f, dot: vec4f, dark: vec4f,
   ramp: array<vec4f, 16>,
+  /** Steps in a loop, and how many of them the birds of one loop take to give way to the next. */
+  period: u32, seam: u32, seed: u32, closed: u32,
 };
-struct Boid { pos: vec3f, life: f32, vel: vec3f, panic: f32 };
+struct Boid {
+  pos: vec3f,
+  /** Its share of the longest tail. */
+  reach: f32,
+  vel: vec3f, panic: f32,
+  /** Steps since it was born, -1 before that, and steps it has left. */
+  age: f32, rest: f32,
+  caught: f32, id: f32,
+};
+const SWALLOW = 14.0;
 const CELLS = ${CELLS}u;
 const HT = ${HUNTER_TAIL}u;
 const HS = ${HUNTER_STRIDE}u;
@@ -38,7 +52,7 @@ ${uniforms}
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read_write> boids: array<Boid>;
 @group(0) @binding(2) var<storage, read_write> sorted: array<Boid>;
-// The last few slots count what each hunter has caught in this step.
+// The last few slots count what each hunter has caught since it last looked.
 @group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> starts: array<u32>;
 @group(0) @binding(5) var<storage, read_write> sums: array<u32>;
@@ -56,7 +70,8 @@ fn indexOf(c: vec3i) -> u32 {
 fn crowd(c: vec3i) -> f32 {
   if (any(c < vec3i(0)) || any(c >= vec3i(i32(u.grid)))) { return 0.0; }
   let i = indexOf(c);
-  return f32(starts[i + 1u] - starts[i]);
+  let j = i + CELLS / 2u;
+  return f32(starts[i + 1u] - starts[i] + starts[j + 1u] - starts[j]);
 }
 fn crowdAt(p: vec3f) -> f32 {
   let q = p / u.cell + f32(u.grid / 2u) - 0.5;
@@ -70,6 +85,20 @@ fn crowdAt(p: vec3f) -> f32 {
   }
   return sum;
 }
+/** When in the loop a bird of the last loop makes way for one of this loop. */
+fn turnOf(id: u32) -> u32 { return u32(hash(id * 17u + 3u) * f32(u.seam)); }
+/**
+ * The step a bird is living in. A loop closes because each one starts from nothing: over the seam the
+ * last loop's birds die one by one, on a clock that runs on past the end, and new ones are born in
+ * their place. The two do not see each other, so every loop's birds live exactly the same lives.
+ */
+fn clockOf(id: u32) -> u32 {
+  let l = u.step % u.period;
+  return select(l, l + u.period, l < turnOf(id));
+}
+/** Not born yet, or a body of the last loop whose place is taken in this very step. */
+fn absent(id: u32) -> bool { return boids[id].age < 0.0 || clockOf(id) == turnOf(id); }
+fn gridOf(id: u32) -> u32 { return select(0u, CELLS / 2u, clockOf(id) >= u.period); }
 fn hash(n: u32) -> f32 {
   var x = n * 747796405u + 2891336453u;
   x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
@@ -86,8 +115,8 @@ fn unit(v: vec3f) -> vec3f {
 
 @compute @workgroup_size(256)
 fn count(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= u.prey) { return; }
-  atomicAdd(&counts[indexOf(cellAt(boids[id.x].pos))], 1u);
+  if (id.x >= u.prey || absent(id.x)) { return; }
+  atomicAdd(&counts[gridOf(id.x) + indexOf(cellAt(boids[id.x].pos))], 1u);
 }
 
 // Runs over a block at a time, in one thread each: 256 additions are nothing.
@@ -104,7 +133,7 @@ fn sumBlocks(@builtin(workgroup_id) id: vec3u) {
 @compute @workgroup_size(1)
 fn sumSums() {
   var sum = 0u;
-  for (var i = 0u; i < 256u; i++) {
+  for (var i = 0u; i < CELLS / 256u; i++) {
     let n = sums[i];
     sums[i] = sum;
     sum += n;
@@ -117,9 +146,30 @@ fn addSums(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) w: v
 @compute @workgroup_size(256)
 fn sortBoids(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= u.prey) { return; }
+  if (absent(id.x)) { return; }
   let b = boids[id.x];
-  let c = indexOf(cellAt(b.pos));
+  let c = gridOf(id.x) + indexOf(cellAt(b.pos));
   sorted[starts[c] + atomicSub(&counts[c], 1u) - 1u] = b;
+}
+
+/**
+ * Birds land in a cell in whatever order the GPU gets to them, and sums in another order round off
+ * another way. That is enough for two loops to drift apart, so a loop puts each cell in order.
+ */
+@compute @workgroup_size(256)
+fn tidy(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x + 1u >= CELLS) { return; }
+  let start = starts[id.x];
+  let end = starts[id.x + 1u];
+  for (var i = start + 1u; i < end; i++) {
+    let b = sorted[i];
+    var j = i;
+    while (j > start && sorted[j - 1u].id > b.id) {
+      sorted[j] = sorted[j - 1u];
+      j--;
+    }
+    sorted[j] = b;
+  }
 }
 
 /** Reynolds' rule: steer from where you are going to where you want to go, but only so hard. */
@@ -129,20 +179,76 @@ fn steer(want: vec3f, vel: vec3f, speed: f32, force: f32) -> vec3f {
   return capped(w * speed - vel, force);
 }
 
-/** A slow wind with no sources or sinks, so flocks curl instead of settling into one stream. */
+/**
+ * A slow wind: round an axis that itself turns, with eddies on it. It has to blow every way at once,
+ * or the whole flock ends up on one side.
+ */
 fn wind(p: vec3f, t: f32) -> vec3f {
-  let q = p * 2.3;
-  return vec3f(
+  let w = f32(u.seed) * 2.4 + t * 0.8;
+  let axis = vec3f(cos(w) * 0.8, 0.7, sin(w) * 0.8);
+  let q = p * 5.0;
+  return cross(axis, p) * 2.6 + vec3f(
     sin(q.y + t) + cos(q.z * 1.3 - t * 0.7),
     sin(q.z + t * 0.9) + cos(q.x * 1.3 + t * 0.6),
     sin(q.x - t * 0.8) + cos(q.y * 1.3 + t),
-  );
+  ) * 0.6;
+}
+
+/**
+ * Most birds are born beside one that is already flying, so the flocks keep their shape however often
+ * they are replaced. The rest are born anywhere. Neither
+ * is born in front of a hunter if it can be helped.
+ */
+fn born(id: u32, clock: u32) -> Boid {
+  var b: Boid;
+  var best = -1.0;
+  let s = u.seed * 7919u + id * 97u + clock * 131071u;
+  let half = gridOf(id);
+  let first = starts[half];
+  let flying = starts[half + CELLS / 2u - 1u] - first;
+  let alone = flying < 24u || hash(s + 40u) < 0.3;
+  for (var k = 0u; k < 6u; k++) {
+    let z = hash(s + k * 5u) * 2.0 - 1.0;
+    let a = hash(s + k * 5u + 1u) * 6.28318;
+    let r = pow(hash(s + k * 5u + 2u), 1.0 / 3.0);
+    var p = vec3f(sqrt(1.0 - z * z) * vec2f(cos(a), sin(a)), z) * r;
+    var v = p.yzx * u.cruise;
+    if (alone) { p *= u.wall * 0.8; } else {
+      let beside = sorted[first + min(u32(hash(s + k * 5u + 3u) * f32(flying)), flying - 1u)];
+      p = beside.pos + p * u.cell;
+      v = beside.vel;
+    }
+    var clear = u.sight * 0.5;
+    for (var h = 0u; h < u.hunters; h++) { clear = min(clear, distance(p, hunters[h * HS].xyz)); }
+    if (clear > best) { best = clear; b.pos = p; b.vel = v; }
+  }
+  b.reach = mix(0.4, 1.0, hash(s + 44u));
+  b.rest = floor(mix(210.0, 540.0, hash(s + 45u)));
+  b.id = f32(id);
+  if (u.closed == 1u) {
+    // It must be gone by its turn, and none is born just to die.
+    let left = f32(u.period + turnOf(id) - clock) - 1.0;
+    if (left - b.rest < 120.0) { b.rest = left; }
+  }
+  return b;
 }
 
 @compute @workgroup_size(64)
 fn fly(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= u.prey) { return; }
   var b = boids[id.x];
+  // Nothing has flown yet in the first loop: the birds arrive one by one.
+  if (u.step < u.period && u.step < turnOf(id.x)) { return; }
+  let clock = clockOf(id.x);
+  if (b.rest <= 0.0 || clock == turnOf(id.x)) {
+    b = born(id.x, clock);
+    boids[id.x] = b;
+    for (var k = 0u; k < u.tail; k++) { tails[id.x * u.tail + k] = vec4f(b.pos, 1.0); }
+    return;
+  }
+  b.age += 1.0;
+  b.rest -= 1.0;
+  let grid = gridOf(id.x);
   let home = cellAt(b.pos);
   let personal = u.cell * 0.66;
 
@@ -154,11 +260,11 @@ fn fly(@builtin(global_invocation_id) id: vec3u) {
   for (var k = 0; k < 27; k++) {
     let c = home + vec3i(k % 3, (k / 3) % 3, k / 9) - 1;
     if (any(c < vec3i(0)) || any(c >= vec3i(i32(u.grid)))) { continue; }
-    let start = starts[indexOf(c)];
-    let n = starts[indexOf(c) + 1u] - start;
+    let start = starts[grid + indexOf(c)];
+    let n = starts[grid + indexOf(c) + 1u] - start;
     // In a crowd a bird looks at a few of each cell, others every step.
     let look = min(n, 12u);
-    let first = u32(hash(id.x * 31u + u.step * 7u + u32(k)) * f32(n));
+    let first = u32(hash(id.x * 31u + clock * 7u + u32(k)) * f32(n));
     for (var m = 0u; m < look; m++) {
       let o = sorted[start + (first + m) % n];
       let to = b.pos - o.pos;
@@ -173,10 +279,10 @@ fn fly(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // Some birds are bolder than others and let a hunter come close. They are the ones it catches.
-  let sight = u.sight * mix(0.25, 1.0, sqrt(hash(id.x)));
+  let sight = u.sight * mix(0.05, 1.0, sqrt(hash(id.x)));
   var fright = 0.0;
   var flee = vec3f(0);
-  var eaten = false;
+  var mouth = vec4f(0);
   for (var h = 0u; h < u.hunters; h++) {
     let at = hunters[h * HS];
     let going = unit(hunters[h * HS + 1u].xyz);
@@ -184,8 +290,12 @@ fn fly(@builtin(global_invocation_id) id: vec3u) {
     let to = b.pos - at.xyz - going * u.hunterSize * 0.9;
     let d = length(to);
     if (d < u.hunterSize * u.bite) {
-      eaten = true;
-      atomicAdd(&counts[CELLS + h], 1u);
+      mouth = vec4f(at.xyz + going * u.hunterSize * 0.6 + hunters[h * HS + 1u].xyz, 1.0);
+      if (b.caught == 0.0) {
+        b.caught = 1.0;
+        b.rest = min(b.rest, SWALLOW);
+        atomicAdd(&counts[CELLS + h], 1u);
+      }
     }
     if (d < sight) {
       let near = 1.0 - d / sight;
@@ -205,7 +315,7 @@ fn fly(@builtin(global_invocation_id) id: vec3u) {
     push += steer(along, b.vel, speed, u.turning) * u.alignment;
     push += steer(middle / seen - b.pos, b.vel, speed, u.turning) * u.cohesion;
   }
-  push += steer(wind(b.pos, u.time * 0.12), b.vel, speed, u.turning) * u.flow;
+  push += steer(wind(b.pos, f32(clock) * 0.002), b.vel, speed, u.turning) * u.flow;
   push += steer(flee, b.vel, speed, u.turning * 2.0) * u.fear * fright;
   let out = length(b.pos) / u.wall;
   push += steer(-b.pos, b.vel, speed, u.turning) * smoothstep(0.75, 1.1, out) * 3.0;
@@ -215,21 +325,8 @@ fn fly(@builtin(global_invocation_id) id: vec3u) {
   b.vel *= max(l, speed * 0.5) / max(l, 1e-9);
   b.pos += b.vel;
 
-  if (eaten) {
-    // It comes back at the edge, where no hunter is.
-    var best = -1.0;
-    for (var k = 0u; k < 6u; k++) {
-      let s = id.x * 97u + u.step * 13u + k * 5u;
-      let z = hash(s) * 2.0 - 1.0;
-      let a = hash(s + 1u) * 6.28318;
-      let p = vec3f(sqrt(1.0 - z * z) * vec2f(cos(a), sin(a)), z) * u.wall * 1.05;
-      var clear = 9.0;
-      for (var h = 0u; h < u.hunters; h++) { clear = min(clear, distance(p, hunters[h * HS].xyz)); }
-      if (clear > best) { best = clear; b.pos = p; }
-    }
-    b.vel = -unit(b.pos) * u.cruise;
-    b.panic = 0.0;
-  }
+  // A caught bird goes down with the hunter instead.
+  if (b.caught == 1.0 && mouth.w == 1.0) { b.pos = mix(b.pos - b.vel, mouth.xyz, 0.2); }
 
   // How much of the flock stands between this bird and the light.
   var above = 0.0;
@@ -237,19 +334,45 @@ fn fly(@builtin(global_invocation_id) id: vec3u) {
   let lit = exp(-above * u.shadow * 4000.0 / f32(u.prey));
 
   boids[id.x] = b;
-  if (eaten) {
-    for (var k = 0u; k < u.tail; k++) { tails[id.x * u.tail + k] = vec4f(b.pos, lit); }
-  } else if (u.step % u.stride == 0u) {
+  if (u.step % u.stride == 0u) {
     tails[id.x * u.tail + (u.step / u.stride) % u.tail] = vec4f(b.pos, lit);
   }
+}
+
+/** In a loop a hunter keeps to a bent, tilted circle that ends where it began. */
+fn patrol(h: u32, l: u32) -> vec3f {
+  let s = u.seed * 613u + h * 31u;
+  let a = unit(vec3f(hash(s), hash(s + 1u), hash(s + 2u)) - 0.5);
+  let b = unit(cross(a, vec3f(hash(s + 3u), hash(s + 4u), hash(s + 5u)) - 0.5));
+  let c = cross(a, b);
+  let t = (f32(l % u.period) / f32(u.period) + hash(s + 6u)) * 6.283185;
+  let off = (vec3f(hash(s + 7u), hash(s + 8u), hash(s + 9u)) - 0.5) * 0.7;
+  return off + (a * cos(t) + b * sin(t)) * mix(0.35, 0.55, hash(s + 10u))
+    + c * 0.2 * sin(2.0 * t) + a * 0.1 * cos(3.0 * t);
 }
 
 @compute @workgroup_size(1)
 fn stalk(@builtin(global_invocation_id) id: vec3u) {
   let o = id.x * HS;
+  if (u.closed == 1u) {
+    let l = u.step % u.period;
+    let fed = hunters[o].w * 0.994 + f32(atomicExchange(&counts[CELLS + id.x], 0u));
+    let p = patrol(id.x, l);
+    hunters[o] = vec4f(p, fed);
+    hunters[o + 1u] = vec4f(patrol(id.x, l + 1u) - p, 1.0 - exp(-fed * 0.02));
+    if (u.step == 0u) {
+      for (var k = 0u; k < HT; k++) {
+        hunters[o + 2u + (HT - k) % HT] = vec4f(patrol(id.x, u.period - k * u.hunterStride), 1.0);
+      }
+    }
+    if (u.step % u.hunterStride == 0u) {
+      hunters[o + 2u + (u.step / u.hunterStride) % HT] = vec4f(p, 1.0);
+    }
+    return;
+  }
   var at = hunters[o];
   var vel = hunters[o + 1u].xyz;
-  let fed = at.w * 0.994 + f32(atomicLoad(&counts[CELLS + id.x]));
+  let fed = at.w * 0.994 + f32(atomicExchange(&counts[CELLS + id.x], 0u));
   let full = 1.0 - exp(-fed * 0.02);
   let going = unit(vel);
 
@@ -355,15 +478,25 @@ fn behind(i: u32, j: u32) -> vec4f {
   let j = n % u.tail;
   let since = f32(u.step % u.stride);
   // Every tail covers a stretch of time, so a long tail is a fast bird.
-  let span = f32((u.tail - 1u) * u.stride) * boids[i].life;
+  let span = f32((u.tail - 1u) * u.stride) * boids[i].reach * tailOf(boids[i]);
+  if (boids[i].age < 0.0 || span <= 0.0) { return NOTHING; }
   let ta = select(since + f32(j - 1u) * f32(u.stride), 0.0, j == 0u) / span;
   var tb = (since + f32(j) * f32(u.stride)) / span;
   if (ta >= 1.0) { return NOTHING; }
   let a = behind(i, j);
   var b = behind(i, j + 1u);
   if (tb > 1.0) { b = mix(a, b, (1.0 - ta) / (tb - ta)); tb = 1.0; }
-  let r = u.size * u.thick;
+  let r = u.size * u.thick * headOf(boids[i]);
   return capsule(vi, vec4f(a.xyz, r * thin(ta)), vec4f(b.xyz, r * thin(tb)), vec4f(ta, tb, a.w, 0));
+}
+/** The head swells as it is born and is the last to go; a caught bird goes all at once. */
+fn headOf(b: Boid) -> f32 {
+  let last = select(smoothstep(0.0, 24.0, b.rest), b.rest / SWALLOW, b.caught == 1.0);
+  return max(smoothstep(-1.0, 45.0, b.age) * last, 0.0);
+}
+/** As in the first sketch, an old bird draws in its tail before its head fades. */
+fn tailOf(b: Boid) -> f32 {
+  return select(smoothstep(10.0, 90.0, b.rest), b.rest / SWALLOW, b.caught == 1.0);
 }
 fn thin(t: f32) -> f32 { return sqrt(max(1.0 - t * t, 0.0)); }
 
@@ -456,7 +589,9 @@ fn headQuad(vi: u32, base: vec4f, dir: vec4f, color: vec3f) -> Head {
 }
 @vertex fn preyHead(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> Head {
   let b = boids[i];
-  return headQuad(vi, vec4f(b.pos, u.size), vec4f(normalize(b.vel), behind(i, 0u).w), u.head.rgb);
+  let size = u.size * headOf(b);
+  if (b.age < 0.0 || size <= 0.0) { return Head(vec4f(2, 2, 2, 1), vec3f(0), vec4f(0), vec4f(0), vec3f(0)); }
+  return headQuad(vi, vec4f(b.pos, size), vec4f(normalize(b.vel), behind(i, 0u).w), u.head.rgb);
 }
 @vertex fn hunterHead(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> Head {
   let v = hunters[i * HS + 1u];

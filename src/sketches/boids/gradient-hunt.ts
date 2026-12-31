@@ -24,6 +24,10 @@ import {
  * wraps round them, fear passes from bird to bird, and whatever a hunter reaches is gone. Every
  * tail covers the same stretch of time, so how long it is says how fast its bird is going.
  *
+ * Birds are born small, grow, and in the end draw in their tails and shrink away, as they did in the
+ * first sketch. There they did it together. Here each has its own years, which is also what lets the
+ * loop close.
+ *
  * Both the flock and the picture are worked out on the GPU.
  */
 
@@ -33,11 +37,17 @@ type Ground = (typeof GROUNDS)[number];
 const PALETTES: Record<Ground, number> = { paper: 35, night: 12 };
 
 const config = {
-  seed: 2,
+  seed: 5,
   paletteSeed: PALETTES.night,
   ground: 'night' as Ground,
   prey: 65536,
   hunters: 6,
+  /** Closed: the same 14 seconds over and over, with no seam, on hunters that keep to a round. Open:
+   * the hunters go after the flock, and it never repeats. */
+  loop: true,
+  /** Fly one whole loop before showing anything, so that a recording starts in the middle of things
+   * and joins up. Otherwise it opens on an empty space that fills. */
+  warm: false,
 
   separation: 2,
   alignment: 1,
@@ -70,8 +80,8 @@ const config = {
   lens: 2.6,
   tilt: 14,
   turn: 0,
-  /** One turn round the flock in a loop. */
-  orbit: true,
+  /** Degrees the view swings to either side in a loop. */
+  sway: 24,
 };
 
 // Any setting can also come from the address, such as ?prey=131072&ground=night.
@@ -85,11 +95,14 @@ for (const [key, value] of asked) {
 if (!asked.has('paletteSeed')) config.paletteSeed = PALETTES[config.ground] ?? PALETTES.night;
 
 const STEPS_PER_SECOND = 60;
-const DURATION = 40_000;
+const DURATION = 14_000;
+const LOOP = (DURATION / 1000) * STEPS_PER_SECOND;
+/** Steps over which the birds of one loop give way to those of the next. */
+const SEAM = 360;
 /** Points in each bird's tail, and steps between them. */
 const TAIL = 14;
 const STRIDE = 3;
-const HUNTER_STEPS = 4;
+const HUNTER_STEPS = 2;
 const GRID = 40;
 /** How far a bird sees. The original's 60 pixels, drawn in for a flock this size. */
 const CELL = 0.065;
@@ -118,14 +131,9 @@ function createColors(seed: number, ground: Ground) {
 
 function createFlock({ prey, hunters, seed }: typeof config) {
   const rng = Random.createRandom(seed);
-  const boids = new Float32Array(prey * 8);
-  const tails = new Float32Array(prey * TAIL * 4);
-  for (let i = 0; i < prey; i++) {
-    const p = rng.insideSphere(WALL);
-    const v = rng.onSphere(config.cruise / 1000);
-    boids.set([...p, rng.range(0.4, 1), ...v, 0], i * 8);
-    for (let k = 0; k < TAIL; k++) tails.set([...p, 1], (i * TAIL + k) * 4);
-  }
+  // Nobody is born yet.
+  const boids = new Float32Array(prey * 12);
+  for (let i = 0; i < prey; i++) boids[i * 12 + 8] = -1;
   const packs = new Float32Array(MAX_HUNTERS * HUNTER_STRIDE * 4);
   for (let h = 0; h < MAX_HUNTERS; h++) {
     // Spread evenly over a sphere, so none starts on top of another.
@@ -138,7 +146,7 @@ function createFlock({ prey, hunters, seed }: typeof config) {
     packs.set([...p, 0, ...v, 0], o);
     for (let k = 0; k < HUNTER_TAIL; k++) packs.set([...p, 1], o + (2 + k) * 4);
   }
-  return { boids, tails, packs };
+  return { boids, packs };
 }
 
 function createPanel(restart: () => void, repaint: () => void) {
@@ -156,6 +164,7 @@ function createPanel(restart: () => void, repaint: () => void) {
     .addBinding(config, 'prey', { options: Object.fromEntries(counts.map((n) => [n, n])) })
     .on('change', restart);
   pane.addBinding(config, 'hunters', { min: 0, max: MAX_HUNTERS, step: 1 }).on('change', restart);
+  pane.addBinding(config, 'loop').on('change', restart);
   pane.addBinding(config, 'seed', { min: 1, max: 99, step: 1 }).on('change', restart);
   pane.addBinding(config, 'paletteSeed', { min: 1, max: 200, step: 1 }).on('change', repaint);
 
@@ -189,7 +198,7 @@ function createPanel(restart: () => void, repaint: () => void) {
   camera.addBinding(config, 'lens', { min: 0.8, max: 6, step: 0.05 });
   camera.addBinding(config, 'tilt', { min: -85, max: 85, step: 1 });
   camera.addBinding(config, 'turn', { min: 0, max: 360, step: 1 });
-  camera.addBinding(config, 'orbit');
+  camera.addBinding(config, 'sway', { min: 0, max: 180, step: 1 });
   return pane;
 }
 
@@ -243,6 +252,7 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     sumSums: compute('sumSums'),
     addSums: compute('addSums'),
     sort: compute('sortBoids'),
+    tidy: compute('tidy'),
     fly: compute('fly'),
     stalk: compute('stalk'),
   };
@@ -269,19 +279,19 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
 
   const uniforms = device.createBuffer({ size: UNIFORM_FLOATS * 4, usage: UNIFORM | COPY_DST });
   const build = () => {
-    const { prey, hunters } = config;
+    const { prey, hunters, loop } = config;
     const start = createFlock(config);
     const buffer = (size: number, data?: Float32Array) => {
       const made = device.createBuffer({ size, usage: STORAGE | COPY_DST });
       if (data) device.queue.writeBuffer(made, 0, data);
       return made;
     };
-    const boids = buffer(prey * 32, start.boids);
-    const sorted = buffer(prey * 32);
+    const boids = buffer(prey * 48, start.boids);
+    const sorted = buffer(prey * 48);
     const counts = buffer((CELLS + MAX_HUNTERS) * 4);
     const starts = buffer(CELLS * 4);
-    const sums = buffer(256 * 4);
-    const tails = buffer(start.tails.byteLength, start.tails);
+    const sums = buffer((CELLS / 256) * 4);
+    const tails = buffer(prey * TAIL * 16);
     const packs = buffer(start.packs.byteLength, start.packs);
     const bind = (layout: GPUBindGroupLayout, use: GPUBuffer[]) =>
       device.createBindGroup({
@@ -292,8 +302,10 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     return {
       prey,
       hunters,
+      loop,
       counts,
-      steps: 0,
+      /** The step it is at, or -1 before the first. */
+      steps: -1,
       stepBind: bind(stepLayout, [uniforms, ...all]),
       drawBind: bind(drawLayout, [uniforms, boids, tails, packs]),
       destroy: () => all.forEach((b) => b.destroy()),
@@ -319,9 +331,9 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     return targets!;
   };
 
-  const send = (playhead: number) => {
+  const send = () => {
     const tilt = (config.tilt * Math.PI) / 180;
-    const turn = (config.turn * Math.PI) / 180 + (config.orbit ? playhead * Math.PI * 2 : 0);
+    const turn = (config.turn * Math.PI) / 180 + config.sway * (Math.PI / 180) * Math.sin((flock.steps / LOOP) * Math.PI * 2);
     const fwd = [-Math.cos(tilt) * Math.sin(turn), -Math.sin(tilt), -Math.cos(tilt) * Math.cos(turn)];
     const right = [Math.cos(turn), 0, -Math.sin(turn)];
     const up = [
@@ -352,14 +364,15 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     const dark = c.ground === 'night' ? [0.12, 0.13, 0.2, 1] : [0.3, 0.27, 0.4, 1];
     f32.set([colors.bg, colors.head, colors.hunter, colors.dot].flatMap(rgba), 52);
     f32.set([...dark, ...colors.ramp.flatMap(rgba)], 68);
+    u32.set([flock.loop ? LOOP : 0xffffffff, SEAM, c.seed, flock.loop ? 1 : 0], 136);
     device.queue.writeBuffer(uniforms, 0, data);
   };
 
-  const step = (playhead: number) => {
+  const step = () => {
     flock.steps++;
-    send(playhead);
+    send();
     const encoder = device.createCommandEncoder();
-    encoder.clearBuffer(flock.counts);
+    encoder.clearBuffer(flock.counts, 0, CELLS * 4);
     const pass = encoder.beginComputePass();
     pass.setBindGroup(0, flock.stepBind);
     const run = (pipe: GPUComputePipeline, groups: number) => {
@@ -367,19 +380,20 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
       if (groups) pass.dispatchWorkgroups(groups);
     };
     run(passes.count, Math.ceil(flock.prey / 256));
-    run(passes.sumBlocks, 256);
+    run(passes.sumBlocks, CELLS / 256);
     run(passes.sumSums, 1);
-    run(passes.addSums, 256);
+    run(passes.addSums, CELLS / 256);
     run(passes.sort, Math.ceil(flock.prey / 256));
-    run(passes.fly, Math.ceil(flock.prey / 64));
+    if (flock.loop) run(passes.tidy, CELLS / 256);
     run(passes.stalk, flock.hunters);
+    run(passes.fly, Math.ceil(flock.prey / 64));
     pass.end();
     // The uniforms are read when a submit runs, so each step is its own.
     device.queue.submit([encoder.finish()]);
   };
 
-  const draw = (playhead: number) => {
-    send(playhead);
+  const draw = () => {
+    send();
     const { color, depth } = targetsFor(canvas.width, canvas.height);
     const [r, g, b] = rgba(colors.bg);
     const encoder = device.createCommandEncoder();
@@ -414,7 +428,13 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     device.queue.submit([encoder.finish()]);
   };
 
-  let now = 0;
+  const warm = async () => {
+    while (flock.steps < LOOP) {
+      step();
+      if (flock.steps % 30 === 0) await device.queue.onSubmittedWorkDone();
+    }
+  };
+  if (config.warm) await warm();
   const restart = () => {
     flock.destroy();
     flock = build();
@@ -423,24 +443,24 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     colors = createColors(config.paletteSeed, config.ground);
   });
   // Drawing here as well lets the panel work while the sketch is paused.
-  pane.on('change', () => draw(now));
+  pane.on('change', () => draw());
   // A WebGPU canvas can only be read in the task that drew it, so an export draws first.
   import.meta.hot?.on('mcp:export', () => {
-    draw(now);
+    draw();
     props.exportFrame();
   });
 
   let last = 0;
   let owed = 0;
-  wrap.render = ({ playhead, time }: WebGPUProps) => {
+  wrap.render = ({ time }: WebGPUProps) => {
     // The flock keeps one pace however fast the screen is. If it falls behind, it slows down.
-    owed += ((time >= last ? time - last : time) / 1000) * STEPS_PER_SECOND;
+    owed += ((time >= last ? time - last : DURATION - last + time) / 1000) * STEPS_PER_SECOND;
     last = time;
     const due = Math.min(Math.floor(owed + 1e-3), 6);
     owed = Math.min(owed - due, 1);
-    now = playhead;
-    for (let i = 0; i < due; i++) step(playhead);
-    draw(playhead);
+    if (flock.steps < 0) step();
+    for (let i = 0; i < due; i++) step();
+    draw();
   };
 };
 
