@@ -29,10 +29,12 @@ import {
 
 const GROUNDS = ['paper', 'night'] as const;
 type Ground = (typeof GROUNDS)[number];
+/** The palette each ground opens on. */
+const PALETTES: Record<Ground, number> = { paper: 35, night: 12 };
 
 const config = {
   seed: 2,
-  paletteSeed: 12,
+  paletteSeed: PALETTES.night,
   ground: 'night' as Ground,
   prey: 65536,
   hunters: 6,
@@ -73,12 +75,14 @@ const config = {
 };
 
 // Any setting can also come from the address, such as ?prey=131072&ground=night.
-for (const [key, value] of new URLSearchParams(location.search)) {
+const asked = new URLSearchParams(location.search);
+for (const [key, value] of asked) {
   if (!(key in config)) continue;
   const now = (config as any)[key];
   (config as any)[key] =
     typeof now === 'number' ? Number(value) : typeof now === 'boolean' ? value === 'true' : value;
 }
+if (!asked.has('paletteSeed')) config.paletteSeed = PALETTES[config.ground] ?? PALETTES.night;
 
 const STEPS_PER_SECOND = 60;
 const DURATION = 40_000;
@@ -140,6 +144,13 @@ function createFlock({ prey, hunters, seed }: typeof config) {
 function createPanel(restart: () => void, repaint: () => void) {
   const pane = new Pane({ title: 'gradient hunt' }) as any;
   pane.containerElem_.style.zIndex = 1;
+  pane
+    .addBinding(config, 'ground', { options: Object.fromEntries(GROUNDS.map((g) => [g, g])) })
+    .on('change', () => {
+      config.paletteSeed = PALETTES[config.ground];
+      pane.refresh();
+      repaint();
+    });
   const counts = [8192, 16384, 32768, 65536, 131072, 262144];
   pane
     .addBinding(config, 'prey', { options: Object.fromEntries(counts.map((n) => [n, n])) })
@@ -147,9 +158,6 @@ function createPanel(restart: () => void, repaint: () => void) {
   pane.addBinding(config, 'hunters', { min: 0, max: MAX_HUNTERS, step: 1 }).on('change', restart);
   pane.addBinding(config, 'seed', { min: 1, max: 99, step: 1 }).on('change', restart);
   pane.addBinding(config, 'paletteSeed', { min: 1, max: 200, step: 1 }).on('change', repaint);
-  pane
-    .addBinding(config, 'ground', { options: Object.fromEntries(GROUNDS.map((g) => [g, g])) })
-    .on('change', repaint);
 
   const flock = pane.addFolder({ title: 'flock' });
   flock.addBinding(config, 'separation', { min: 0, max: 5, step: 0.05 });
