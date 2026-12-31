@@ -11,6 +11,8 @@ const DIM = 0.75;
 const WALL = getComputedStyle(document.documentElement).getPropertyValue('--wall');
 
 const COPY = {
+  invite: 'Drop an image to get started',
+  release: 'Let go to start looking',
   none: 'No composition here. Try something with harder edges.',
   undecodable: 'This browser can’t open that file. Try a JPEG, PNG or WebP.',
   failed: 'Something went wrong with that image. Try another.',
@@ -25,7 +27,6 @@ const searching = createLatest();
 
 /** The image on show and what was found in it. */
 let work = null;
-let example = null;
 
 // ---------------------------------------------------------------- timing
 
@@ -174,8 +175,24 @@ function reset() {
   scene = null;
   $('notice').textContent = '';
   $('provenance').textContent = '';
-  $('stage').innerHTML = example ? toSVG(example, example.painting) : '';
+  $('stage').innerHTML = '';
+  offer(false);
   show('drop');
+}
+
+/** The empty screen, waiting, or with a file held over it. */
+function offer(over) {
+  $('start').classList.toggle('over', over);
+  $('invitation').textContent = over ? COPY.release : COPY.invite;
+}
+
+/** The example with its shapes outlined. The stylesheet paints them, smallest first. */
+function outline({ shapes, painting: { fills } }) {
+  const paths = shapes.map(
+    ({ path }, i) =>
+      `<path d="${path}" fill="${fills[i]}" style="--turn:${shapes.length - 1 - i}"/>`,
+  );
+  return `<svg viewBox="0 0 1280 720" aria-hidden="true">${paths.join('')}</svg>`;
 }
 
 function say(text) {
@@ -357,22 +374,27 @@ $('reveal').onclick = () => {
 };
 $('save').onclick = save;
 $('again').onclick = reset;
-$('browse').onclick = () => $('file').click();
-$('stage').onclick = () => {
-  if (document.body.dataset.state === 'drop') $('file').click();
-};
+$('start').onclick = () => $('file').click();
 $('file').onchange = () => {
   const [file] = $('file').files;
   $('file').value = '';
   if (file) open(file);
 };
-addEventListener('dragover', (event) => event.preventDefault());
+addEventListener('dragover', (event) => {
+  event.preventDefault();
+  if (event.dataTransfer.types.includes('Files')) offer(true);
+});
+addEventListener('dragleave', (event) => {
+  // Nothing on the other side means it left the window, not just one element for another.
+  if (!event.relatedTarget) offer(false);
+});
 addEventListener('drop', (event) => {
   event.preventDefault();
+  offer(false);
   open(fileFrom(event));
 });
 addEventListener('paste', (event) => open(fileFrom(event)));
 addEventListener('resize', draw);
 
-example = await (await fetch(new URL('./example.json', import.meta.url))).json();
-if (document.body.dataset.state === 'drop') reset();
+const example = await (await fetch(new URL('./example.json', import.meta.url))).json();
+$('outline').innerHTML = outline(example);

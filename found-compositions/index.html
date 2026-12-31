@@ -8,6 +8,10 @@
       :root {
         --label: 128px;
         --margin: 32px;
+        --width: min(
+          100vw - 2 * var(--margin),
+          (100vh - var(--label) - 2 * var(--margin)) * 16 / 9
+        );
         /* A shade off white, so a white painting still has an edge. */
         --wall: #e8e8e8;
       }
@@ -37,7 +41,8 @@
       #stage {
         position: relative;
         z-index: 2;
-        width: min(100vw - 2 * var(--margin), (100vh - var(--label) - 2 * var(--margin)) * 16 / 9);
+        grid-area: 1 / 1;
+        width: var(--width);
         aspect-ratio: 16 / 9;
       }
       #stage svg {
@@ -45,12 +50,73 @@
         width: 100%;
         height: 100%;
       }
+      /* The empty screen: the example composition, not yet painted, with the way in written in it. */
+      #start {
+        position: relative;
+        z-index: 3;
+        grid-area: 1 / 1;
+        width: var(--width);
+        aspect-ratio: 16 / 9;
+        padding: 0;
+        container-type: size;
+        text-align: left;
+      }
+      #start svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        outline: 2px solid #111;
+        outline-offset: -2px;
+      }
+      #start path {
+        fill-opacity: 0;
+        stroke: #111;
+        stroke-width: 2;
+        vector-effect: non-scaling-stroke;
+        transition: fill-opacity 160ms;
+      }
+      /* Smallest shape first, the order a found composition is filled in. */
+      #start:is(:hover, :focus-visible, .over) path {
+        fill-opacity: 1;
+        transition-delay: calc(var(--turn) * 120ms);
+      }
+      #start:hover:not(:disabled) {
+        text-decoration: none;
+      }
+      /* Sits in the example's upper left panel, which stays light when it is painted. */
+      #prompt {
+        position: absolute;
+        inset: 13cqh auto auto 2.5cqw;
+        display: grid;
+        width: 52cqw;
+        height: 38cqh;
+        align-content: space-between;
+      }
+      #prompt strong {
+        font-size: clamp(16px, 5cqw, 60px);
+        font-weight: 600;
+        line-height: 1.05;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+      }
+      #prompt span {
+        font-size: clamp(12px, 1.5cqw, 18px);
+        padding-bottom: 2cqh;
+      }
+      #prompt u {
+        text-underline-offset: 4px;
+      }
+      #start.over #prompt span {
+        visibility: hidden;
+      }
       #label {
         position: relative;
         z-index: 3;
         display: flex;
         justify-content: space-between;
         gap: 32px;
+        width: var(--width);
         height: var(--label);
         padding-top: 20px;
       }
@@ -96,20 +162,20 @@
         outline: 2px solid #111;
         outline-offset: 4px;
       }
-      #browse {
-        padding: 0;
-        font-size: 20px;
-        font-weight: 600;
-        line-height: 1.3;
+      #about {
+        max-width: 56ch;
+        margin: 0;
       }
-      [data-state='drop'] #stage {
-        cursor: pointer;
+      @media (prefers-reduced-motion: reduce) {
+        #start path {
+          transition: none;
+        }
       }
       [data-state='drop'] :is(#view, h1, #controls),
       [data-state='message'] :is(#view, #stage svg, .painting),
       [data-state='searching'] :is(h1, #provenance, #controls),
       [data-state='painting'] #view,
-      body:not([data-state='drop']) #browse {
+      body:not([data-state='drop']) :is(#start, #about) {
         display: none;
       }
     </style>
@@ -117,9 +183,19 @@
   <body data-state="drop">
     <canvas id="view"></canvas>
     <div id="stage"></div>
+    <button id="start">
+      <span id="outline"></span>
+      <span id="prompt">
+        <strong id="invitation">Drop an image to get started</strong>
+        <span>or <u>choose a file</u>, or paste one</span>
+      </span>
+    </button>
     <div id="label">
       <div>
-        <button id="browse">Drop an image</button>
+        <p id="about">
+          Finds a composition hiding in your image and paints it in two or three flat colours. The
+          image never leaves your browser.
+        </p>
         <h1 id="title" aria-live="polite"></h1>
         <p id="provenance"></p>
         <p id="notice" role="status"></p>

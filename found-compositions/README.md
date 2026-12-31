@@ -26,7 +26,7 @@ npx vite --port 5190 --strictPort
 | `trace.js`                            | Turns borders into shared lines, arcs and curves     |
 | `paint.js`                            | Chooses palettes, writes the SVG, names the painting |
 | `index.html`, `stage.js`, `intake.js` | The page                                             |
-| `example.json`                        | The painting on the empty screen                     |
+| `example.json`                        | The composition outlined on the empty screen         |
 
 ## Check it
 
