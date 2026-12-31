@@ -44,7 +44,8 @@
         { "path": "sketches/ct-scan/fruit" },
         { "path": "sketches/siep-van-den-berg/colour-by-colour" },
         { "path": "sketches/nalee-one-line/yellow-to-violet" },
-        { "path": "sketches/airport-carpets/delhi-handheld" }
+        { "path": "sketches/airport-carpets/delhi-handheld" },
+        { "path": "sketches/boids/gradient-hunt" }
       ]
     }
   ]

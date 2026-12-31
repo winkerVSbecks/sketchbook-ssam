@@ -45,8 +45,8 @@ const config = {
   /** Closed: the same 14 seconds over and over, with no seam, on hunters that keep to a round. Open:
    * the hunters go after the flock, and it never repeats. */
   loop: true,
-  /** Fly one whole loop before showing anything, so that a recording starts in the middle of things
-   * and joins up. Otherwise it opens on an empty space that fills. */
+  /** Skip the first loop, where an empty space fills. Any 14 seconds after that join up, so this is
+   * the setting to record a loop with. */
   warm: false,
 
   separation: 2,
@@ -165,6 +165,7 @@ function createPanel(restart: () => void, repaint: () => void) {
     .on('change', restart);
   pane.addBinding(config, 'hunters', { min: 0, max: MAX_HUNTERS, step: 1 }).on('change', restart);
   pane.addBinding(config, 'loop').on('change', restart);
+  pane.addBinding(config, 'warm').on('change', restart);
   pane.addBinding(config, 'seed', { min: 1, max: 99, step: 1 }).on('change', restart);
   pane.addBinding(config, 'paletteSeed', { min: 1, max: 200, step: 1 }).on('change', repaint);
 
@@ -428,16 +429,23 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
     device.queue.submit([encoder.finish()]);
   };
 
+  /** The flock being flown through its first loop, if any. The picture shows it hurrying by. */
+  let warming: typeof flock | undefined;
   const warm = async () => {
-    while (flock.steps < LOOP) {
+    const mine = flock;
+    warming = mine;
+    while (flock === mine && mine.steps < LOOP) {
       step();
-      if (flock.steps % 30 === 0) await device.queue.onSubmittedWorkDone();
+      if (mine.steps % 30 === 0) await device.queue.onSubmittedWorkDone();
     }
+    if (warming === mine) warming = undefined;
   };
   if (config.warm) await warm();
   const restart = () => {
     flock.destroy();
     flock = build();
+    warming = undefined;
+    if (config.warm) void warm();
   };
   pane = createPanel(restart, () => {
     colors = createColors(config.paletteSeed, config.ground);
@@ -454,12 +462,20 @@ export const sketch: Sketch<'webgpu'> = async ({ wrap, context, canvas, ...props
   let owed = 0;
   wrap.render = ({ time }: WebGPUProps) => {
     // The flock keeps one pace however fast the screen is. If it falls behind, it slows down.
-    owed += ((time >= last ? time - last : DURATION - last + time) / 1000) * STEPS_PER_SECOND;
+    let since = time - last;
+    if (since < 0) {
+      // Round the end of a loop, or sent back to the start by a recording, which begins from here.
+      since += DURATION;
+      if (since > 200) since = owed = 0;
+    }
     last = time;
-    const due = Math.min(Math.floor(owed + 1e-3), 6);
-    owed = Math.min(owed - due, 1);
-    if (flock.steps < 0) step();
-    for (let i = 0; i < due; i++) step();
+    if (!warming) {
+      owed += (since / 1000) * STEPS_PER_SECOND;
+      const due = Math.min(Math.floor(owed + 1e-3), 6);
+      owed = Math.min(owed - due, 1);
+      if (flock.steps < 0) step();
+      for (let i = 0; i < due; i++) step();
+    }
     draw();
   };
 };
