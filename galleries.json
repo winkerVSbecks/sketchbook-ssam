@@ -40,7 +40,9 @@
         { "path": "sketches/sri-yantra/calibrate" },
         { "path": "sketches/boids/flock-nalee" },
         { "path": "sketches/road-network/every-route" },
-        { "path": "sketches/ct-scan/fruit" }
+        { "path": "sketches/nalee/sketches/ascii" },
+        { "path": "sketches/ct-scan/fruit" },
+        { "path": "sketches/siep-van-den-berg/colour-by-colour" }
       ]
     }
   ]
