@@ -20,8 +20,8 @@ const given = (name: string, otherwise: number) => {
   const asked = Number(query.get(name) ?? otherwise);
   return Number.isFinite(asked) ? Math.max(0, Math.round(asked)) : otherwise;
 };
-const named = query.get('colours') ?? 'W 12';
-const colours = Object.hasOwn(SCHEMES, named) ? named : 'W 12';
+const named = query.get('colours') ?? 'opposites';
+const colours = Object.hasOwn(SCHEMES, named) ? named : 'opposites';
 const config = {
   seed: Math.max(1, given('seed', 18)),
   colours,
