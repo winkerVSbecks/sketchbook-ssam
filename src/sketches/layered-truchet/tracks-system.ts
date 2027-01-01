@@ -776,10 +776,16 @@ function tint(rides: Ride[], inks: number, rng: Rng) {
   }
 }
 
+/** How far the round end of a lane reaches past the end of its track. */
+export const CAP = 0.5;
+
 /** A walker as it lies now: a run of `size` lanes along the track, head first if `ahead`. */
 export type Body = { track: Track; from: number; to: number; walker: Walker; ahead: boolean };
 
-/** Where every walker is at this moment of the loop. On a closed track `to` can pass the join. */
+/**
+ * Where every walker is at this moment of the loop. On a closed track `to` can pass the join. On one
+ * with ends, walkers run on into the round end at either side.
+ */
 export function placeWalkers(rides: Ride[], playhead: number): Body[] {
   return rides.flatMap(({ track, period, travel, direction, walkers }) => {
     const { length, closed } = track;
@@ -802,8 +808,9 @@ export function placeWalkers(rides: Ride[], playhead: number): Body[] {
         });
       }
       const bodies: Body[] = [];
-      for (let from = first - period; from < length; from += period) {
-        const body = { track, from: Math.max(0, from), to: Math.min(length, from + size) };
+      for (let from = first - period * 2; from < length + CAP; from += period) {
+        const to = Math.min(length + CAP, from + size);
+        const body = { track, from: Math.max(-CAP, from), to };
         if (body.to - body.from > 1e-3) bodies.push({ ...body, walker, ahead });
       }
       return bodies;
@@ -816,7 +823,10 @@ export type Ribbon = { at: number[]; left: Point[]; right: Point[]; track: Track
 
 const RIBBON_GAP = 0.12;
 
-/** The edges of a whole track, `half` a width either side of its middle, settled. */
+/**
+ * The edges of a whole track, `half` a width either side of its middle, settled. A track with ends
+ * gets a half circle past each one, like the end of a pipe.
+ */
 export function ribbonOf(track: Track, { place }: Shape, half: number): Ribbon {
   const ribbon: Ribbon = { at: [], left: [], right: [], track };
   track.legs.forEach(({ segment, start }, k) => {
@@ -828,7 +838,33 @@ export function ribbonOf(track: Track, { place }: Shape, half: number): Ribbon {
       ribbon.right.push(place(segment, along, -half));
     }
   });
+  if (!track.closed) {
+    const last = ribbon.at.length - 1;
+    const [tail, head] = [roundEnd(ribbon, 0, -1), roundEnd(ribbon, last, 1)];
+    ribbon.at = [...tail.map((p) => p.at).reverse(), ...ribbon.at, ...head.map((p) => p.at)];
+    ribbon.left = [...tail.map((p) => p.left).reverse(), ...ribbon.left, ...head.map((p) => p.left)];
+    ribbon.right = [...tail.map((p) => p.right).reverse(), ...ribbon.right, ...head.map((p) => p.right)];
+  }
   return ribbon;
+}
+
+/** A half circle on the end of a ribbon at point `k`, which runs on `way` along the track. */
+function roundEnd({ at, left, right }: Ribbon, k: number, way: 1 | -1) {
+  const [[lx, ly], [rx, ry]] = [left[k], right[k]];
+  const [mx, my] = [(lx + rx) / 2, (ly + ry) / 2];
+  // From the middle to the left edge, and the same turned to point along the track.
+  const [hx, hy] = [(lx - rx) / 2, (ly - ry) / 2];
+  const [fx, fy] = [hy * way, -hx * way];
+  const steps = 16;
+  return Array.from({ length: steps }, (_, i) => {
+    const angle = (QUARTER * (i + 1)) / steps;
+    const [out, across] = [Math.sin(angle), Math.cos(angle)];
+    return {
+      at: at[k] + way * CAP * out,
+      left: [mx + hx * across + fx * out, my + hy * across + fy * out] as Point,
+      right: [mx - hx * across + fx * out, my - hy * across + fy * out] as Point,
+    };
+  });
 }
 
 /** The two edges between two distances. On a closed track `to` can pass the join. */
@@ -851,8 +887,10 @@ export function cutRibbon({ at, left, right, track }: Ribbon, from: number, to: 
     out.left.push(mix(left[k - 1], left[k]));
     out.right.push(mix(right[k - 1], right[k]));
   };
-  for (let lap = Math.floor(from / length) * length; lap < to; lap += length) {
-    const [a, b] = [Math.max(0, from - lap), Math.min(length, to - lap)];
+  const [least, most] = [at[0], at[at.length - 1]];
+  const first = track.closed ? Math.floor(from / length) * length : 0;
+  for (let lap = first; lap < (track.closed ? to : 1); lap += length) {
+    const [a, b] = [Math.max(least, from - lap), Math.min(most, to - lap)];
     if (b - a < 1e-9) continue;
     add(a);
     for (let k = after(a); k < at.length && at[k] < b; k++) {

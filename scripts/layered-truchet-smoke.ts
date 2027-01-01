@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 import { relax } from '../src/sketches/layered-truchet/relax';
 import {
+  CAP,
   cutRibbon,
   makePattern,
   makeRides,
@@ -139,7 +140,7 @@ test('walkers never overlap, and never leave a track that has ends', () => {
         byTrack(placeWalkers(rides, playhead)).forEach((bodies, { length, closed }) => {
           bodies.forEach((body, i) => {
             if (i > 0) assert.ok(body.from > bodies[i - 1].to - 1e-6, 'two walkers meet');
-            if (!closed) assert.ok(body.from >= 0 && body.to <= length + 1e-6);
+            if (!closed) assert.ok(body.from >= -CAP && body.to <= length + CAP + 1e-6);
           });
           const last = bodies[bodies.length - 1];
           if (closed) assert.ok(last.to - length < bodies[0].from + 1e-6, 'meets at the join');
@@ -177,7 +178,7 @@ test('packed walkers cover every track from end to end, nose to tail', () => {
       for (const { track } of rides) {
         const row = bodies.get(track) ?? [];
         row.slice(1).forEach((body, i) => near(body.from, row[i].to, 'seam'));
-        near(row[row.length - 1].to - row[0].from, track.length, 'cover');
+        near(row[row.length - 1].to - row[0].from, track.length + (track.closed ? 0 : CAP * 2), 'cover');
       }
     }
   }
@@ -243,6 +244,34 @@ test('settled lanes join up and stay close to one lane wide', () => {
   assert.ok(thin > 0.75 && wide < 1.4);
 });
 
+test('a track with ends stops in a half circle as wide as the lane', () => {
+  let ends = 0;
+  for (const { tracks, shape } of settled) {
+    for (const track of tracks.filter(({ closed }) => !closed)) {
+      const ribbon = ribbonOf(track, shape, 0.5);
+      for (const [from, to, base, inside] of [
+        [-CAP, 0, 0, 0.05],
+        [track.length, track.length + CAP, track.length, track.length - 0.05],
+      ]) {
+        const foot = cutRibbon(ribbon, base, base + 1e-6);
+        const middle = [0, 1].map((k) => (foot.left[0][k] + foot.right[0][k]) / 2) as Point;
+        const radius = gapOf(foot.left[0], foot.right[0]) / 2;
+        const { left, right } = cutRibbon(ribbon, from, to);
+        [...left, ...right].forEach((point) =>
+          assert.ok(Math.abs(gapOf(point, middle) - radius) < 1e-3, 'round'),
+        );
+        // It points away from the lane, not back over it.
+        const before = cutRibbon(ribbon, inside, inside + 1e-6);
+        const back = [0, 1].map((k) => (before.left[0][k] + before.right[0][k]) / 2) as Point;
+        const tip = base ? left[left.length - 1] : left[0];
+        assert.ok(gapOf(tip, back) > radius, 'forwards');
+        ends++;
+      }
+    }
+  }
+  assert.ok(ends > 20);
+});
+
 test('a cut runs over the join of a closed track', () => {
   const { tracks, shape } = settled[0];
   for (const track of tracks) {
@@ -276,8 +305,11 @@ test('the lanes leave no gap but the holes', () => {
       }
     };
     tracks.forEach((track) => {
-      const { left, right } = ribbonOf(track, shape, 0.5);
-      for (let i = 1; i < left.length; i++) file([left[i - 1], left[i], right[i], right[i - 1]]);
+      const { left, right, at } = ribbonOf(track, shape, 0.5);
+      // The round ends lie over other lanes, so they are left out of the count.
+      for (let i = 1; i < left.length; i++)
+        if (track.closed || (at[i - 1] >= 0 && at[i] <= track.length))
+          file([left[i - 1], left[i], right[i], right[i - 1]]);
     });
     tiles.forEach((tile) => file(shape.holeOf(tile)));
     for (const { x, y, size } of tiles) {
