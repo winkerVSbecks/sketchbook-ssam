@@ -5,11 +5,13 @@
 import assert from 'node:assert/strict';
 
 import {
+  cut,
   makePattern,
   makeRides,
   placeWalkers,
+  poseAt,
 } from '../src/sketches/layered-truchet/tracks-system';
-import type { Arc, Leg, Piece } from '../src/sketches/layered-truchet/tracks-system';
+import type { Body, Pattern, Track } from '../src/sketches/layered-truchet/tracks-system';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -19,99 +21,155 @@ function test(name: string, fn: () => void) {
 }
 
 const SHAPES = [
-  { size: 5, lanes: 4, maxTile: 2 },
-  { size: 3, lanes: 2, maxTile: 1 },
-  { size: 6, lanes: 6, maxTile: 4 },
+  { size: 4, lanes: 6, maxTile: 2 },
+  { size: 3, lanes: 4, maxTile: 1 },
+  { size: 5, lanes: 8, maxTile: 3 },
 ];
 const patterns = SHAPES.flatMap((shape) =>
-  Array.from({ length: 12 }, (_, i) => makePattern({ ...shape, seed: i + 1 })),
+  Array.from({ length: 10 }, (_, i) => makePattern({ ...shape, seed: i + 1, spiral: true })),
 );
 const near = (a: number, b: number, message: string) =>
   assert.ok(Math.abs(a - b) < 1e-6, `${message}: ${a} and ${b}`);
 
-/** Place and heading where a leg starts or ends, in the direction of travel. */
-const edgeOf = ({ arc, reversed }: Leg, end: boolean) => {
-  const angle = end === reversed ? arc.from : arc.to;
-  const way = reversed ? -1 : 1;
-  return [
-    arc.cx + arc.r * Math.cos(angle),
-    arc.cy + arc.r * Math.sin(angle),
-    -Math.sin(angle) * way,
-    Math.cos(angle) * way,
-  ];
-};
-
-test('every arc is on exactly one track, and tracks close', () => {
-  for (const { fans, tracks } of patterns) {
-    const arcs = fans.flatMap((fan) => fan.arcs);
-    const used = tracks.flatMap((track) => track.legs.map((leg) => leg.arc));
-    assert.equal(used.length, arcs.length);
-    assert.equal(new Set(used).size, arcs.length);
+test('the tiles cover the cluster once, whatever their sizes', () => {
+  for (const { tiles } of patterns) {
+    tiles.forEach((a, i) =>
+      tiles.slice(i + 1).forEach((b) => {
+        const apart = (p: number, q: number) => p + a.size <= q || q + b.size <= p;
+        assert.ok(apart(a.x, b.x) || apart(a.y, b.y));
+      }),
+    );
   }
+  const sizes = patterns.filter(({ tiles }) => new Set(tiles.map((tile) => tile.size)).size > 1);
+  assert.ok(sizes.length > 10, 'most patterns mix sizes');
 });
 
-test('a track never jumps or kinks, also from its last leg to its first', () => {
+test('a track never jumps or kinks, and a closed one joins up', () => {
   for (const { tracks } of patterns) {
-    for (const { legs } of tracks) {
-      legs.forEach((leg, i) => {
-        const next = edgeOf(legs[(i + 1) % legs.length], false);
-        edgeOf(leg, true).forEach((v, k) => near(v, next[k], 'join'));
+    for (const { legs, closed } of tracks) {
+      legs.forEach(({ segment }, i) => {
+        if (i === legs.length - 1 && !closed) return;
+        const [here, next] = [
+          poseAt(segment, true),
+          poseAt(legs[(i + 1) % legs.length].segment, false),
+        ];
+        [0, 1].forEach((k) => {
+          near(here.point[k], next.point[k], 'place');
+          near(here.heading[k], next.heading[k], 'heading');
+        });
       });
     }
   }
 });
 
+/** Points along the middle of a track, with the distance at which each one lies. */
+const sample = (track: Track, gap: number) =>
+  Array.from({ length: Math.floor(track.length / gap) }, (_, i) => {
+    const at = i * gap;
+    return { at, point: poseAt(cut(track, at, at + 1e-4)[0], false).point };
+  });
+
+test('lanes keep a whole lane apart everywhere: nothing overlaps', () => {
+  const check = ({ tracks }: Pattern) => {
+    const grid = new Map<string, { track: Track; at: number; point: number[] }[]>();
+    const all = tracks.flatMap((track) => sample(track, 0.25).map((s) => ({ track, ...s })));
+    const cell = ([x, y]: number[], dx = 0, dy = 0) =>
+      `${Math.floor(x) + dx},${Math.floor(y) + dy}`;
+    all.forEach((s) => grid.set(cell(s.point), [...(grid.get(cell(s.point)) ?? []), s]));
+    // In the eye of a spiral the track stops square against its own first turn, half a lane off.
+    const inEye = ({ track, at }: { track: Track; at: number }) =>
+      !track.closed && Math.min(at, track.length - at) < 1.25;
+    for (const a of all) {
+      if (inEye(a)) continue;
+      for (const dx of [-1, 0, 1]) {
+        for (const dy of [-1, 0, 1]) {
+          for (const b of grid.get(cell(a.point, dx, dy)) ?? []) {
+            if (inEye(b)) continue;
+            const along = Math.abs(a.at - b.at);
+            const round = a.track.closed ? Math.min(along, a.track.length - along) : along;
+            // Neighbours on the same bend are close because they are the same lane.
+            if (a.track === b.track && round < 2) continue;
+            const gap = Math.hypot(a.point[0] - b.point[0], a.point[1] - b.point[1]);
+            assert.ok(gap > 0.95, `lanes ${gap.toFixed(3)} apart`);
+          }
+        }
+      }
+    }
+  };
+  patterns.slice(0, 15).forEach(check);
+});
+
+test('spirals open the rings, so most lanes run from one eye to another', () => {
+  const share = (spiral: boolean) => {
+    const tracks = SHAPES.flatMap((shape) =>
+      [1, 2, 3, 4, 5, 6].flatMap((seed) => makePattern({ ...shape, seed, spiral }).tracks),
+    );
+    const sum = (list: Track[]) => list.reduce((total, track) => total + track.length, 0);
+    return sum(tracks.filter((track) => !track.closed)) / sum(tracks);
+  };
+  const [without, withSpirals] = [share(false), share(true)];
+  console.log(`    lanes with ends: ${without.toFixed(2)} without, ${withSpirals.toFixed(2)} with`);
+  assert.equal(without, 0);
+  assert.ok(withSpirals > 0.7);
+});
+
 test('the same seed gives the same pattern', () => {
-  const options = { ...SHAPES[0], seed: 7 };
+  const options = { ...SHAPES[0], seed: 7, spiral: true };
   assert.deepEqual(makePattern(options), makePattern(options));
 });
 
-const options = { seed: 3, distance: 40, inks: 4 };
-const sorted = (pieces: Piece[] | undefined) => [...(pieces ?? [])].sort((a, b) => a.from - b.from);
+const options = { seed: 3, distance: 80, inks: 4 };
+const byTrack = (bodies: Body[]) => {
+  const map = new Map<Track, Body[]>();
+  bodies.forEach((body) => map.set(body.track, [...(map.get(body.track) ?? []), body]));
+  map.forEach((list) => list.sort((a, b) => a.from - b.from));
+  return map;
+};
 
-test('walkers stay on their arcs and never overlap, at any fill', () => {
+test('walkers never overlap, and never leave a track that has ends', () => {
   for (const { tracks } of patterns) {
-    for (const fill of [0.2, 0.45, 1]) {
+    for (const fill of [0.2, 0.55, 1]) {
       const rides = makeRides(tracks, { ...options, fill });
       for (const playhead of [0, 0.31, 0.77]) {
-        placeWalkers(rides, playhead).forEach((pieces, arc) => {
-          sorted(pieces).forEach((piece, i, all) => {
-            assert.ok(piece.from >= arc.from - 1e-6 && piece.to <= arc.to + 1e-6);
-            if (i > 0) assert.ok(piece.from > all[i - 1].to - 1e-6, 'two walkers meet');
-            piece.sleepers.forEach((a) => assert.ok(a > piece.from - 1e-6 && a < piece.to + 1e-6));
+        byTrack(placeWalkers(rides, playhead)).forEach((bodies, { length, closed }) => {
+          bodies.forEach((body, i) => {
+            if (i > 0) assert.ok(body.from > bodies[i - 1].to - 1e-6, 'two walkers meet');
+            if (!closed) assert.ok(body.from >= 0 && body.to <= length + 1e-6);
           });
+          const last = bodies[bodies.length - 1];
+          if (closed) assert.ok(last.to - length < bodies[0].from + 1e-6, 'meets at the join');
         });
       }
     }
   }
 });
 
-test('the end of the loop is the start of it', () => {
+test('a cut is as long as it was asked to be, also over the join', () => {
   for (const { tracks } of patterns) {
-    const rides = makeRides(tracks, { ...options, fill: 0.45 });
-    const [first, last] = [placeWalkers(rides, 0), placeWalkers(rides, 1)];
-    const cover = (pieces: Map<Arc, Piece[]>, arc: Arc) =>
-      sorted(pieces.get(arc)).reduce((sum, { from, to }) => sum + (to - from) * (from + to), 0);
-    tracks.forEach(({ legs }) =>
-      legs.forEach(({ arc }) => near(cover(first, arc), cover(last, arc), 'loop')),
-    );
+    for (const track of tracks) {
+      const from = track.length * 0.8;
+      const to = track.closed ? track.length * 1.1 : track.length;
+      const total = cut(track, from, to).reduce((sum, { length }) => sum + length, 0);
+      near(total, to - from, 'cut');
+    }
   }
 });
 
-test('fill 0 is empty, and more fill covers more', () => {
-  const { tracks } = patterns[0];
-  const covered = (fill: number) =>
-    makeRides(tracks, { ...options, fill }).reduce(
-      (sum, { track, period, walkers }) =>
-        sum + walkers.reduce((s, w) => s + w.head - w.tail, 0) * (track.length / period),
-      0,
+test('the end of the loop is the start of it', () => {
+  for (const { tracks } of patterns) {
+    const rides = makeRides(tracks, { ...options, fill: 0.55 });
+    const [first, last] = [0, 1].map((playhead) => byTrack(placeWalkers(rides, playhead)));
+    // A walker may be listed under another of its places, so compare what is covered.
+    const covered = (bodies: Body[] | undefined, { length }: Track) =>
+      Array.from({ length: 200 }, (_, i) => ((i + 0.37) / 200) * length).map((at) =>
+        (bodies ?? []).some(
+          ({ from, to }) => (at > from && at < to) || (at + length > from && at + length < to),
+        ),
+      );
+    tracks.forEach((track) =>
+      assert.deepEqual(covered(first.get(track), track), covered(last.get(track), track)),
     );
-  const total = tracks.reduce((sum, track) => sum + track.length, 0);
-  const shares = [0, 0.25, 0.5, 1].map((fill) => covered(fill) / total);
-  console.log(`    covered: ${shares.map((s) => s.toFixed(2)).join(', ')}`);
-  assert.equal(shares[0], 0);
-  shares.slice(1).forEach((share, i) => assert.ok(share > shares[i]));
-  assert.ok(shares[3] > 0.7);
+  }
 });
 
 console.log(`${passed} passed`);

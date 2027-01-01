@@ -3,12 +3,13 @@ import type { Sketch, SketchProps, SketchSettings } from 'ssam';
 import Random from 'canvas-sketch-util/random';
 import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
-import { makePattern, makeRides, placeWalkers } from './tracks-system';
-import type { Arc } from './tracks-system';
+import { cut, makePattern, makeRides, placeWalkers, poseAt } from './tracks-system';
+import type { Segment } from './tracks-system';
 
 /**
- * Moving lines: nalee walkers riding the lanes of a layered truchet pattern. The tiles stay still.
- * Every tile lays one fan of lanes over another, so a walker goes over some and under others.
+ * Moving lines: nalee walkers riding layered truchet tiles of mixed sizes. The tiles stay still.
+ * Each corner has layers of arcs, and the arcs spiral, so a walker that follows its lane passes
+ * through every layer: out of one spiral's eye, across the tiles and into another.
  * The pattern and the walkers' rules are in the system file.
  *
  * `?seed=` picks the pattern and the walkers, `?style=` solid or sleepers, `?colours=` mono or cusp.
@@ -16,22 +17,22 @@ import type { Arc } from './tracks-system';
 
 const query = new URLSearchParams(window.location.search);
 const config = {
-  seed: Number(query.get('seed') ?? 16),
-  size: Number(query.get('size') ?? 5),
-  lanes: Number(query.get('lanes') ?? 4),
+  seed: Number(query.get('seed') ?? 21),
+  size: Number(query.get('size') ?? 4),
+  lanes: Number(query.get('lanes') ?? 6),
   maxTile: Number(query.get('maxTile') ?? 2),
-  fill: Number(query.get('fill') ?? 0.45),
-  distance: Number(query.get('distance') ?? 40),
+  spiral: query.get('spiral') !== 'false',
+  fill: Number(query.get('fill') ?? 0.55),
+  distance: Number(query.get('distance') ?? 80),
   style: query.get('style') ?? 'solid',
   colours: query.get('colours') ?? 'mono',
   hue: Number(query.get('hue') ?? 30),
-  // How much of a walker is hidden where a lane passes over it.
-  cover: Number(query.get('cover') ?? 0.78),
   band: Number(query.get('band') ?? 0.74),
 };
 
 const MARGIN = 72;
 const INKS = 4;
+const SLEEPER_GAP = 0.9;
 
 type Paints = { ground: string; rail: string; inks: string[] };
 const MONO: Paints = { ground: '#000000', rail: '#9a9a9a', inks: Array(INKS).fill('#ffffff') };
@@ -64,18 +65,18 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   let paints = config.colours === 'mono' ? MONO : cuspPaints(config.hue);
 
   pane.addBinding(config, 'seed', { min: 1, max: 999, step: 1 });
-  pane.addBinding(config, 'size', { min: 3, max: 8, step: 1 });
-  pane.addBinding(config, 'lanes', { options: { 2: 2, 4: 4, 6: 6, 8: 8 } });
-  pane.addBinding(config, 'maxTile', { min: 1, max: 4, step: 1, label: 'largest tile' });
+  pane.addBinding(config, 'size', { min: 2, max: 6, step: 1 });
+  pane.addBinding(config, 'lanes', { options: { 4: 4, 6: 6, 8: 8 } });
+  pane.addBinding(config, 'maxTile', { min: 1, max: 3, step: 1, label: 'largest tile' });
+  pane.addBinding(config, 'spiral');
   pane.addBlade({ view: 'separator' });
   pane.addBinding(config, 'style', { options: { solid: 'solid', sleepers: 'sleepers' } });
   pane.addBinding(config, 'fill', { min: 0, max: 1, step: 0.05 });
-  pane.addBinding(config, 'distance', { min: 10, max: 120, step: 5, label: 'speed' });
+  pane.addBinding(config, 'distance', { min: 20, max: 160, step: 10, label: 'speed' });
   pane.addBlade({ view: 'separator' });
   pane.addBinding(config, 'colours', { options: { mono: 'mono', 'cusp hanger': 'cusp' } });
   const hue = pane.addBinding(config, 'hue', { min: 0, max: 359, step: 1 });
   pane.addBinding(config, 'band', { min: 0.3, max: 1, step: 0.02, label: 'lane width' });
-  pane.addBinding(config, 'cover', { min: 0, max: 1, step: 0.02 });
   hue.disabled = config.colours === 'mono';
   pane.on('change', () => {
     ({ pattern, rides } = build());
@@ -83,9 +84,28 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     hue.disabled = config.colours === 'mono';
   });
 
-  const strokeArc = ({ cx, cy, r }: Arc, from: number, to: number, offset = 0) => {
+  /** One unbroken stroke along a run of segments. */
+  const strokeRun = (run: Segment[]) => {
     context.beginPath();
-    context.arc(cx, cy, Math.max(0, r + offset), from, to);
+    run.forEach((segment, i) => {
+      if (segment.kind === 'line') {
+        if (i === 0) context.moveTo(...segment.from);
+        context.lineTo(...segment.to);
+        return;
+      }
+      const { centre, r, start, turn, length } = segment;
+      context.arc(...centre, r, start, start + (turn * length) / r, turn < 0);
+    });
+    context.stroke();
+  };
+
+  /** A line straight across the lane, where a segment starts or ends. */
+  const strokeAcross = (segment: Segment, end: boolean, width: number) => {
+    const { point, heading } = poseAt(segment, end);
+    const [dx, dy] = [(-heading[1] * width) / 2, (heading[0] * width) / 2];
+    context.beginPath();
+    context.moveTo(point[0] - dx, point[1] - dy);
+    context.lineTo(point[0] + dx, point[1] + dy);
     context.stroke();
   };
 
@@ -98,8 +118,8 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     const scale = Math.floor(
       Math.min((width - MARGIN * 2) / (x1 - x0), (height - MARGIN * 2) / (y1 - y0))
     );
-    const rail = 1.25 / scale;
-    const { band, cover, style } = config;
+    const rail = 1.5 / scale;
+    const { band, style } = config;
 
     context.save();
     context.translate(
@@ -109,45 +129,35 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     context.scale(scale, scale);
     context.lineCap = 'butt';
 
-    const pieces = placeWalkers(rides, playhead);
-    pattern.fans.forEach((fan) => {
-      // The bed of each lane first. It is not quite opaque: what passes below shows through.
-      fan.arcs.forEach((arc) => {
-        context.globalAlpha = cover;
-        context.strokeStyle = paints.ground;
-        context.lineWidth = band;
-        strokeArc(arc, arc.from, arc.to);
-        context.globalAlpha = 1;
-        context.strokeStyle = paints.rail;
-        context.lineWidth = rail;
-        strokeArc(arc, arc.from, arc.to, band / 2);
-        strokeArc(arc, arc.from, arc.to, -band / 2);
+    // Each track is a wide stroke with a narrower one of ground inside it, which leaves the rails.
+    pattern.tracks.forEach((track) => {
+      const run = track.legs.map((leg) => leg.segment);
+      context.strokeStyle = paints.rail;
+      context.lineWidth = band + rail;
+      strokeRun(run);
+      context.strokeStyle = paints.ground;
+      context.lineWidth = band - rail;
+      strokeRun(run);
+      if (track.closed) return;
+      context.strokeStyle = paints.rail;
+      context.lineWidth = rail;
+      strokeAcross(run[0], false, band);
+      strokeAcross(run[run.length - 1], true, band);
+    });
 
-        pieces.get(arc)?.forEach(({ from, to, walker, sleepers }) => {
-          // Clear a whole lane first, so a walker passing over another is cut out from it.
-          context.strokeStyle = paints.ground;
-          context.lineWidth = 1;
-          strokeArc(arc, from, to);
-          context.strokeStyle = paints.inks[walker.ink];
-          if (style === 'solid') {
-            context.lineWidth = band;
-            strokeArc(arc, from, to);
-            return;
-          }
-          context.lineWidth = rail * 1.6;
-          strokeArc(arc, from, to, band / 2);
-          strokeArc(arc, from, to, -band / 2);
-          context.lineWidth = rail * 3;
-          sleepers.forEach((angle) => {
-            const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-            const [near, far] = [arc.r - band / 2, arc.r + band / 2];
-            context.beginPath();
-            context.moveTo(arc.cx + cos * near, arc.cy + sin * near);
-            context.lineTo(arc.cx + cos * far, arc.cy + sin * far);
-            context.stroke();
-          });
-        });
-      });
+    placeWalkers(rides, playhead).forEach(({ track, from, to, walker, ahead }) => {
+      context.strokeStyle = paints.inks[walker.ink];
+      if (style === 'solid') {
+        context.lineWidth = band;
+        strokeRun(cut(track, from, to));
+        return;
+      }
+      // Sleepers are counted back from the head and ride with it.
+      context.lineWidth = rail * 3;
+      for (let back = 0; back < to - from - 0.02; back += SLEEPER_GAP) {
+        const at = ahead ? to - back - 0.02 : from + back;
+        strokeAcross(cut(track, at, at + 0.01)[0], false, band);
+      }
     });
     context.restore();
   };
@@ -159,7 +169,7 @@ export const settings: SketchSettings = {
   pixelRatio: Math.max(2, Math.ceil(window.devicePixelRatio)),
   attributes: { colorSpace: 'display-p3' },
   animate: true,
-  duration: 12_000,
+  duration: 20_000,
   playFps: 60,
   exportFps: 60,
   framesFormat: ['mp4'],
