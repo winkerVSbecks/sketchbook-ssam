@@ -51,8 +51,6 @@ export type Track = {
   legs: Leg[];
   length: number;
   closed: boolean;
-  /** Set when this is not a lane but the ring of walkers in the star-shaped hole of a tile. */
-  hole?: Tile;
 };
 
 export type Tile = {
@@ -66,8 +64,6 @@ export type Tile = {
 export type Pattern = {
   tiles: Tile[];
   tracks: Track[];
-  /** One ring for the hole that the layers leave in the middle of each tile. */
-  holes: Track[];
   bounds: [number, number, number, number];
 };
 
@@ -522,19 +518,8 @@ export function makePattern(options: PatternOptions): Pattern {
   }
 
   const { tiles } = best!;
-  const inside = tiles.map((tile) => [0, 1, 2, 3].map((k) => cornerPieces(tile, k)));
-  const tracks = traceTracks([...outside, ...inside.flat(2)]);
-  const holes = tiles.map((hole, i): Track => {
-    // As long as the lanes that border the hole, so its walkers keep pace with the others.
-    const length = inside[i].reduce((sum, pieces) => {
-      return sum + pieces[pieces.length - 1].segments[0].length;
-    }, 0);
-    const centre: Point = [hole.x + hole.size / 2, hole.y + hole.size / 2];
-    const r = length / (Math.PI * 2);
-    const segment: Segment = { kind: 'arc', centre, r, start: 0, turn: 1, length };
-    return { legs: [{ segment, start: 0 }], length, closed: true, hole };
-  });
-
+  const inside = tiles.flatMap((tile) => [0, 1, 2, 3].flatMap((k) => cornerPieces(tile, k)));
+  const tracks = traceTracks([...outside, ...inside]);
   const points = edge.flatMap((fan) => {
     const angles = [fan.from, (fan.from + fan.to) / 2, fan.to];
     return angles.map((a) => [fan.cx + fan.radius * Math.cos(a), fan.cy + fan.radius * Math.sin(a)]);
@@ -544,7 +529,6 @@ export function makePattern(options: PatternOptions): Pattern {
   return {
     tiles,
     tracks,
-    holes,
     bounds: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
   };
 }
@@ -710,7 +694,7 @@ function tint(rides: Ride[], inks: number, rng: Rng) {
   const gap = 0.5;
   type Spot = { ride: number; at: number; point: Point; faces: Point[] };
   const spots = rides.flatMap(({ track }, ride) =>
-    (track.hole ? [] : track.legs).flatMap(({ segment, start }) => {
+    track.legs.flatMap(({ segment, start }) => {
       const count = Math.max(1, Math.round(segment.length / gap));
       return Array.from({ length: count }, (_, i): Spot => {
         const along = (segment.length * (i + 0.5)) / count;
@@ -739,19 +723,9 @@ function tint(rides: Ride[], inks: number, rng: Rng) {
     return found?.spot;
   };
   type Place = { ride: number; at: number };
-  /** The place on the ring of a hole that faces a point in that hole. */
-  const holeAt = ([x, y]: Point): Place | undefined => {
-    const ride = rides.findIndex(({ track: { hole } }) =>
-      hole ? x > hole.x && x < hole.x + hole.size && y > hole.y && y < hole.y + hole.size : false
-    );
-    if (ride < 0) return undefined;
-    const { hole, length } = rides[ride].track;
-    const angle = Math.atan2(y - hole!.y - hole!.size / 2, x - hole!.x - hole!.size / 2);
-    return { ride, at: ((angle / (Math.PI * 2) + 1) % 1) * length };
-  };
   const pairs: [Place, Place][] = spots.flatMap((spot) =>
     spot.faces.flatMap((face): [Place, Place][] => {
-      const other = nearest(face) ?? holeAt(face);
+      const other = nearest(face);
       return other ? [[spot, other]] : [];
     })
   );

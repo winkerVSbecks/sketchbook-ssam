@@ -166,8 +166,8 @@ test('the end of the loop is the start of it', () => {
   }
 });
 
-const packed = patterns.slice(0, 14).map(({ tracks, holes }, i) => ({
-  rides: makeRides([...tracks, ...holes], { seed: i, distance: 80, fill: 0, packed: true, inks: 5 }),
+const packed = patterns.slice(0, 14).map(({ tracks }, i) => ({
+  rides: makeRides(tracks, { seed: i, distance: 80, fill: 0, packed: true, inks: 5 }),
 }));
 
 test('packed walkers cover every track from end to end, nose to tail', () => {
@@ -245,8 +245,6 @@ test('settled lanes join up and stay close to one lane wide', () => {
 
 test('a cut runs over the join of a closed track', () => {
   const { tracks, shape } = settled[0];
-  const { holes } = patterns[0];
-  assert.equal(holes.length, patterns[0].tiles.length);
   for (const track of tracks) {
     const ribbon = ribbonOf(track, shape, 0.5);
     const to = track.closed ? track.length * 1.1 : track.length;
@@ -255,7 +253,7 @@ test('a cut runs over the join of a closed track', () => {
   }
 });
 
-test('lanes and holes together leave no gap', () => {
+test('the lanes leave no gap but the holes', () => {
   const contains = (shape: Point[], x: number, y: number) =>
     shape.reduce((inside, [ax, ay], i) => {
       const [bx, by] = shape[(i + 1) % shape.length];

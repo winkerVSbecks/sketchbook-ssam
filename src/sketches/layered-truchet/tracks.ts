@@ -17,10 +17,11 @@ import type { Pattern, Point } from './tracks-system';
  * The pattern and the walkers' rules are in the system file.
  *
  * Two looks: `loose` leaves open track between the walkers, `packed` covers everything with them,
- * in colours, with a ring of them in each hole between the layers.
+ * in colours. The star-shaped holes between the layers stay empty, so the ground shows there.
  *
  * `?look=` loose or packed, `?palette=` and `?ground=` for packed.
- * `?outlines=` over or only draws the edges of the lanes, with the holes between them in pink.
+ * `?outlines=true` draws the edges of the lanes over the packed look. `?geometry=true` shows only
+ * the edges, with the holes between them in pink.
  * `?seed=` picks the pattern and the walkers, `?style=` solid or sleepers, `?colours=` mono or cusp.
  */
 
@@ -46,8 +47,10 @@ const config = {
   colours: query.get('colours') ?? 'mono',
   hue: Number(query.get('hue') ?? 30),
   band: Number(query.get('band') ?? 0.74),
-  // For looking at the geometry: the edges of every lane, over the walkers or by themselves.
-  outlines: (query.get('outlines') ?? 'off') as 'off' | 'over' | 'only',
+  outlines: query.get('outlines') === 'true',
+  line: Number(query.get('line') ?? 3),
+  // For checking the pattern: the lanes without the walkers, and the holes marked.
+  geometry: query.get('geometry') === 'true',
 };
 
 const MARGIN = 72;
@@ -115,14 +118,13 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     const packed = config.look === 'packed';
     const loose = () => (config.colours === 'mono' ? MONO : cuspPaints(config.hue));
     const paints = packed ? packedPaints() : loose();
-    const tracks = packed ? [...pattern.tracks, ...pattern.holes] : pattern.tracks;
-    const rides = makeRides(tracks, { ...config, packed, inks: paints.inks.length });
+    const rides = makeRides(pattern.tracks, { ...config, packed, inks: paints.inks.length });
     // The shapes never change, so they are worked out once: both edges of every lane.
     const half = packed ? 0.5 : config.band / 2;
     const ribbons = new Map(
       pattern.tracks.map((track) => [track, ribbonOf(track, shape, half)])
     );
-    const holes = new Map(pattern.tiles.map((tile) => [tile, shape.holeOf(tile)]));
+    const holes = pattern.tiles.map((tile) => shape.holeOf(tile));
     const edges = pattern.tracks.map((track) => ribbonOf(track, shape, 0.5));
     return { pattern, paints, rides, ribbons, holes, edges };
   };
@@ -134,9 +136,7 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   pane.addBinding(config, 'lanes', { options: { 4: 4, 6: 6, 8: 8 } });
   pane.addBinding(config, 'maxTile', { min: 1, max: 3, step: 1, label: 'largest tile' });
   pane.addBinding(config, 'spiral');
-  pane.addBinding(config, 'outlines', {
-    options: { off: 'off', 'over the walkers': 'over', 'on their own': 'only' },
-  });
+  pane.addBinding(config, 'geometry', { label: 'lanes only' });
   pane.addBinding(config, 'distance', { min: 20, max: 160, step: 10, label: 'speed' });
 
   const looseFolder = pane.addFolder({ title: 'Loose' });
@@ -146,6 +146,8 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   looseFolder.addBinding(config, 'colours', { options: { mono: 'mono', 'cusp hanger': 'cusp' } });
 
   const packedFolder = pane.addFolder({ title: 'Packed' });
+  packedFolder.addBinding(config, 'outlines');
+  packedFolder.addBinding(config, 'line', { min: 1, max: 10, step: 0.5, label: 'outline width' });
   packedFolder.addBinding(config, 'longest', { min: 6, max: 40, step: 1, label: 'longest walker' });
   packedFolder.addBinding(config, 'palette', {
     options: {
@@ -177,37 +179,22 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     if (close) context.closePath();
   };
 
-  /** Every lane edge in black, and every hole that no lane runs through in pink. */
-  const drawOutlines = (pixel: number, alone: boolean) => {
+  /** Both edges of every lane. */
+  const strokeEdges = (width: number) => {
+    context.strokeStyle = '#000000';
+    context.lineWidth = width;
     context.lineJoin = 'round';
-    const strokes = [
-      { colour: '#ffffff', width: 6 },
-      { colour: '#000000', width: 2 },
-    ];
-    for (const { colour, width } of alone ? strokes.slice(1) : strokes) {
-      context.strokeStyle = colour;
-      context.lineWidth = width * pixel;
-      edges.forEach(({ left, right, track }) => {
-        if (track.closed) [left, right].forEach((side) => (trace(side, true), context.stroke()));
-        else {
-          trace([...left, ...[...right].reverse()], true);
-          context.stroke();
-        }
-      });
-    }
-    context.strokeStyle = '#ff2fb3';
-    context.fillStyle = '#ffc4ea';
-    context.lineWidth = 4 * pixel;
-    holes.forEach((outline) => {
-      trace(outline, true);
-      if (alone) context.fill();
-      context.stroke();
+    edges.forEach(({ left, right, track }) => {
+      if (track.closed) [left, right].forEach((side) => (trace(side, true), context.stroke()));
+      else {
+        trace([...left, ...[...right].reverse()], true);
+        context.stroke();
+      }
     });
   };
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
-    const alone = config.outlines === 'only';
-    context.fillStyle = alone ? '#ffffff' : paints.ground;
+    context.fillStyle = config.geometry ? '#ffffff' : paints.ground;
     context.fillRect(0, 0, width, height);
 
     const [x0, y0, x1, y1] = pattern.bounds;
@@ -226,8 +213,16 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     context.scale(scale, scale);
     context.lineCap = 'butt';
 
-    if (alone) {
-      drawOutlines(1 / scale, true);
+    if (config.geometry) {
+      strokeEdges(2 / scale);
+      context.strokeStyle = '#ff2fb3';
+      context.fillStyle = '#ffc4ea';
+      context.lineWidth = 4 / scale;
+      holes.forEach((outline) => {
+        trace(outline, true);
+        context.fill();
+        context.stroke();
+      });
       context.restore();
       return;
     }
@@ -236,25 +231,7 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
       // A hair of overlap, so no ground shows through where two edges meet.
       const lap = 0.05;
       context.lineJoin = 'round';
-      const bodies = placeWalkers(rides, playhead);
-      // The holes first, as wedges cut to the outline of the hole.
-      bodies.forEach(({ track, from, to, walker }) => {
-        if (!track.hole) return;
-        const { x, y, size } = track.hole;
-        const middle: Point = [x + size / 2, y + size / 2];
-        const turn = (Math.PI * 2) / track.length;
-        context.save();
-        trace(holes.get(track.hole)!, true);
-        context.clip();
-        context.fillStyle = paints.inks[walker.ink];
-        context.beginPath();
-        context.moveTo(...middle);
-        context.arc(...middle, size, from * turn - 0.01, to * turn);
-        context.fill();
-        context.restore();
-      });
-      bodies.forEach(({ track, from, to, walker }) => {
-        if (track.hole) return;
+      placeWalkers(rides, playhead).forEach(({ track, from, to, walker }) => {
         const { left, right } = cutRibbon(ribbons.get(track)!, from, to);
         context.strokeStyle = context.fillStyle = paints.inks[walker.ink];
         context.lineWidth = lap;
@@ -262,7 +239,7 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
         context.fill();
         context.stroke();
       });
-      if (config.outlines === 'over') drawOutlines(1 / scale, false);
+      if (config.outlines) strokeEdges(config.line / scale);
       context.restore();
       return;
     }
@@ -298,7 +275,6 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
         context.stroke();
       }
     });
-    if (config.outlines === 'over') drawOutlines(1 / scale, false);
     context.restore();
   };
 };
