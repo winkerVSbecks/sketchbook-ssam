@@ -244,29 +244,27 @@ test('settled lanes join up and stay close to one lane wide', () => {
   assert.ok(thin > 0.75 && wide < 1.4);
 });
 
-test('a track with ends runs on and stops in a half circle as wide as the lane', () => {
+test('a track with ends stops in a half circle as wide as the lane', () => {
   let ends = 0;
   for (const { tracks, shape } of settled) {
     for (const track of tracks.filter(({ closed }) => !closed)) {
       const ribbon = ribbonOf(track, shape, 0.5);
-      const at = (d: number) => {
-        const { left, right } = cutRibbon(ribbon, d, d + 1e-6);
-        const middle = [0, 1].map((k) => (left[0][k] + right[0][k]) / 2) as Point;
-        return { middle, radius: gapOf(left[0], right[0]) / 2 };
-      };
-      for (const [base, way] of [[0, -1], [track.length, 1]]) {
-        // The tip is the last half lane.
-        const foot = base + way * (CAP - 0.5);
-        const { middle, radius } = at(foot);
-        assert.ok(Math.abs(radius - at(base).radius) < 0.01, 'as wide as the lane');
-        const end = base + way * CAP;
-        const { left, right } = cutRibbon(ribbon, Math.min(foot, end), Math.max(foot, end));
+      for (const [from, to, base, inside] of [
+        [-CAP, 0, 0, 0.05],
+        [track.length, track.length + CAP, track.length, track.length - 0.05],
+      ]) {
+        const foot = cutRibbon(ribbon, base, base + 1e-6);
+        const middle = [0, 1].map((k) => (foot.left[0][k] + foot.right[0][k]) / 2) as Point;
+        const radius = gapOf(foot.left[0], foot.right[0]) / 2;
+        const { left, right } = cutRibbon(ribbon, from, to);
         [...left, ...right].forEach((point) =>
           assert.ok(Math.abs(gapOf(point, middle) - radius) < 1e-3, 'round'),
         );
         // It points away from the lane, not back over it.
-        const tip = way > 0 ? left[left.length - 1] : left[0];
-        assert.ok(gapOf(tip, at(base - way * 0.05).middle) > radius + 0.3, 'forwards');
+        const before = cutRibbon(ribbon, inside, inside + 1e-6);
+        const back = [0, 1].map((k) => (before.left[0][k] + before.right[0][k]) / 2) as Point;
+        const tip = base ? left[left.length - 1] : left[0];
+        assert.ok(gapOf(tip, back) > radius, 'forwards');
         ends++;
       }
     }

@@ -776,11 +776,8 @@ function tint(rides: Ride[], inks: number, rng: Rng) {
   }
 }
 
-/** How far a lane runs on past the end of its track, over the turn beside it, and how much it bends. */
-const RUN = 0.45;
-const CURL = 0.3;
-/** The same with the round tip: how far past the end of its track a lane reaches. */
-export const CAP = RUN + 0.5;
+/** How far the round end of a lane reaches past the end of its track. */
+export const CAP = 0.5;
 
 /** A walker as it lies now: a run of `size` lanes along the track, head first if `ahead`. */
 export type Body = { track: Track; from: number; to: number; walker: Walker; ahead: boolean };
@@ -828,12 +825,13 @@ const RIBBON_GAP = 0.12;
 
 /**
  * The edges of a whole track, `half` a width either side of its middle, settled. A track with ends
- * runs on a little past each one and stops in a half circle, like the end of a pipe.
+ * gets a half circle past each one, like the end of a pipe.
  */
 export function ribbonOf(track: Track, { place }: Shape, half: number): Ribbon {
   const ribbon: Ribbon = { at: [], left: [], right: [], track };
   track.legs.forEach(({ segment, start }, k) => {
-    const count = Math.ceil(segment.length / RIBBON_GAP);
+    // Short legs turn just as far as long ones, so they need enough points to look round.
+    const count = Math.max(24, Math.ceil(segment.length / RIBBON_GAP));
     for (let i = k ? 1 : 0; i <= count; i++) {
       const along = (segment.length * i) / count;
       ribbon.at.push(start + along);
@@ -851,47 +849,23 @@ export function ribbonOf(track: Track, { place }: Shape, half: number): Ribbon {
   return ribbon;
 }
 
-/** What a ribbon adds past its end at point `k`: a short run, `way` along the track, and a half circle. */
+/** A half circle on the end of a ribbon at point `k`, which runs on `way` along the track. */
 function roundEnd({ at, left, right }: Ribbon, k: number, way: 1 | -1) {
   const [[lx, ly], [rx, ry]] = [left[k], right[k]];
-  let [x, y] = [(lx + rx) / 2, (ly + ry) / 2];
-  const half = Math.hypot(lx - rx, ly - ry) / 2;
-  // The way the lane runs out, and which side it bends to: the shorter edge is the inner one.
-  let heading = Math.atan2((rx - lx) * way, (ly - ry) * way);
-  const walked = (side: Point[]) => {
-    let sum = 0;
-    for (let i = 0; i < 6; i++) {
-      const [a, b] = [side[k - way * i], side[k - way * (i + 1)]];
-      sum += Math.hypot(a[0] - b[0], a[1] - b[1]);
-    }
-    return sum;
-  };
-  const bend = (walked(left) < walked(right) ? 1 : -1) * way * CURL;
-  const out: { at: number; left: Point; right: Point }[] = [];
-  const add = (d: number, ahead: number, across: number) => {
-    const [fx, fy] = [Math.cos(heading), Math.sin(heading)];
-    // Left of the track is left of the way out only when both run the same way.
-    const [sx, sy] = [-fy * way * across, fx * way * across];
-    out.push({
-      at: at[k] + way * d,
-      left: [x + fx * ahead + sx, y + fy * ahead + sy],
-      right: [x + fx * ahead - sx, y + fy * ahead - sy],
-    });
-  };
+  const [mx, my] = [(lx + rx) / 2, (ly + ry) / 2];
+  // From the middle to the left edge, and the same turned to point along the track.
+  const [hx, hy] = [(lx - rx) / 2, (ly - ry) / 2];
+  const [fx, fy] = [hy * way, -hx * way];
   const steps = 16;
-  for (let i = 1; i <= steps; i++) {
-    const step = RUN / steps;
-    heading += (bend * step) / 2;
-    x += Math.cos(heading) * step * half * 2;
-    y += Math.sin(heading) * step * half * 2;
-    heading += (bend * step) / 2;
-    add(step * i, 0, half);
-  }
-  for (let i = 1; i <= steps; i++) {
-    const angle = (QUARTER * i) / steps;
-    add(RUN + 0.5 * Math.sin(angle), half * Math.sin(angle), half * Math.cos(angle));
-  }
-  return out;
+  return Array.from({ length: steps }, (_, i) => {
+    const angle = (QUARTER * (i + 1)) / steps;
+    const [out, across] = [Math.sin(angle), Math.cos(angle)];
+    return {
+      at: at[k] + way * CAP * out,
+      left: [mx + hx * across + fx * out, my + hy * across + fy * out] as Point,
+      right: [mx - hx * across + fx * out, my - hy * across + fy * out] as Point,
+    };
+  });
 }
 
 /** The two edges between two distances. On a closed track `to` can pass the join. */
