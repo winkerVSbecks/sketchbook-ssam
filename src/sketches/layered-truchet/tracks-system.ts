@@ -819,8 +819,11 @@ export function placeWalkers(rides: Ride[], playhead: number): Body[] {
 export type Ribbon = { at: number[]; left: Point[]; right: Point[]; joined: number[]; track: Track };
 
 const RIBBON_GAP = 0.12;
-/** How far before the end of a track its round tip begins: the tip then just reaches the end. */
-export const TIP = 0.52;
+/**
+ * How far before the end of a track its round tip begins. The tip is half a circle as wide as the
+ * lane, set where the lane's edge runs on into it without a corner.
+ */
+export const TIP = 0.7;
 
 /** The end of a track: the turn of its last lane round the middle of a spiral. */
 type Eye = { segment: Segment; centre: Point; foot: number; end: number };
