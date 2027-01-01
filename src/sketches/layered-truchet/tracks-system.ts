@@ -1,4 +1,5 @@
 import Random from 'canvas-sketch-util/random';
+import type { Shape } from './relax';
 
 /**
  * Layered (irregular) truchet whose arcs spiral, and nalee walkers that ride them. Pure geometry,
@@ -13,26 +14,36 @@ import Random from 'canvas-sketch-util/random';
  * Plain arcs leave a side at the layer they came in on, so round a shared corner they close into
  * rings, and a walker would be stuck in its layer. So one tile at each such corner steps its arcs:
  * layer 0 comes out as layer 1, 1 as 2, and so on. The rings turn into one spiral, and the lane
- * left over at the middle is the spiral's eye, where a track ends. A step is a straight one lane
- * long and then the same arc, so the lanes stay exactly parallel.
+ * left over at the middle is the spiral's eye, where a track ends. A stepped arc is a quarter of an
+ * ellipse, one lane longer than it is wide. It bends the whole way, and nested ellipses like these
+ * keep within a few hundredths of a lane of parallel.
+ *
+ * One tile making the whole step still leaves the spiral egg-shaped. So for drawing, all the lanes
+ * are settled together into even curves (relax.ts). What meets what does not change, only the shape.
  */
 
 export type Point = [number, number];
 
-/** A straight or a circular piece of lane. `turn` is +1 or -1, the way the angle runs. */
+/**
+ * A piece of lane. `turn` is +1 or -1, the way the angle runs. A quarter ellipse starts at the
+ * quarter angle `start`; `skip` is how far along it this piece begins.
+ */
 export type Segment =
-  | { kind: 'line'; from: Point; to: Point; length: number }
-  | { kind: 'arc'; centre: Point; r: number; start: number; turn: 1 | -1; length: number };
+  | { kind: 'arc'; centre: Point; r: number; start: number; turn: 1 | -1; length: number }
+  | {
+      kind: 'ellipse';
+      centre: Point;
+      rx: number;
+      ry: number;
+      start: number;
+      turn: 1 | -1;
+      skip: number;
+      length: number;
+    };
+type Ellipse = Extract<Segment, { kind: 'ellipse' }>;
 
 /** What one lane does between two sides of a tile, or outside the cluster. */
-export type Piece = { segments: Segment[]; ends: [Point, Point]; rim?: Rim[] };
-
-/**
- * The layers of a tile's four corners leave a star-shaped hole between them. The outermost lane of
- * each corner owns the part of the hole nearest to it: at `at` along the lane, its edge is at `edge`
- * and its share of the hole reaches out to `out`.
- */
-export type Rim = { at: number; edge: Point; out: Point };
+export type Piece = { segments: Segment[]; ends: [Point, Point] };
 
 /** One segment as a track passes through it. `start` is how far along the track it begins. */
 export type Leg = { segment: Segment; start: number };
@@ -40,8 +51,8 @@ export type Track = {
   legs: Leg[];
   length: number;
   closed: boolean;
-  /** Where the track borders a hole, with `at` counted along the track. */
-  rims: Rim[][];
+  /** Set when this is not a lane but the ring of walkers in the star-shaped hole of a tile. */
+  hole?: Tile;
 };
 
 export type Tile = {
@@ -55,6 +66,8 @@ export type Tile = {
 export type Pattern = {
   tiles: Tile[];
   tracks: Track[];
+  /** One ring for the hole that the layers leave in the middle of each tile. */
+  holes: Track[];
   bounds: [number, number, number, number];
 };
 
@@ -263,21 +276,59 @@ function cornerPieces({ x, y, size, split }: Tile, k: number): Piece[] {
   // The side with the spare lane is where the arcs arrive one layer further out.
   const [far, near] = out >= back ? [u, v] : [v, u];
   const step = Math.abs(out - back);
-  const centre: Point = [corner[0] + far[0] * step, corner[1] + far[1] * step];
   const turn = near[0] * far[1] - near[1] * far[0] > 0 ? 1 : -1;
   const start = Math.atan2(near[1], near[0]);
 
   return Array.from({ length: Math.min(out, back) }, (_, i) => {
     const r = i + 0.5;
-    const from: Point = [corner[0] + near[0] * r, corner[1] + near[1] * r];
-    const to: Point = [from[0] + far[0] * step, from[1] + far[1] * step];
-    const arc = arcPiece(centre, r, start, start + turn * QUARTER);
-    if (step === 0) return arc;
+    if (step === 0) return arcPiece(corner, r, start, start + turn * QUARTER);
+    const [a, b] = [r + step, r];
+    const [rx, ry] = far[0] ? [a, b] : [b, a];
+    const quarter: Ellipse = { kind: 'ellipse', centre: corner, rx, ry, start, turn, skip: 0, length: 0 };
     return {
-      segments: [{ kind: 'line', from, to, length: step }, ...arc.segments],
-      ends: [from, arc.ends[1]],
+      segments: [{ ...quarter, length: ellipseLength(quarter) }],
+      ends: [
+        [corner[0] + near[0] * b, corner[1] + near[1] * b],
+        [corner[0] + far[0] * a, corner[1] + far[1] * a],
+      ],
     };
   });
+}
+
+const ELLIPSE_STEPS = 256;
+const ellipseTables = new Map<string, number[]>();
+
+/** Distance along a quarter ellipse at even steps of its angle, from its start. */
+function ellipseTable({ rx, ry, start, turn }: Ellipse): number[] {
+  const upright = Math.abs(Math.cos(start)) < 0.5;
+  const name = `${rx},${ry},${upright}`;
+  const known = ellipseTables.get(name);
+  if (known) return known;
+  const table = [0];
+  const first = upright ? QUARTER : 0;
+  for (let i = 0; i < ELLIPSE_STEPS; i++) {
+    const angle = first + (turn * QUARTER * (i + 0.5)) / ELLIPSE_STEPS;
+    const speed = Math.hypot(rx * Math.sin(angle), ry * Math.cos(angle));
+    table.push(table[i] + (speed * QUARTER) / ELLIPSE_STEPS);
+  }
+  ellipseTables.set(name, table);
+  return table;
+}
+
+const ellipseLength = (segment: Ellipse) => ellipseTable(segment)[ELLIPSE_STEPS];
+
+/** The angle a distance along an ellipse piece falls on. */
+function ellipseAngle(segment: Ellipse, distance: number): number {
+  const table = ellipseTable(segment);
+  const at = Math.min(table[ELLIPSE_STEPS], Math.max(0, segment.skip + distance));
+  let [lo, hi] = [0, ELLIPSE_STEPS];
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (table[mid] <= at) lo = mid;
+    else hi = mid;
+  }
+  const t = lo + (at - table[lo]) / (table[hi] - table[lo]);
+  return segment.start + (segment.turn * QUARTER * t) / ELLIPSE_STEPS;
 }
 
 /** How far a point of a tile lies outside the layers round corner `k`. Negative is inside. */
@@ -290,38 +341,6 @@ function reachOf(split: number[], lanes: number, k: number, [px, py]: Point) {
   const [far, near] = out >= back ? along : [along[1], along[0]];
   const step = Math.abs(out - back);
   return Math.hypot(Math.max(0, far - step), near) - Math.min(out, back);
-}
-
-/** The share of the tile's hole that belongs to the outermost lane of corner `k`. */
-function rimOf({ x, y, size, split }: Tile, k: number, { segments }: Piece): Rim[] {
-  const corner: Point = [x + CORNERS[k][0] * size, y + CORNERS[k][1] * size];
-  const rim: Rim[] = [];
-  let before = 0;
-  for (const segment of segments) {
-    const count = Math.max(2, Math.ceil(segment.length * 16));
-    for (let i = before ? 1 : 0; i <= count; i++) {
-      const at = (segment.length * i) / count;
-      const { point, heading } = poseAt(slice(segment, 0, Math.max(1e-6, at)), true);
-      // The normal that points away from the corner.
-      const side =
-        heading[0] * (point[1] - corner[1]) - heading[1] * (point[0] - corner[0]) > 0 ? 1 : -1;
-      const normal: Point = [-heading[1] * side, heading[0] * side];
-      const go = (d: number): Point => [point[0] + normal[0] * d, point[1] + normal[1] * d];
-      // Out to where another corner is as near.
-      let [lo, hi] = [0, size];
-      for (let n = 0; n < 24; n++) {
-        const mid = (lo + hi) / 2;
-        const [px, py] = go(0.5 + mid);
-        const local: Point = [px - x, py - y];
-        const others = [1, 2, 3].map((j) => reachOf(split, size, (k + j) % 4, local));
-        if (Math.min(...others) > mid) lo = mid;
-        else hi = mid;
-      }
-      rim.push({ at: before + at, edge: go(0.5), out: go(0.5 + lo) });
-    }
-    before += segment.length;
-  }
-  return rim;
 }
 
 /** True when the layers round opposite corners keep clear of each other. */
@@ -438,7 +457,6 @@ export function traceTracks(pieces: Piece[]): Track[] {
     const isEnd = (at: string) => meeting.get(at)!.length === 1;
     const begin = !isEnd(head) && isEnd(tail) ? tail : head;
     const legs: Leg[] = [];
-    const rims: Rim[][] = [];
     let length = 0;
     let piece: Piece | undefined = first;
     let entry = begin;
@@ -447,12 +465,6 @@ export function traceTracks(pieces: Piece[]): Track[] {
       seen.add(now);
       const [a, b] = now.ends.map((end) => key(...end));
       const forward = entry === a;
-      if (now.rim) {
-        const whole = now.segments.reduce((sum, segment) => sum + segment.length, 0);
-        const shift = length;
-        const rim = now.rim.map((r) => ({ ...r, at: shift + (forward ? r.at : whole - r.at) }));
-        rims.push(forward ? rim : rim.reverse());
-      }
       const run = forward ? now.segments : [...now.segments].reverse().map(flip);
       run.forEach((segment) => {
         legs.push({ segment, start: length });
@@ -461,18 +473,18 @@ export function traceTracks(pieces: Piece[]): Track[] {
       entry = forward ? b : a;
       piece = meeting.get(entry)!.find((other) => other !== now);
     }
-    return [{ legs, length, closed: !isEnd(begin), rims }];
+    return [{ legs, length, closed: !isEnd(begin) }];
   });
 }
 
-const flip = (segment: Segment): Segment =>
-  segment.kind === 'line'
-    ? { ...segment, from: segment.to, to: segment.from }
-    : {
-        ...segment,
-        start: segment.start + (segment.turn * segment.length) / segment.r,
-        turn: segment.turn === 1 ? -1 : 1,
-      };
+const flip = (segment: Segment): Segment => {
+  const turn = segment.turn === 1 ? -1 : 1;
+  if (segment.kind === 'arc') {
+    return { ...segment, start: segment.start + (segment.turn * segment.length) / segment.r, turn };
+  }
+  const start = segment.start + segment.turn * QUARTER;
+  return { ...segment, start, turn, skip: ellipseLength(segment) - segment.skip - segment.length };
+};
 
 export function makePattern(options: PatternOptions): Pattern {
   const { seed, size, lanes, maxTile, spiral } = options;
@@ -509,17 +521,19 @@ export function makePattern(options: PatternOptions): Pattern {
     if (!spiral) break;
   }
 
-  // Only the deal that was kept needs its holes shared out.
   const { tiles } = best!;
-  const shared = tiles.flatMap((tile) =>
-    [0, 1, 2, 3].flatMap((k) => {
-      const pieces = cornerPieces(tile, k);
-      const outermost = pieces[pieces.length - 1];
-      outermost.rim = rimOf(tile, k, outermost);
-      return pieces;
-    })
-  );
-  const tracks = traceTracks([...outside, ...shared]);
+  const inside = tiles.map((tile) => [0, 1, 2, 3].map((k) => cornerPieces(tile, k)));
+  const tracks = traceTracks([...outside, ...inside.flat(2)]);
+  const holes = tiles.map((hole, i): Track => {
+    // As long as the lanes that border the hole, so its walkers keep pace with the others.
+    const length = inside[i].reduce((sum, pieces) => {
+      return sum + pieces[pieces.length - 1].segments[0].length;
+    }, 0);
+    const centre: Point = [hole.x + hole.size / 2, hole.y + hole.size / 2];
+    const r = length / (Math.PI * 2);
+    const segment: Segment = { kind: 'arc', centre, r, start: 0, turn: 1, length };
+    return { legs: [{ segment, start: 0 }], length, closed: true, hole };
+  });
 
   const points = edge.flatMap((fan) => {
     const angles = [fan.from, (fan.from + fan.to) / 2, fan.to];
@@ -530,6 +544,7 @@ export function makePattern(options: PatternOptions): Pattern {
   return {
     tiles,
     tracks,
+    holes,
     bounds: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
   };
 }
@@ -695,7 +710,7 @@ function tint(rides: Ride[], inks: number, rng: Rng) {
   const gap = 0.5;
   type Spot = { ride: number; at: number; point: Point; faces: Point[] };
   const spots = rides.flatMap(({ track }, ride) =>
-    track.legs.flatMap(({ segment, start }) => {
+    (track.hole ? [] : track.legs).flatMap(({ segment, start }) => {
       const count = Math.max(1, Math.round(segment.length / gap));
       return Array.from({ length: count }, (_, i): Spot => {
         const along = (segment.length * (i + 0.5)) / count;
@@ -724,28 +739,22 @@ function tint(rides: Ride[], inks: number, rng: Rng) {
     return found?.spot;
   };
   type Place = { ride: number; at: number };
+  /** The place on the ring of a hole that faces a point in that hole. */
+  const holeAt = ([x, y]: Point): Place | undefined => {
+    const ride = rides.findIndex(({ track: { hole } }) =>
+      hole ? x > hole.x && x < hole.x + hole.size && y > hole.y && y < hole.y + hole.size : false
+    );
+    if (ride < 0) return undefined;
+    const { hole, length } = rides[ride].track;
+    const angle = Math.atan2(y - hole!.y - hole!.size / 2, x - hole!.x - hole!.size / 2);
+    return { ride, at: ((angle / (Math.PI * 2) + 1) % 1) * length };
+  };
   const pairs: [Place, Place][] = spots.flatMap((spot) =>
     spot.faces.flatMap((face): [Place, Place][] => {
-      const other = nearest(face);
+      const other = nearest(face) ?? holeAt(face);
       return other ? [[spot, other]] : [];
     })
   );
-  // Across the holes, lanes meet where their shares do.
-  const rims = rides.flatMap(({ track }, ride) =>
-    track.rims.flatMap((rim, id) =>
-      rim
-        .filter(({ edge, out }, i) => i % 6 === 0 && Math.hypot(edge[0] - out[0], edge[1] - out[1]) > 0.2)
-        .map(({ at, out }) => ({ ride, at, out, id: `${ride}/${id}` }))
-    )
-  );
-  rims.forEach((a) =>
-    rims.forEach((b) => {
-      if (a.id < b.id && Math.hypot(a.out[0] - b.out[0], a.out[1] - b.out[1]) < 0.35) {
-        pairs.push([a, b]);
-      }
-    })
-  );
-
   const walkers = rides.flatMap((ride) => ride.walkers);
   const index = new Map(walkers.map((walker, i) => [walker, i]));
   const touch = walkers.map(() => new Float64Array(walkers.length));
@@ -828,75 +837,85 @@ export function placeWalkers(rides: Ride[], playhead: number): Body[] {
   });
 }
 
-/** The pieces of track between two distances, as segments cut to fit. */
-export function cut({ legs, length }: Track, from: number, to: number): Segment[] {
-  const out: Segment[] = [];
-  for (let lap = Math.floor(from / length) * length; lap < to; lap += length) {
-    let [lo, hi] = [0, legs.length - 1];
+/** Both edges of a lane, as drawn: points at the distances in `at`. */
+export type Ribbon = { at: number[]; left: Point[]; right: Point[]; track: Track };
+
+const RIBBON_GAP = 0.12;
+
+/** The edges of a whole track, `half` a width either side of its middle, settled. */
+export function ribbonOf(track: Track, { place }: Shape, half: number): Ribbon {
+  const ribbon: Ribbon = { at: [], left: [], right: [], track };
+  track.legs.forEach(({ segment, start }, k) => {
+    const count = Math.ceil(segment.length / RIBBON_GAP);
+    for (let i = k ? 1 : 0; i <= count; i++) {
+      const along = (segment.length * i) / count;
+      ribbon.at.push(start + along);
+      ribbon.left.push(place(segment, along, half));
+      ribbon.right.push(place(segment, along, -half));
+    }
+  });
+  return ribbon;
+}
+
+/** The two edges between two distances. On a closed track `to` can pass the join. */
+export function cutRibbon({ at, left, right, track }: Ribbon, from: number, to: number) {
+  const { length } = track;
+  const out: { left: Point[]; right: Point[] } = { left: [], right: [] };
+  const after = (d: number) => {
+    let [lo, hi] = [0, at.length];
     while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (legs[mid].start + lap <= from) lo = mid;
-      else hi = mid - 1;
+      const mid = (lo + hi) >> 1;
+      if (at[mid] > d) hi = mid;
+      else lo = mid + 1;
     }
-    for (let k = lo; k < legs.length && legs[k].start + lap < to; k++) {
-      const { segment, start } = legs[k];
-      const a = Math.max(0, from - lap - start);
-      const b = Math.min(segment.length, to - lap - start);
-      if (b - a > 1e-9) out.push(slice(segment, a, b));
+    return lo;
+  };
+  const add = (d: number) => {
+    const k = Math.min(at.length - 1, Math.max(1, after(d)));
+    const t = (d - at[k - 1]) / (at[k] - at[k - 1]);
+    const mix = ([ax, ay]: Point, [bx, by]: Point): Point => [ax + (bx - ax) * t, ay + (by - ay) * t];
+    out.left.push(mix(left[k - 1], left[k]));
+    out.right.push(mix(right[k - 1], right[k]));
+  };
+  for (let lap = Math.floor(from / length) * length; lap < to; lap += length) {
+    const [a, b] = [Math.max(0, from - lap), Math.min(length, to - lap)];
+    if (b - a < 1e-9) continue;
+    add(a);
+    for (let k = after(a); k < at.length && at[k] < b; k++) {
+      out.left.push(left[k]);
+      out.right.push(right[k]);
     }
+    add(b);
   }
   return out;
 }
 
-const slice = (segment: Segment, a: number, b: number): Segment => {
-  if (segment.kind === 'arc') {
-    const start = segment.start + (segment.turn * a) / segment.r;
-    return { ...segment, start, length: b - a };
-  }
-  const at = (d: number): Point => {
-    const t = d / segment.length;
-    const [p, q] = [segment.from, segment.to];
-    return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-  };
-  return { ...segment, from: at(a), to: at(b), length: b - a };
-};
+/** The part of a segment between two distances along it. */
+export const slice = (segment: Segment, a: number, b: number): Segment =>
+  segment.kind === 'arc'
+    ? { ...segment, start: segment.start + (segment.turn * a) / segment.r, length: b - a }
+    : { ...segment, skip: segment.skip + a, length: b - a };
+
+/** The angle that a distance along a segment falls on, seen from its centre. */
+export const angleAt = (segment: Segment, along: number) =>
+  segment.kind === 'arc'
+    ? segment.start + (segment.turn * along) / segment.r
+    : ellipseAngle(segment, along);
 
 /** Place and heading at the start of a segment, or at its end. */
 export function poseAt(segment: Segment, end: boolean): { point: Point; heading: Point } {
-  if (segment.kind === 'line') {
-    const { from, to, length } = segment;
+  if (segment.kind === 'ellipse') {
+    const { centre, rx, ry, turn } = segment;
+    const angle = ellipseAngle(segment, end ? segment.length : 0);
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const speed = Math.hypot(rx * sin, ry * cos);
     return {
-      point: end ? to : from,
-      heading: [(to[0] - from[0]) / length, (to[1] - from[1]) / length],
+      point: [centre[0] + rx * cos, centre[1] + ry * sin],
+      heading: [(-rx * sin * turn) / speed, (ry * cos * turn) / speed],
     };
   }
   const { centre, r, start, turn, length } = segment;
   const angle = start + (end ? (turn * length) / r : 0);
   const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
   return { point: [centre[0] + r * cos, centre[1] + r * sin], heading: [-sin * turn, cos * turn] };
-}
-
-/** What a walker between two distances covers of the holes its track borders, as polygons. */
-export function rimsBetween({ rims, length }: Track, from: number, to: number): Point[][] {
-  const mix = (p: Point, q: Point, t: number): Point => [
-    p[0] + (q[0] - p[0]) * t,
-    p[1] + (q[1] - p[1]) * t,
-  ];
-  const out: Point[][] = [];
-  for (let lap = Math.floor(from / length) * length; lap < to; lap += length) {
-    for (const rim of rims) {
-      const a = Math.max(from - lap, rim[0].at);
-      const b = Math.min(to - lap, rim[rim.length - 1].at);
-      if (b - a < 1e-6) continue;
-      const cutAt = (at: number): Rim => {
-        const k = Math.max(1, rim.findIndex((r) => r.at >= at - 1e-9));
-        const [p, q] = [rim[k - 1], rim[k]];
-        const t = (at - p.at) / (q.at - p.at);
-        return { at, edge: mix(p.edge, q.edge, t), out: mix(p.out, q.out, t) };
-      };
-      const part = [cutAt(a), ...rim.filter((r) => r.at > a && r.at < b), cutAt(b)];
-      out.push([...part.map((r) => r.edge), ...part.map((r) => r.out).reverse()]);
-    }
-  }
-  return out;
 }

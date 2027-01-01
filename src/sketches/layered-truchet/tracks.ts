@@ -5,8 +5,10 @@ import { wcagContrast } from 'culori';
 import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
 import { bilbao, ellsworthKelly, kaleidoscopic, warm } from '../../colors/found';
-import { cut, makePattern, makeRides, placeWalkers, poseAt, rimsBetween } from './tracks-system';
-import type { Segment } from './tracks-system';
+import { relax } from './relax';
+import { cutRibbon, makePattern, makeRides, placeWalkers, ribbonOf } from './tracks-system';
+import type { Shape } from './relax';
+import type { Pattern, Point } from './tracks-system';
 
 /**
  * Moving lines: nalee walkers riding layered truchet tiles of mixed sizes. The tiles stay still.
@@ -15,7 +17,7 @@ import type { Segment } from './tracks-system';
  * The pattern and the walkers' rules are in the system file.
  *
  * Two looks: `loose` leaves open track between the walkers, `packed` covers everything with them,
- * in colours, and lets the lanes swell into the holes between the layers.
+ * in colours, with a ring of them in each hole between the layers.
  *
  * `?look=` loose or packed, `?palette=` and `?ground=` for packed.
  * `?seed=` picks the pattern and the walkers, `?style=` solid or sleepers, `?colours=` mono or cusp.
@@ -93,15 +95,34 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     props.exportFrame();
   });
 
+  // Settling the lanes takes most of a second, so it only happens when the pattern itself changes.
+  let drawn: { name: string; pattern: Pattern; shape: Shape } | undefined;
+  const draw = () => {
+    const { seed, size, lanes, maxTile, spiral } = config;
+    const name = JSON.stringify([seed, size, lanes, maxTile, spiral]);
+    if (drawn?.name !== name) {
+      const pattern = makePattern(config);
+      drawn = { name, pattern, shape: relax(pattern) };
+    }
+    return drawn;
+  };
+
   const build = () => {
-    const pattern = makePattern(config);
+    const { pattern, shape } = draw();
     const packed = config.look === 'packed';
     const loose = () => (config.colours === 'mono' ? MONO : cuspPaints(config.hue));
     const paints = packed ? packedPaints() : loose();
-    const rides = makeRides(pattern.tracks, { ...config, packed, inks: paints.inks.length });
-    return { pattern, paints, rides };
+    const tracks = packed ? [...pattern.tracks, ...pattern.holes] : pattern.tracks;
+    const rides = makeRides(tracks, { ...config, packed, inks: paints.inks.length });
+    // The shapes never change, so they are worked out once: both edges of every lane.
+    const half = packed ? 0.5 : config.band / 2;
+    const ribbons = new Map(
+      pattern.tracks.map((track) => [track, ribbonOf(track, shape, half)])
+    );
+    const holes = new Map(pattern.tiles.map((tile) => [tile, shape.holeOf(tile)]));
+    return { pattern, paints, rides, ribbons, holes };
   };
-  let { pattern, paints, rides } = build();
+  let { pattern, paints, rides, ribbons, holes } = build();
 
   pane.addBinding(config, 'look', { options: { loose: 'loose', packed: 'packed' } });
   pane.addBinding(config, 'seed', { min: 1, max: 999, step: 1 });
@@ -139,33 +160,14 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   };
   showControls();
   pane.on('change', () => {
-    ({ pattern, paints, rides } = build());
+    ({ pattern, paints, rides, ribbons, holes } = build());
     showControls();
   });
 
-  /** One unbroken stroke along a run of segments. */
-  const strokeRun = (run: Segment[]) => {
+  const trace = (points: Point[], close = false) => {
     context.beginPath();
-    run.forEach((segment, i) => {
-      if (segment.kind === 'line') {
-        if (i === 0) context.moveTo(...segment.from);
-        context.lineTo(...segment.to);
-        return;
-      }
-      const { centre, r, start, turn, length } = segment;
-      context.arc(...centre, r, start, start + (turn * length) / r, turn < 0);
-    });
-    context.stroke();
-  };
-
-  /** A line straight across the lane, where a segment starts or ends. */
-  const strokeAcross = (segment: Segment, end: boolean, width: number) => {
-    const { point, heading } = poseAt(segment, end);
-    const [dx, dy] = [(-heading[1] * width) / 2, (heading[0] * width) / 2];
-    context.beginPath();
-    context.moveTo(point[0] - dx, point[1] - dy);
-    context.lineTo(point[0] + dx, point[1] + dy);
-    context.stroke();
+    points.forEach((point) => context.lineTo(...point));
+    if (close) context.closePath();
   };
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
@@ -178,7 +180,7 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
       Math.min((width - MARGIN * 2) / (x1 - x0), (height - MARGIN * 2) / (y1 - y0))
     );
     const rail = 1.5 / scale;
-    const { band, style } = config;
+    const { style } = config;
 
     context.save();
     context.translate(
@@ -192,63 +194,65 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
       // A hair of overlap, so no ground shows through where two edges meet.
       const lap = 0.05;
       context.lineJoin = 'round';
-      placeWalkers(rides, playhead).forEach(({ track, from, to, walker }) => {
+      const bodies = placeWalkers(rides, playhead);
+      // The holes first, as wedges cut to the outline of the hole.
+      bodies.forEach(({ track, from, to, walker }) => {
+        if (!track.hole) return;
+        const { x, y, size } = track.hole;
+        const middle: Point = [x + size / 2, y + size / 2];
+        const turn = (Math.PI * 2) / track.length;
+        context.save();
+        trace(holes.get(track.hole)!, true);
+        context.clip();
+        context.fillStyle = paints.inks[walker.ink];
+        context.beginPath();
+        context.moveTo(...middle);
+        context.arc(...middle, size, from * turn - 0.01, to * turn);
+        context.fill();
+        context.restore();
+      });
+      bodies.forEach(({ track, from, to, walker }) => {
+        if (track.hole) return;
+        const { left, right } = cutRibbon(ribbons.get(track)!, from, to);
         context.strokeStyle = context.fillStyle = paints.inks[walker.ink];
-        context.lineWidth = 1 + lap;
-        const run = cut(track, track.closed ? from : Math.max(0, from - lap), to);
-        strokeRun(run);
         context.lineWidth = lap;
-        // The innermost lane reaches the very middle of its turn, where a stroke leaves a pinhole.
-        run.forEach((segment) => {
-          if (segment.kind !== 'arc' || segment.r > 0.6) return;
-          const { centre, r, start, turn, length } = segment;
-          context.beginPath();
-          context.moveTo(...centre);
-          context.arc(...centre, r, start, start + (turn * length) / r, turn < 0);
-          context.closePath();
-          context.fill();
-          context.stroke();
-        });
-        rimsBetween(track, from, to).forEach((shape) => {
-          context.beginPath();
-          shape.forEach((point) => context.lineTo(...point));
-          context.closePath();
-          context.fill();
-          context.stroke();
-        });
+        trace([...left, ...right.reverse()], true);
+        context.fill();
+        context.stroke();
       });
       context.restore();
       return;
     }
 
-    // Each track is a wide stroke with a narrower one of ground inside it, which leaves the rails.
-    pattern.tracks.forEach((track) => {
-      const run = track.legs.map((leg) => leg.segment);
-      context.strokeStyle = paints.rail;
-      context.lineWidth = band + rail;
-      strokeRun(run);
-      context.strokeStyle = paints.ground;
-      context.lineWidth = band - rail;
-      strokeRun(run);
-      if (track.closed) return;
-      context.strokeStyle = paints.rail;
-      context.lineWidth = rail;
-      strokeAcross(run[0], false, band);
-      strokeAcross(run[run.length - 1], true, band);
+    context.strokeStyle = paints.rail;
+    context.lineWidth = rail;
+    ribbons.forEach(({ left, right, track }) => {
+      if (track.closed) {
+        [left, right].forEach((side) => (trace(side, true), context.stroke()));
+        return;
+      }
+      trace([...left, ...[...right].reverse()], true);
+      context.stroke();
     });
 
     placeWalkers(rides, playhead).forEach(({ track, from, to, walker, ahead }) => {
-      context.strokeStyle = paints.inks[walker.ink];
+      const ribbon = ribbons.get(track)!;
+      context.strokeStyle = context.fillStyle = paints.inks[walker.ink];
       if (style === 'solid') {
-        context.lineWidth = band;
-        strokeRun(cut(track, from, to));
+        const { left, right } = cutRibbon(ribbon, from, to);
+        context.lineWidth = rail;
+        trace([...left, ...right.reverse()], true);
+        context.fill();
+        context.stroke();
         return;
       }
       // Sleepers are counted back from the head and ride with it.
       context.lineWidth = rail * 3;
       for (let back = 0; back < to - from - 0.02; back += SLEEPER_GAP) {
         const at = ahead ? to - back - 0.02 : from + back;
-        strokeAcross(cut(track, at, at + 0.01)[0], false, band);
+        const { left, right } = cutRibbon(ribbon, at, at + 0.01);
+        trace([left[0], right[0]]);
+        context.stroke();
       }
     });
     context.restore();
