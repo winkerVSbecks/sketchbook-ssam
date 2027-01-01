@@ -20,7 +20,7 @@ import type { Pattern, Point } from './tracks-system';
  * in colours. The star-shaped holes between the layers stay empty, so the ground shows there.
  *
  * `?look=` loose or packed, `?palette=` and `?ground=` for packed.
- * `?outlines=true` draws the edges of the lanes over the packed look. `?geometry=true` shows only
+ * `?outlines=false` hides the lane edges in the packed look. `?geometry=true` shows only
  * the edges, with the holes between them in pink.
  * `?seed=` picks the pattern and the walkers, `?style=` solid or sleepers, `?colours=` mono or cusp.
  */
@@ -32,7 +32,7 @@ type PaletteName = keyof typeof PALETTES;
 const query = new URLSearchParams(window.location.search);
 const config = {
   // loose: walkers with open track between them. packed: no gaps, every walker a colour.
-  look: query.get('look') ?? 'loose',
+  look: query.get('look') ?? 'packed',
   palette: (query.get('palette') ?? 'kelly') as PaletteName,
   ground: (query.get('ground') ?? 'black') as 'black' | 'white',
   longest: Number(query.get('longest') ?? 12),
@@ -47,7 +47,7 @@ const config = {
   colours: query.get('colours') ?? 'mono',
   hue: Number(query.get('hue') ?? 30),
   band: Number(query.get('band') ?? 0.74),
-  outlines: query.get('outlines') === 'true',
+  outlines: query.get('outlines') !== 'false',
   line: Number(query.get('line') ?? 3),
   // For checking the pattern: the lanes without the walkers, and the holes marked.
   geometry: query.get('geometry') === 'true',
