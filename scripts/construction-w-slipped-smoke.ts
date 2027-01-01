@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { COLS, ROWS, compose } from '../src/sketches/construction-w/slip-system';
+import { COLS, ROWS, compose, journey } from '../src/sketches/construction-w/slip-system';
 
 for (let seed = 1; seed <= 20; seed++) {
-  const { blocks } = compose(seed);
-  assert.deepEqual(compose(seed).blocks, blocks, `seed ${seed} repeats`);
+  const blocks = compose(seed);
+  assert.deepEqual(compose(seed), blocks, `seed ${seed} repeats`);
 
   // The spine is its own twin and stays. Everything else has one, and they step apart.
   const [spine, ...rest] = blocks;
@@ -21,5 +21,15 @@ for (let seed = 1; seed <= 20; seed++) {
   }
 }
 // Short numeric seeds used to repeat in the generator, 1 and 11 among them.
-assert.notDeepEqual(compose(1).blocks, compose(11).blocks);
+assert.notDeepEqual(compose(1), compose(11));
+
+// Every stop of a journey stacks the same parts in the same order, so each one can be followed.
+const stops = journey(18, 4);
+assert.deepEqual(stops[0], compose(18));
+for (const stop of stops) {
+  assert.deepEqual(
+    stop.map((b) => [b.part, b.paint, b.pair]),
+    stops[0].map((b) => [b.part, b.paint, b.pair]),
+  );
+}
 console.log('construction-w slipped: ok');

@@ -8,6 +8,7 @@ import Random from 'canvas-sketch-util/random';
 export type Paint = 'light' | 'slate' | 'black' | 'red';
 
 export interface Block {
+  part: Part;
   x: number;
   y: number;
   w: number;
@@ -33,45 +34,64 @@ export const STEP = 12;
 
 const int = (from: number, to: number) => Random.rangeFloor(from, to + 1);
 
+/** Which rectangle it is, so it can be followed from one composition to the next. */
+export type Part = 'spine' | 'wing' | 'arm' | 'wall' | 'red' | 'slate' | 'black';
+
 const twin = (b: Block): Block => ({ ...b, x: -b.x - b.w, y: -b.y - b.h, sx: -b.sx, sy: -b.sy });
 
-function propose(): Block[] {
-  let pair = 0;
-  const block = (x: number, y: number, w: number, h: number, paint: Paint): Block => {
+/** `order` is the parts from back to front. Without one, it is drawn too. */
+function propose(order?: Part[]): Block[] {
+  const block = (
+    part: Part,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    paint: Paint,
+  ): Block => {
     const along = h > w * 1.5 && Random.chance(0.75) ? 'y' : 'x';
     const trim = along === 'y' ? Math.round(h / 3) : w > 2 ? 1 : 0;
-    return { x, y, w, h, paint, sx: Random.sign(), sy: Random.sign(), along, trim, pair: pair++ };
+    const [sx, sy] = [Random.sign(), Random.sign()];
+    return { part, x, y, w, h, paint, sx, sy, along, trim, pair: 0 };
   };
 
   // The spine is its own twin, so it has nowhere to go.
-  const spine = { ...block(0, 0, 2 * int(1, 2), 2 * int(3, 4), 'light'), sx: 0, sy: 0 };
+  const spine = { ...block('spine', 0, 0, 2 * int(1, 2), 2 * int(3, 4), 'light'), sx: 0, sy: 0 };
   spine.x = -spine.w / 2;
   spine.y = -spine.h / 2;
 
   // Back to front, working in from the ends, each pair taller than the one behind it.
   const end = int(5, COLS);
-  const wing = block(-end, 0, 2, int(4, 5), 'light');
+  const wing = block('wing', -end, 0, 2, int(4, 5), 'light');
   wing.y = -int(1, wing.h - 1);
-  const arm = block(-end + 1, 0, int(2, 3), int(5, 7), 'slate');
+  const arm = block('arm', -end + 1, 0, int(2, 3), int(5, 7), 'slate');
   arm.y = -int(2, arm.h - 1);
-  const wall = block(-end + 2, 0, int(2, 3), int(6, 7), 'light');
+  const wall = block('wall', -end + 2, 0, int(2, 3), int(6, 7), 'light');
   wall.y = -int(3, wall.h);
-  const red = block(-int(1, 3), 0, 2, int(6, 8), 'red');
+  const red = block('red', -int(1, 3), 0, 2, int(6, 8), 'red');
   red.y = -int(2, red.h - 1);
 
   // Two pairs of equal blocks in front, one a slate and the other a black.
   const [w, h] = [2, int(5, 6)];
-  const fronts = Random.shuffle(['slate', 'black']).map((paint: Paint) =>
-    block(int(-5, 3), -int(h - 1, ROWS - 1), w, h, paint),
-  );
+  const front = (part: 'slate' | 'black') => {
+    const b = block(part, int(-5, 3), -int(h - 1, ROWS - 1), w, h, part);
+    // The first of a pair is the one on top, so twins pass over and under each other.
+    return b.y * 2 + b.h > 0 ? twin(b) : b;
+  };
+  const isFront = (part: Part) => part === 'slate' || part === 'black';
+  const fronts: ('slate' | 'black')[] = Random.shuffle(['slate', 'black']);
+  const [lower, upper] = (order?.filter(isFront) as typeof fronts | undefined) ?? fronts;
+  const faces = { [lower]: front(lower), [upper]: front(upper) } as Record<typeof lower, Block>;
+
   const middle = Random.shuffle([arm, wall, red]);
-  return [wing, ...middle, ...fronts].reduce(
-    (all, b, i) => {
-      b.pair = i + 1;
-      return [...all, b, twin(b)];
-    },
-    [{ ...spine, pair: 0 }],
-  );
+  const parts: Record<Part, Block> = { spine, wing, arm, wall, red, ...faces };
+  const stack: Block[] = order
+    ? order.map((part) => parts[part])
+    : [spine, wing, ...middle, faces[lower], faces[upper]];
+  return stack.flatMap((b, pair) => {
+    b.pair = pair;
+    return pair ? [b, twin(b)] : [b];
+  });
 }
 
 const covers = (b: Block, x: number, y: number) =>
@@ -107,20 +127,20 @@ function span(b: Block): [number, number] {
 }
 
 function holds(blocks: Block[]) {
+  const top = Array.from({ length: ROWS * 2 }, () => new Array<number>(COLS * 2).fill(-1));
+  blocks.forEach((b, i) => {
+    for (let y = b.y + ROWS; y < b.y + b.h + ROWS; y++) {
+      for (let x = b.x + COLS; x < b.x + b.w + COLS; x++) top[y][x] = i;
+    }
+  });
   const visible = blocks.map(() => 0);
   let paint = 0;
-  const top: number[][] = [];
-  for (let y = -ROWS; y < ROWS; y++) {
-    const row: number[] = [];
-    for (let x = -COLS; x < COLS; x++) {
-      const i = seen(blocks, x, y);
-      row.push(i);
-      if (i >= 0) {
-        visible[i]++;
-        paint++;
-      }
+  for (const row of top) {
+    for (const i of row) {
+      if (i < 0) continue;
+      visible[i]++;
+      paint++;
     }
-    top.push(row);
   }
 
   // Every rectangle shows enough of itself to be read as one.
@@ -201,14 +221,70 @@ function settles(blocks: Block[]) {
   return count === ids.reduce((n, id) => n + (id >= 0 ? 1 : 0), 0);
 }
 
-export function compose(seed: number) {
+/** One composition, off the grid by its `sx` and `sy`. The same seed gives the same one. */
+export function compose(seed: number | string, order?: Part[]) {
   // Not the bare number: this generator repeats short seeds, so 1 and 11 would match.
   Random.setSeed(`slip-${seed}`);
   for (let tries = 1; tries <= 5_000_000; tries++) {
-    const blocks = propose();
-    if (holds(blocks)) return { blocks, tries };
+    const blocks = propose(order);
+    if (holds(blocks)) return blocks;
   }
   throw new Error(`Seed ${seed} found no composition`);
+}
+
+const clamp = (t: number) => Math.min(1, Math.max(0, t));
+/** Eased progress of `t` from `from` to `to`, both shares of the time at one stop. */
+const ease = (t: number, from: number, to: number) => {
+  const u = clamp((t - from) / (to - from));
+  return u < 0.5 ? 8 * u ** 4 : 1 - 8 * (1 - u) ** 4;
+};
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/**
+ * A block part of the way from one stop to the next, and how far off the grid it is, 0 to 1.
+ * It holds, locks, goes across, goes up or down, and steps off. It is only ever off the grid at
+ * a stop, so the bars open and close where they belong.
+ */
+export function travel(from: Block, to: Block, time: number, last: number): [Block, number] {
+  const t = time - (0.03 * from.pair) / last;
+  const [across, along] = [ease(t, 0.5, 0.74), ease(t, 0.6, 0.86)];
+  const at = {
+    ...(t < 0.68 ? from : to),
+    x: mix(from.x, to.x, across),
+    w: mix(from.w, to.w, across),
+    y: mix(from.y, to.y, along),
+    h: mix(from.h, to.h, along),
+  };
+  return [at, 1 - ease(t, 0.4, 0.5) + ease(t, 0.86, 0.97)];
+}
+
+/** Whether twins stay clear of each other on the way, or one paint would melt into a lump. */
+function clear(from: Block[], to: Block[]) {
+  const last = from[from.length - 1].pair;
+  for (let time = 0.5; time < 0.9; time += 0.01) {
+    for (let i = 1; i < from.length; i += 2) {
+      const [b] = travel(from[i], to[i], time, last);
+      // The twin is the same block turned round the centre, so this is enough to compare them.
+      if (Math.abs(b.x * 2 + b.w) < b.w && Math.abs(b.y * 2 + b.h) < b.h) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Compositions to travel between, the first being `compose(seed)`, and round to it again. They
+ * share its order from back to front, so nothing has to jump over anything else on the way.
+ */
+export function journey(seed: number, stops: number): Block[][] {
+  const first = compose(seed);
+  const order = first.filter((_, i) => i === 0 || i % 2).map((b) => b.part);
+  const found = [first];
+  for (let tries = 1; found.length < stops; tries++) {
+    const next = compose(`${seed}-${tries}`, order);
+    const round = found.length < stops - 1 || clear(next, first);
+    if (round && clear(found[found.length - 1], next)) found.push(next);
+  }
+  return found;
 }
 
 /** The bar a block leaves after moving dx, dy pixels, as x, y, w, h in pixels. */
