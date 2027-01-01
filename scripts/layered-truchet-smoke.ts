@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 
 import { relax } from '../src/sketches/layered-truchet/relax';
 import {
-  CAP,
+  TIP,
   cutRibbon,
+  findEyes,
   makePattern,
   makeRides,
   placeWalkers,
@@ -140,7 +141,7 @@ test('walkers never overlap, and never leave a track that has ends', () => {
         byTrack(placeWalkers(rides, playhead)).forEach((bodies, { length, closed }) => {
           bodies.forEach((body, i) => {
             if (i > 0) assert.ok(body.from > bodies[i - 1].to - 1e-6, 'two walkers meet');
-            if (!closed) assert.ok(body.from >= -CAP && body.to <= length + CAP + 1e-6);
+            if (!closed) assert.ok(body.from >= 0 && body.to <= length + 1e-6);
           });
           const last = bodies[bodies.length - 1];
           if (closed) assert.ok(last.to - length < bodies[0].from + 1e-6, 'meets at the join');
@@ -178,7 +179,7 @@ test('packed walkers cover every track from end to end, nose to tail', () => {
       for (const { track } of rides) {
         const row = bodies.get(track) ?? [];
         row.slice(1).forEach((body, i) => near(body.from, row[i].to, 'seam'));
-        near(row[row.length - 1].to - row[0].from, track.length + (track.closed ? 0 : CAP * 2), 'cover');
+        near(row[row.length - 1].to - row[0].from, track.length, 'cover');
       }
     }
   }
@@ -199,7 +200,10 @@ const settled = [0, 1, 2, 10, 20, 21].map((i) => ({ ...patterns[i], shape: relax
 const gapOf = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 test('settled lanes bend all the way: the steps of a spiral have no flat part', () => {
-  const plain = { place: (segment: Parameters<typeof slice>[0], along: number) => poseAt(slice(segment, 0, along), true).point };
+  const plain = {
+    place: (segment: Parameters<typeof slice>[0], along: number) =>
+      poseAt(slice(segment, 0, along), true).point,
+  };
   /** The least that a third of a step turns, in degrees. Even bending would give 30. */
   const flattest = (place: (typeof plain)['place'], { tracks }: Pattern) =>
     Math.min(
@@ -222,7 +226,9 @@ test('settled lanes bend all the way: the steps of a spiral have no flat part', 
   const after = Math.min(
     ...settled.map((p) => flattest((segment, along) => p.shape.place(segment, along, 0), p)),
   );
-  console.log(`    flattest third turns ${before.toFixed(1)} degrees before, ${after.toFixed(1)} after`);
+  console.log(
+    `    flattest third turns ${before.toFixed(1)} degrees before, ${after.toFixed(1)} after`,
+  );
   assert.ok(after > 20 && after > before + 5);
 });
 
@@ -236,7 +242,8 @@ test('settled lanes join up and stay close to one lane wide', () => {
         if (!track.closed && Math.min(at[i], track.length - at[i]) < 2) return;
         const width = gapOf(point, right[i]);
         [thin, wide] = [Math.min(thin, width), Math.max(wide, width)];
-        if (i > 0) assert.ok(gapOf(point, left[i - 1]) < 0.45 && gapOf(right[i], right[i - 1]) < 0.45);
+        if (i > 0)
+          assert.ok(gapOf(point, left[i - 1]) < 0.45 && gapOf(right[i], right[i - 1]) < 0.45);
       });
     }
   }
@@ -244,32 +251,72 @@ test('settled lanes join up and stay close to one lane wide', () => {
   assert.ok(thin > 0.75 && wide < 1.4);
 });
 
-test('a track with ends stops in a half circle as wide as the lane', () => {
-  let ends = 0;
+test('a track with ends stops in a half circle, clear of the outline beside it', () => {
+  const clear: number[] = [];
+  const close: number[] = [];
   for (const { tracks, shape } of settled) {
-    for (const track of tracks.filter(({ closed }) => !closed)) {
-      const ribbon = ribbonOf(track, shape, 0.5);
-      for (const [from, to, base, inside] of [
-        [-CAP, 0, 0, 0.05],
-        [track.length, track.length + CAP, track.length, track.length - 0.05],
+    const eyes = findEyes(tracks);
+    const ribbons = tracks.map((track) => ribbonOf(track, shape, 0.5, eyes));
+    const { place } = shape;
+    // Every point that is drawn as an outline.
+    const outline = ribbons.flatMap((ribbon) =>
+      [ribbon.left, ribbon.right].flatMap((side, k) =>
+        side.flatMap((point, i) =>
+          ribbon.joined[i] === (k ? -1 : 1) ? [] : [{ ribbon, at: ribbon.at[i], point }],
+        ),
+      ),
+    );
+    for (const ribbon of ribbons.filter(({ track }) => !track.closed)) {
+      const { length } = ribbon.track;
+      for (const [foot, end] of [
+        [TIP, 0],
+        [length - TIP, length],
       ]) {
-        const foot = cutRibbon(ribbon, base, base + 1e-6);
-        const middle = [0, 1].map((k) => (foot.left[0][k] + foot.right[0][k]) / 2) as Point;
-        const radius = gapOf(foot.left[0], foot.right[0]) / 2;
-        const { left, right } = cutRibbon(ribbon, from, to);
-        [...left, ...right].forEach((point) =>
-          assert.ok(Math.abs(gapOf(point, middle) - radius) < 1e-3, 'round'),
+        const cap = cutRibbon(ribbon, Math.min(foot, end), Math.max(foot, end));
+        const points = [...cap.left, ...cap.right];
+        const k = end ? 0 : cap.left.length - 1;
+        const middle = [0, 1].map((n) => (cap.left[k][n] + cap.right[k][n]) / 2) as Point;
+        const radius = gapOf(cap.left[k], cap.right[k]) / 2;
+        points.forEach((p) => assert.ok(Math.abs(gapOf(p, middle) - radius) < 1e-3, 'round'));
+        // Ends on the outside of the cluster have no turn beside them to keep clear of.
+        const { legs } = ribbon.track;
+        const { segment } = legs[end ? legs.length - 1 : 0];
+        if (segment.kind !== 'arc' || segment.r !== 0.5) continue;
+        // The far part of the half circle, against every outline but that of this same end.
+        const tip = points.filter(
+          (p) => gapOf(p, cap.left[k]) > 0.6 && gapOf(p, cap.right[k]) > 0.6,
         );
-        // It points away from the lane, not back over it.
-        const before = cutRibbon(ribbon, inside, inside + 1e-6);
-        const back = [0, 1].map((k) => (before.left[0][k] + before.right[0][k]) / 2) as Point;
-        const tip = base ? left[left.length - 1] : left[0];
-        assert.ok(gapOf(tip, back) > radius, 'forwards');
-        ends++;
+        // The edge of the same lane is shared with the turn outside it, so that one is left out too.
+        const own = outline.filter((o) => o.ribbon === ribbon && Math.abs(o.at - end) < 2.4);
+        const others = outline.filter(
+          (o) =>
+            (o.ribbon !== ribbon || Math.abs(o.at - end) > 2.4) &&
+            gapOf(o.point, middle) < 4 &&
+            own.every((mine) => gapOf(mine.point, o.point) > 0.08),
+        );
+        // The same half circle set on the end of the lane would come this close.
+        const [l, r] = [0.5, -0.5].map((off) => place(segment, end ? segment.length : 0, off));
+        const way = end ? 1 : -1;
+        const past = [-0.7, -0.35, 0, 0.35, 0.7].map((angle): Point => {
+          const [hx, hy] = [(l[0] - r[0]) / 2, (l[1] - r[1]) / 2];
+          const [out, across] = [Math.cos(angle) * way, Math.sin(angle)];
+          return [
+            (l[0] + r[0]) / 2 + hx * across + hy * out,
+            (l[1] + r[1]) / 2 + hy * across - hx * out,
+          ];
+        });
+        close.push(Math.min(...past.map((p) => Math.min(...others.map((o) => gapOf(o.point, p))))));
+        clear.push(Math.min(...tip.map((p) => Math.min(...others.map((o) => gapOf(o.point, p))))));
       }
     }
   }
-  assert.ok(ends > 20);
+  const range = (list: number[]) =>
+    `${Math.min(...list).toFixed(2)} to ${Math.max(...list).toFixed(2)}`;
+  console.log(
+    `    tips stay ${range(clear)} lanes clear, ${range(close)} if they ran past the end`,
+  );
+  assert.ok(Math.min(...clear) > 0.9 && Math.max(...clear) - Math.min(...clear) < 0.3);
+  assert.ok(clear.length > 20);
 });
 
 test('a cut runs over the join of a closed track', () => {
@@ -304,12 +351,16 @@ test('the lanes leave no gap but the holes', () => {
         }
       }
     };
+    const eyes = findEyes(tracks);
+    const tips = new Set<Point[]>();
     tracks.forEach((track) => {
-      const { left, right, at } = ribbonOf(track, shape, 0.5);
-      // The round ends lie over other lanes, so they are left out of the count.
-      for (let i = 1; i < left.length; i++)
-        if (track.closed || (at[i - 1] >= 0 && at[i] <= track.length))
-          file([left[i - 1], left[i], right[i], right[i - 1]]);
+      const { left, right, at } = ribbonOf(track, shape, 0.5, eyes);
+      for (let i = 1; i < left.length; i++) {
+        const piece = [left[i - 1], left[i], right[i], right[i - 1]];
+        file(piece);
+        // The round ends lie over the turn that fills the room beside them.
+        if (!track.closed && (at[i] <= TIP || at[i - 1] >= track.length - TIP)) tips.add(piece);
+      }
     });
     tiles.forEach((tile) => file(shape.holeOf(tile)));
     for (const { x, y, size } of tiles) {
@@ -317,10 +368,10 @@ test('the lanes leave no gap but the holes', () => {
       for (let px = x + 0.51; px < x + size - 0.5; px += 0.137) {
         for (let py = y + 0.53; py < y + size - 0.5; py += 0.131) {
           const cell = filed.get(`${Math.floor(px)},${Math.floor(py)}`) ?? [];
-          const over = cell.filter((piece) => contains(piece, px, py)).length;
+          const over = cell.filter((piece) => contains(piece, px, py));
           points++;
-          if (over === 0) missed++;
-          if (over > 1) twice++;
+          if (over.length === 0) missed++;
+          if (over.filter((piece) => !tips.has(piece)).length > 1) twice++;
         }
       }
     }

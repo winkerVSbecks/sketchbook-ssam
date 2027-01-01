@@ -6,7 +6,7 @@ import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
 import { bilbao, ellsworthKelly, kaleidoscopic, warm } from '../../colors/found';
 import { relax } from './relax';
-import { CAP, cutRibbon, makePattern, makeRides, placeWalkers, ribbonOf } from './tracks-system';
+import { TIP, cutRibbon, findEyes, makePattern, makeRides, placeWalkers, ribbonOf } from './tracks-system';
 import type { Shape } from './relax';
 import type { Body, Pattern, Point, Ribbon } from './tracks-system';
 
@@ -56,8 +56,6 @@ const config = {
 const MARGIN = 72;
 const INKS = 4;
 const SLEEPER_GAP = 0.9;
-/** How much of a lane is drawn again with its round end, to hide the line the end grows out of. */
-const END = 0.6;
 
 type Paints = { ground: string; rail: string; inks: string[] };
 const MONO: Paints = { ground: '#000000', rail: '#9a9a9a', inks: Array(INKS).fill('#ffffff') };
@@ -121,13 +119,14 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     const loose = () => (config.colours === 'mono' ? MONO : cuspPaints(config.hue));
     const paints = packed ? packedPaints() : loose();
     const rides = makeRides(pattern.tracks, { ...config, packed, inks: paints.inks.length });
-    // The shapes never change, so they are worked out once: both edges of every lane.
-    const half = packed ? 0.5 : config.band / 2;
+    // The shapes never change, so they are worked out once: both edges of every lane. Packed lanes
+    // leave no room free beside the round ends, and loose ones do.
+    const eyes = findEyes(pattern.tracks);
+    const edges = pattern.tracks.map((track) => ribbonOf(track, shape, 0.5, eyes));
     const ribbons = new Map(
-      pattern.tracks.map((track) => [track, ribbonOf(track, shape, half)])
+      edges.map((edge) => [edge.track, packed ? edge : ribbonOf(edge.track, shape, config.band / 2, eyes)])
     );
     const holes = pattern.tiles.map((tile) => shape.holeOf(tile));
-    const edges = pattern.tracks.map((track) => ribbonOf(track, shape, 0.5));
     return { pattern, paints, rides, ribbons, holes, edges };
   };
   let { pattern, paints, rides, ribbons, holes, edges } = build();
@@ -187,40 +186,23 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     trace([...left, ...right.reverse()], true);
   };
 
-  /** Where lanes end: the last of the lane, and the round end that lies over the turn beside it. */
-  const endsOf = (list: Iterable<Ribbon>) =>
-    [...list].flatMap((ribbon) => {
-      const { closed, length } = ribbon.track;
-      if (closed) return [];
-      return [
-        { ribbon, from: -CAP, to: END, tip: [-CAP, 0] },
-        { ribbon, from: length - END, to: length + CAP, tip: [length, length + CAP] },
-      ];
-    });
-  type End = ReturnType<typeof endsOf>[number];
-
-  /** The line round an end, open where the lane carries on. */
-  const traceEnd = ({ ribbon, from, to }: End) => {
-    const { left, right } = cutRibbon(ribbon, from, to);
-    if (from < 0) trace([...left.reverse(), ...right]);
-    else trace([...left, ...right.reverse()]);
-  };
-
-  /** The part of each walker that lies in one end. */
-  const inEnd = ({ ribbon: { track }, from, to }: End, bodies: Body[]) =>
-    bodies.flatMap((body) => {
-      const [a, b] = [Math.max(from, body.from), Math.min(to, body.to)];
-      return body.track === track && b - a > 1e-3 ? [{ ...body, from: a, to: b }] : [];
-    });
-
-  /** Both edges of every lane, but not its ends. */
-  const strokeSides = (list: Iterable<Ribbon>) => {
-    context.lineJoin = 'round';
-    for (const ribbon of list) {
-      const { closed, length } = ribbon.track;
-      const { left, right } = closed ? ribbon : cutRibbon(ribbon, 0, length);
-      [left, right].forEach((side) => (trace(side, closed), context.stroke()));
+  /** The outlines of lanes: both edges and the round ends, but not where a lane joins an eye. */
+  const strokeLanes = (list: Iterable<Ribbon>) => {
+    context.lineJoin = context.lineCap = 'round';
+    for (const { left, right, joined, track } of list) {
+      [left, right].forEach((side) => {
+        context.beginPath();
+        let down = false;
+        side.forEach((point, i) => {
+          const hidden = joined[i] === (side === left ? 1 : -1);
+          if (!hidden) down ? context.lineTo(...point) : context.moveTo(...point);
+          down = !hidden;
+        });
+        if (track.closed && down) context.closePath();
+        context.stroke();
+      });
     }
+    context.lineCap = 'butt';
   };
 
   wrap.render = ({ width, height, playhead }: SketchProps) => {
@@ -246,13 +228,7 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     if (config.geometry) {
       context.strokeStyle = '#000000';
       context.lineWidth = 2 / scale;
-      strokeSides(edges);
-      context.fillStyle = '#ffffff';
-      endsOf(edges).forEach((end) => {
-        traceEnd(end);
-        context.fill();
-        context.stroke();
-      });
+      strokeLanes(edges);
       context.strokeStyle = '#ff2fb3';
       context.fillStyle = '#ffc4ea';
       context.lineWidth = 4 / scale;
@@ -276,36 +252,31 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
         context.fill();
         context.stroke();
       };
-      const outline = () => {
-        context.strokeStyle = '#000000';
-        context.lineWidth = config.line / scale;
-      };
       const bodies = placeWalkers(rides, playhead);
       bodies.forEach(paint);
-      if (config.outlines) {
-        outline();
-        strokeSides(edges);
-      }
-      endsOf(ribbons.values()).forEach((end) => {
-        inEnd(end, bodies).forEach(paint);
-        if (!config.outlines) return;
-        // A little longer than what was painted over, so the line it joins has no nick in it.
-        outline();
-        const more = 0.1;
-        traceEnd({ ...end, from: end.from + (end.from < 0 ? 0 : -more), to: end.to + (end.from < 0 ? more : 0) });
-        context.lineCap = 'round';
-        context.stroke();
-        context.lineCap = 'butt';
+      // The round ends again, on top of the turns that reach in beside them.
+      bodies.forEach((body) => {
+        const { closed, length } = body.track;
+        if (closed) return;
+        for (const [a, b] of [[0, TIP * 1.2], [length - TIP * 1.2, length]]) {
+          const [from, to] = [Math.max(a, body.from), Math.min(b, body.to)];
+          if (to - from > 1e-3) paint({ ...body, from, to });
+        }
       });
+      if (config.outlines) {
+        context.strokeStyle = '#000000';
+        context.lineWidth = config.line / scale;
+        strokeLanes(edges);
+      }
       context.restore();
       return;
     }
 
-    const rails = () => {
-      context.strokeStyle = paints.rail;
-      context.lineWidth = rail;
-    };
-    const paint = ({ track, from, to, walker, ahead }: Body, whole: Body) => {
+    context.strokeStyle = paints.rail;
+    context.lineWidth = rail;
+    strokeLanes(ribbons.values());
+
+    placeWalkers(rides, playhead).forEach(({ track, from, to, walker, ahead }) => {
       const ribbon = ribbons.get(track)!;
       context.strokeStyle = context.fillStyle = paints.inks[walker.ink];
       if (style === 'solid') {
@@ -317,30 +288,12 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
       }
       // Sleepers are counted back from the head and ride with it.
       context.lineWidth = rail * 3;
-      for (let back = 0; back < whole.to - whole.from - 0.02; back += SLEEPER_GAP) {
-        const at = ahead ? whole.to - back - 0.02 : whole.from + back;
-        if (at < from || at > to) continue;
+      for (let back = 0; back < to - from - 0.02; back += SLEEPER_GAP) {
+        const at = ahead ? to - back - 0.02 : from + back;
         const { left, right } = cutRibbon(ribbon, at, at + 0.01);
         trace([left[0], right[0]]);
         context.stroke();
       }
-    };
-    const bodies = placeWalkers(rides, playhead);
-    rails();
-    strokeSides(ribbons.values());
-    bodies.forEach((body) => paint(body, body));
-    endsOf(ribbons.values()).forEach((end) => {
-      // The same gap round the tip as between lanes, so it stands clear of the turn below it.
-      context.strokeStyle = context.fillStyle = paints.ground;
-      context.lineWidth = (1 - config.band) * 2;
-      const [from, to] = end.tip;
-      traceEnd({ ...end, from, to });
-      context.stroke();
-      traceEnd(end);
-      context.fill();
-      rails();
-      context.stroke();
-      bodies.forEach((body) => inEnd(end, [body]).forEach((part) => paint(part, body)));
     });
     context.restore();
   };

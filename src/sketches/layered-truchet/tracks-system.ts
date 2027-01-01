@@ -776,16 +776,10 @@ function tint(rides: Ride[], inks: number, rng: Rng) {
   }
 }
 
-/** How far the round end of a lane reaches past the end of its track. */
-export const CAP = 0.5;
-
 /** A walker as it lies now: a run of `size` lanes along the track, head first if `ahead`. */
 export type Body = { track: Track; from: number; to: number; walker: Walker; ahead: boolean };
 
-/**
- * Where every walker is at this moment of the loop. On a closed track `to` can pass the join. On one
- * with ends, walkers run on into the round end at either side.
- */
+/** Where every walker is at this moment of the loop. On a closed track `to` can pass the join. */
 export function placeWalkers(rides: Ride[], playhead: number): Body[] {
   return rides.flatMap(({ track, period, travel, direction, walkers }) => {
     const { length, closed } = track;
@@ -808,9 +802,8 @@ export function placeWalkers(rides: Ride[], playhead: number): Body[] {
         });
       }
       const bodies: Body[] = [];
-      for (let from = first - period * 2; from < length + CAP; from += period) {
-        const to = Math.min(length + CAP, from + size);
-        const body = { track, from: Math.max(-CAP, from), to };
+      for (let from = first - period; from < length; from += period) {
+        const body = { track, from: Math.max(0, from), to: Math.min(length, from + size) };
         if (body.to - body.from > 1e-3) bodies.push({ ...body, walker, ahead });
       }
       return bodies;
@@ -818,50 +811,134 @@ export function placeWalkers(rides: Ride[], playhead: number): Body[] {
   });
 }
 
-/** Both edges of a lane, as drawn: points at the distances in `at`. */
-export type Ribbon = { at: number[]; left: Point[]; right: Point[]; track: Track };
+/**
+ * Both edges of a lane, as drawn: points at the distances in `at`. `joined` marks where the left
+ * edge (1) or the right one (-1) is no outline, because the lane also fills the room that the end of
+ * a lane leaves free.
+ */
+export type Ribbon = { at: number[]; left: Point[]; right: Point[]; joined: number[]; track: Track };
 
 const RIBBON_GAP = 0.12;
+/** How far before the end of a track its round tip begins: the tip then just reaches the end. */
+export const TIP = 0.52;
+
+/** The end of a track: the turn of its last lane round the middle of a spiral. */
+type Eye = { segment: Segment; centre: Point; foot: number; end: number };
+
+/** Every end that lies in the middle of a spiral, with the angles between which its lane tapers off. */
+export function findEyes(tracks: Track[]): Eye[] {
+  return tracks
+    .filter(({ closed }) => !closed)
+    .flatMap(({ legs }) => {
+      const [first, last] = [legs[0].segment, legs[legs.length - 1].segment];
+      return [
+        { segment: last, foot: last.length - TIP, end: last.length },
+        { segment: first, foot: TIP, end: 0 },
+      ];
+    })
+    // A lane can also end on the outside of the cluster, where no turn lies beside it.
+    .filter(({ segment }) => segment.kind === 'arc' && segment.r === 0.5)
+    .map(({ segment, foot, end }) => ({
+      segment,
+      centre: segment.centre,
+      foot: angleAt(segment, foot),
+      end: angleAt(segment, end),
+    }));
+}
+
+const sameSpot = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
 
 /**
  * The edges of a whole track, `half` a width either side of its middle, settled. A track with ends
- * gets a half circle past each one, like the end of a pipe.
+ * stops in half circles. With `eyes`, the straight line that the end used to stop
+ * at is no outline, and a turn at full width also takes the room beside the tip.
  */
-export function ribbonOf(track: Track, { place }: Shape, half: number): Ribbon {
-  const ribbon: Ribbon = { at: [], left: [], right: [], track };
-  track.legs.forEach(({ segment, start }, k) => {
+export function ribbonOf(track: Track, { place }: Shape, half: number, eyes: Eye[] = []): Ribbon {
+  const { legs, length, closed } = track;
+  const ribbon: Ribbon = { at: [], left: [], right: [], joined: [], track };
+  const add = (at: number, left: Point, right: Point, joined: number) => {
+    ribbon.at.push(at);
+    ribbon.left.push(left);
+    ribbon.right.push(right);
+    ribbon.joined.push(joined);
+  };
+  legs.forEach(({ segment, start }, k) => {
     // Short legs turn just as far as long ones, so they need enough points to look round.
     const count = Math.max(24, Math.ceil(segment.length / RIBBON_GAP));
+    const radii = segment.kind === 'arc' ? [segment.r, segment.r] : [segment.rx, segment.ry];
+    const beside = eyes.filter(({ centre }) => sameSpot(centre, segment.centre));
+    const stepped = segment.kind === 'ellipse' && Math.min(...radii) < 1;
+    /** The eye whose free room this lane takes, at a distance along it. */
+    const taking = (along: number) => {
+      // At its two ends, a leg goes by what it does just inside them.
+      const inside = Math.min(segment.length - 1e-4, Math.max(1e-4, along));
+      return radii[0] === 1.5 && radii[1] === 1.5
+        ? beside.find(({ foot, end }) => {
+            const turn = Math.PI * 2;
+            const gone = (((angleAt(segment, inside) - foot) * Math.sign(end - foot)) % turn + turn) % turn;
+            return gone < Math.abs(end - foot);
+          })
+        : undefined;
+    };
+    const inner = segment.turn;
+    const put = (along: number, eye?: Eye) => {
+      const [left, right] = [half, -half].map((off) =>
+        // Towards the middle the lane reaches as far as the point that the end turns about.
+        eye && half === 0.5 && Math.sign(off) === inner ? place(eye.segment, 0, eye.segment.turn * 0.5) : place(segment, along, off)
+      );
+      add(start + along, left, right, eye || (stepped && beside.length > 0) ? inner : 0);
+    };
+    let before = taking(0);
     for (let i = k ? 1 : 0; i <= count; i++) {
       const along = (segment.length * i) / count;
-      ribbon.at.push(start + along);
-      ribbon.left.push(place(segment, along, half));
-      ribbon.right.push(place(segment, along, -half));
+      const at = start + along;
+      const eye = taking(along);
+      if (i && !eye !== !before) {
+        // The edge changes exactly beside the foot of the tip.
+        let [lo, hi] = [(segment.length * (i - 1)) / count, along];
+        for (let n = 0; n < 30; n++) {
+          const mid = (lo + hi) / 2;
+          if (!taking(mid) === !before) lo = mid;
+          else hi = mid;
+        }
+        put(lo, before);
+        put(hi, eye);
+      }
+      before = eye;
+      if (closed || (at > TIP && at < length - TIP)) put(along, eye);
     }
   });
-  if (!track.closed) {
-    const last = ribbon.at.length - 1;
-    const [tail, head] = [roundEnd(ribbon, 0, -1), roundEnd(ribbon, last, 1)];
-    ribbon.at = [...tail.map((p) => p.at).reverse(), ...ribbon.at, ...head.map((p) => p.at)];
-    ribbon.left = [...tail.map((p) => p.left).reverse(), ...ribbon.left, ...head.map((p) => p.left)];
-    ribbon.right = [...tail.map((p) => p.right).reverse(), ...ribbon.right, ...head.map((p) => p.right)];
-  }
+  if (closed) return ribbon;
+
+  // Round both ends off, from the full width of the lane at the foot of each tip.
+  const [first, last] = [legs[0].segment, legs[legs.length - 1].segment];
+  const foot = (segment: Segment, along: number) =>
+    [half, -half].map((off) => place(segment, along, off)) as [Point, Point];
+  const tail = halfCircle(foot(first, TIP), -1).map((p) => ({ ...p, at: TIP * (1 - p.out) }));
+  const head = halfCircle(foot(last, last.length - TIP), 1).map((p) => ({
+    ...p,
+    at: length - TIP * (1 - p.out),
+  }));
+  const middle = { ...ribbon };
+  Object.assign(ribbon, { at: [], left: [], right: [], joined: [] });
+  tail.reverse().forEach((p) => add(p.at, p.left, p.right, 0));
+  middle.at.forEach((at, i) => add(at, middle.left[i], middle.right[i], middle.joined[i]));
+  head.forEach((p) => add(p.at, p.left, p.right, 0));
   return ribbon;
 }
 
-/** A half circle on the end of a ribbon at point `k`, which runs on `way` along the track. */
-function roundEnd({ at, left, right }: Ribbon, k: number, way: 1 | -1) {
-  const [[lx, ly], [rx, ry]] = [left[k], right[k]];
+/** A half circle on the left and right ends of a cut across a lane, `way` along the track. */
+function halfCircle([[lx, ly], [rx, ry]]: [Point, Point], way: 1 | -1) {
   const [mx, my] = [(lx + rx) / 2, (ly + ry) / 2];
   // From the middle to the left edge, and the same turned to point along the track.
   const [hx, hy] = [(lx - rx) / 2, (ly - ry) / 2];
   const [fx, fy] = [hy * way, -hx * way];
-  const steps = 16;
-  return Array.from({ length: steps }, (_, i) => {
-    const angle = (QUARTER * (i + 1)) / steps;
+  const steps = 24;
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const angle = (QUARTER * i) / steps;
     const [out, across] = [Math.sin(angle), Math.cos(angle)];
     return {
-      at: at[k] + way * CAP * out,
+      out,
       left: [mx + hx * across + fx * out, my + hy * across + fy * out] as Point,
       right: [mx - hx * across + fx * out, my - hy * across + fy * out] as Point,
     };
@@ -888,10 +965,8 @@ export function cutRibbon({ at, left, right, track }: Ribbon, from: number, to: 
     out.left.push(mix(left[k - 1], left[k]));
     out.right.push(mix(right[k - 1], right[k]));
   };
-  const [least, most] = [at[0], at[at.length - 1]];
-  const first = track.closed ? Math.floor(from / length) * length : 0;
-  for (let lap = first; lap < (track.closed ? to : 1); lap += length) {
-    const [a, b] = [Math.max(least, from - lap), Math.min(most, to - lap)];
+  for (let lap = Math.floor(from / length) * length; lap < to; lap += length) {
+    const [a, b] = [Math.max(0, from - lap), Math.min(length, to - lap)];
     if (b - a < 1e-9) continue;
     add(a);
     for (let k = after(a); k < at.length && at[k] < b; k++) {
