@@ -10,6 +10,7 @@ import {
   makeRides,
   placeWalkers,
   poseAt,
+  rimsBetween,
 } from '../src/sketches/layered-truchet/tracks-system';
 import type { Body, Pattern, Track } from '../src/sketches/layered-truchet/tracks-system';
 
@@ -170,6 +171,93 @@ test('the end of the loop is the start of it', () => {
       assert.deepEqual(covered(first.get(track), track), covered(last.get(track), track)),
     );
   }
+});
+
+const packed = patterns.slice(0, 14).map(({ tiles, tracks }, i) => ({
+  tiles,
+  rides: makeRides(tracks, { seed: i, distance: 80, fill: 0, packed: true, inks: 5 }),
+}));
+
+test('packed walkers cover every track from end to end, nose to tail', () => {
+  for (const { rides } of packed) {
+    for (const playhead of [0, 0.29, 0.64, 1]) {
+      const bodies = byTrack(placeWalkers(rides, playhead));
+      for (const { track } of rides) {
+        const row = bodies.get(track) ?? [];
+        row.slice(1).forEach((body, i) => near(body.from, row[i].to, 'seam'));
+        near(row[row.length - 1].to - row[0].from, track.length, 'cover');
+      }
+    }
+  }
+});
+
+test('packed walkers that touch nose to tail never share a colour', () => {
+  for (const { rides } of packed) {
+    for (const { walkers } of rides) {
+      assert.ok(walkers.length > 1);
+      walkers.forEach((walker, i) =>
+        assert.notEqual(walker.ink, walkers[(i + 1) % walkers.length].ink),
+      );
+    }
+  }
+});
+
+test('the holes between the layers are filled as well', () => {
+  const insidePolygon = (shape: number[][], x: number, y: number) =>
+    shape.reduce((inside, [ax, ay], i) => {
+      const [bx, by] = shape[(i + 1) % shape.length];
+      return ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax ? !inside : inside;
+    }, false);
+  let holes = 0;
+  let missed = 0;
+  for (const { tiles, rides } of packed.slice(0, 5)) {
+    const middles = new Map<string, number[][]>();
+    const cell = (x: number, y: number) => `${Math.floor(x)},${Math.floor(y)}`;
+    rides.forEach(({ track }) =>
+      sample(track, 0.2).forEach(({ point }) => {
+        const at = cell(point[0], point[1]);
+        middles.set(at, [...(middles.get(at) ?? []), point]);
+      }),
+    );
+    const onLane = (x: number, y: number) =>
+      [-1, 0, 1].some((dx) =>
+        [-1, 0, 1].some((dy) =>
+          (middles.get(cell(x + dx, y + dy)) ?? []).some(
+            (m) => Math.hypot(m[0] - x, m[1] - y) < 0.52,
+          ),
+        ),
+      );
+    const shapes = rides
+      .flatMap(({ track }) => rimsBetween(track, 0, track.length))
+      .map((shape) => {
+        const [xs, ys] = [shape.map((q) => q[0]), shape.map((q) => q[1])];
+        return {
+          shape,
+          x0: Math.min(...xs),
+          x1: Math.max(...xs),
+          y0: Math.min(...ys),
+          y1: Math.max(...ys),
+        };
+      });
+    const covered = (x: number, y: number) =>
+      shapes.some(
+        ({ shape, x0, x1, y0, y1 }) =>
+          x >= x0 && x <= x1 && y >= y0 && y <= y1 && insidePolygon(shape, x, y),
+      );
+    for (const { x, y, size } of tiles) {
+      for (let px = x + 0.11; px < x + size; px += 0.23) {
+        for (let py = y + 0.13; py < y + size; py += 0.23) {
+          // Further than half a lane from the middle of every lane: a hole.
+          if (onLane(px, py)) continue;
+          holes++;
+          if (!covered(px, py)) missed++;
+        }
+      }
+    }
+  }
+  console.log(`    ${holes} points in holes, ${missed} left open`);
+  assert.ok(holes > 200);
+  assert.ok(missed / holes < 0.01);
 });
 
 console.log(`${passed} passed`);

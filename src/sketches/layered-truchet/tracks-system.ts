@@ -25,11 +25,24 @@ export type Segment =
   | { kind: 'arc'; centre: Point; r: number; start: number; turn: 1 | -1; length: number };
 
 /** What one lane does between two sides of a tile, or outside the cluster. */
-export type Piece = { segments: Segment[]; ends: [Point, Point] };
+export type Piece = { segments: Segment[]; ends: [Point, Point]; rim?: Rim[] };
+
+/**
+ * The layers of a tile's four corners leave a star-shaped hole between them. The outermost lane of
+ * each corner owns the part of the hole nearest to it: at `at` along the lane, its edge is at `edge`
+ * and its share of the hole reaches out to `out`.
+ */
+export type Rim = { at: number; edge: Point; out: Point };
 
 /** One segment as a track passes through it. `start` is how far along the track it begins. */
 export type Leg = { segment: Segment; start: number };
-export type Track = { legs: Leg[]; length: number; closed: boolean };
+export type Track = {
+  legs: Leg[];
+  length: number;
+  closed: boolean;
+  /** Where the track borders a hole, with `at` counted along the track. */
+  rims: Rim[][];
+};
 
 export type Tile = {
   x: number;
@@ -267,18 +280,53 @@ function cornerPieces({ x, y, size, split }: Tile, k: number): Piece[] {
   });
 }
 
+/** How far a point of a tile lies outside the layers round corner `k`. Negative is inside. */
+function reachOf(split: number[], lanes: number, k: number, [px, py]: Point) {
+  const [out, back] = held(split, lanes, k);
+  const u = ALONG[k];
+  const v = ALONG[(k + 3) % 4];
+  const [dx, dy] = [px - CORNERS[k][0] * lanes, py - CORNERS[k][1] * lanes];
+  const along = [dx * u[0] + dy * u[1], -(dx * v[0] + dy * v[1])];
+  const [far, near] = out >= back ? along : [along[1], along[0]];
+  const step = Math.abs(out - back);
+  return Math.hypot(Math.max(0, far - step), near) - Math.min(out, back);
+}
+
+/** The share of the tile's hole that belongs to the outermost lane of corner `k`. */
+function rimOf({ x, y, size, split }: Tile, k: number, { segments }: Piece): Rim[] {
+  const corner: Point = [x + CORNERS[k][0] * size, y + CORNERS[k][1] * size];
+  const rim: Rim[] = [];
+  let before = 0;
+  for (const segment of segments) {
+    const count = Math.max(2, Math.ceil(segment.length * 16));
+    for (let i = before ? 1 : 0; i <= count; i++) {
+      const at = (segment.length * i) / count;
+      const { point, heading } = poseAt(slice(segment, 0, Math.max(1e-6, at)), true);
+      // The normal that points away from the corner.
+      const side =
+        heading[0] * (point[1] - corner[1]) - heading[1] * (point[0] - corner[0]) > 0 ? 1 : -1;
+      const normal: Point = [-heading[1] * side, heading[0] * side];
+      const go = (d: number): Point => [point[0] + normal[0] * d, point[1] + normal[1] * d];
+      // Out to where another corner is as near.
+      let [lo, hi] = [0, size];
+      for (let n = 0; n < 24; n++) {
+        const mid = (lo + hi) / 2;
+        const [px, py] = go(0.5 + mid);
+        const local: Point = [px - x, py - y];
+        const others = [1, 2, 3].map((j) => reachOf(split, size, (k + j) % 4, local));
+        if (Math.min(...others) > mid) lo = mid;
+        else hi = mid;
+      }
+      rim.push({ at: before + at, edge: go(0.5), out: go(0.5 + lo) });
+    }
+    before += segment.length;
+  }
+  return rim;
+}
+
 /** True when the layers round opposite corners keep clear of each other. */
 function splitFits(split: number[], lanes: number) {
-  const reach = (k: number, [px, py]: Point) => {
-    const [out, back] = held(split, lanes, k);
-    const u = ALONG[k];
-    const v = ALONG[(k + 3) % 4];
-    const [dx, dy] = [px - CORNERS[k][0] * lanes, py - CORNERS[k][1] * lanes];
-    const along = [dx * u[0] + dy * u[1], -(dx * v[0] + dy * v[1])];
-    const [far, near] = out >= back ? along : [along[1], along[0]];
-    const step = Math.abs(out - back);
-    return Math.hypot(Math.max(0, far - step), near) - Math.min(out, back);
-  };
+  const reach = (k: number, point: Point) => reachOf(split, lanes, k, point);
   const samples = Array.from({ length: lanes * 4 + 1 }, (_, i) => i / 4);
   return [0, 1].every((k) =>
     samples.every((x) =>
@@ -390,6 +438,7 @@ export function traceTracks(pieces: Piece[]): Track[] {
     const isEnd = (at: string) => meeting.get(at)!.length === 1;
     const begin = !isEnd(head) && isEnd(tail) ? tail : head;
     const legs: Leg[] = [];
+    const rims: Rim[][] = [];
     let length = 0;
     let piece: Piece | undefined = first;
     let entry = begin;
@@ -398,6 +447,12 @@ export function traceTracks(pieces: Piece[]): Track[] {
       seen.add(now);
       const [a, b] = now.ends.map((end) => key(...end));
       const forward = entry === a;
+      if (now.rim) {
+        const whole = now.segments.reduce((sum, segment) => sum + segment.length, 0);
+        const shift = length;
+        const rim = now.rim.map((r) => ({ ...r, at: shift + (forward ? r.at : whole - r.at) }));
+        rims.push(forward ? rim : rim.reverse());
+      }
       const run = forward ? now.segments : [...now.segments].reverse().map(flip);
       run.forEach((segment) => {
         legs.push({ segment, start: length });
@@ -406,7 +461,7 @@ export function traceTracks(pieces: Piece[]): Track[] {
       entry = forward ? b : a;
       piece = meeting.get(entry)!.find((other) => other !== now);
     }
-    return [{ legs, length, closed: !isEnd(begin) }];
+    return [{ legs, length, closed: !isEnd(begin), rims }];
   });
 }
 
@@ -439,7 +494,7 @@ export function makePattern(options: PatternOptions): Pattern {
 
   // Cut and deal several times and keep the one that leaves the fewest closed tracks.
   const outside = edge.flatMap(fanPieces);
-  let best: { tiles: Tile[]; tracks: Track[]; closed: number } | undefined;
+  let best: { tiles: Tile[]; closed: number } | undefined;
   for (let i = 0; i < DEALS && !(best?.closed === 0); i++) {
     const squares = makeTiles(rng, region, size, maxTile).map((tile) => ({
       x: tile.x * lanes,
@@ -450,9 +505,21 @@ export function makePattern(options: PatternOptions): Pattern {
     const inside = tiles.flatMap((tile) => [0, 1, 2, 3].flatMap((k) => cornerPieces(tile, k)));
     const tracks = traceTracks([...outside, ...inside]);
     const closed = tracks.filter((track) => track.closed).length;
-    if (!best || (spiral && closed < best.closed)) best = { tiles, tracks, closed };
+    if (!best || (spiral && closed < best.closed)) best = { tiles, closed };
     if (!spiral) break;
   }
+
+  // Only the deal that was kept needs its holes shared out.
+  const { tiles } = best!;
+  const shared = tiles.flatMap((tile) =>
+    [0, 1, 2, 3].flatMap((k) => {
+      const pieces = cornerPieces(tile, k);
+      const outermost = pieces[pieces.length - 1];
+      outermost.rim = rimOf(tile, k, outermost);
+      return pieces;
+    })
+  );
+  const tracks = traceTracks([...outside, ...shared]);
 
   const points = edge.flatMap((fan) => {
     const angles = [fan.from, (fan.from + fan.to) / 2, fan.to];
@@ -461,8 +528,8 @@ export function makePattern(options: PatternOptions): Pattern {
   const xs = points.map(([x]) => x);
   const ys = points.map(([, y]) => y);
   return {
-    tiles: best!.tiles,
-    tracks: best!.tracks,
+    tiles,
+    tracks,
     bounds: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
   };
 }
@@ -476,9 +543,16 @@ export type Walker = {
   /** How much of it draws in and lets out again, 0 to 1 of its length, and where it starts. */
   draw: number;
   phase: number;
+  /**
+   * When packed, its head and its tail are borders it shares with its neighbours. Each border leans
+   * forward and back by `lean` lanes, so one walker gains what the other gives.
+   */
+  borders?: { head: Border; tail: Border };
   /** Picks its colour. */
   ink: number;
 };
+
+export type Border = { lean: number; phase: number };
 
 export type Ride = {
   track: Track;
@@ -499,12 +573,17 @@ export type RideOptions = {
   distance: number;
   /** Share of each track the walkers claim, 0 to 1. */
   fill: number;
+  /** Claim every cell, nose to tail, and colour walkers so that neighbours differ. */
+  packed?: boolean;
+  /** Longest a packed walker starts out, in lanes. Longer than a turn, and it runs beside itself. */
+  longest?: number;
   inks: number;
 };
 
 const LONGEST = 70;
 /** Bodies boxed in before this many cells are let go: on the lanes they only read as chips. */
 const SHORTEST = 3;
+const PACKED_SHORTEST = 4;
 
 /**
  * Nalee on a line. A track is a row of cells. Walkers start on cells of their own and take turns to
@@ -512,13 +591,13 @@ const SHORTEST = 3;
  * is claimed. Then the whole row moves along the track together, so no walker ever meets another.
  */
 export function makeRides(tracks: Track[], options: RideOptions): Ride[] {
-  const { seed, distance, fill, inks } = options;
+  const { seed, distance, fill, packed = false, longest: reach = 14, inks } = options;
   const rng = Random.createRandom(`rides-${seed}`) as Rng;
 
   // Inks are dealt in turn rather than drawn, so neighbouring tracks rarely share one.
   let dealt = 0;
 
-  return tracks.map((track) => {
+  const rides = tracks.map((track): Ride => {
     // A closed track has to hold a whole number of periods. One with ends can take any.
     const repeats = Math.max(1, Math.round(track.length / distance));
     const period = track.closed ? track.length / repeats : distance;
@@ -533,18 +612,19 @@ export function makeRides(tracks: Track[], options: RideOptions): Ride[] {
     const bodies: Claim[] = [];
     const spawn = () => {
       const open = Array.from({ length: count }, (_, i) => i).filter(
-        (i) => isFree(i - 1) && isFree(i) && isFree(i + 1)
+        (i) => isFree(i) && (packed || (isFree(i - 1) && isFree(i + 1)))
       );
       if (open.length === 0) return false;
       const start = rng.pick(open) as number;
       claimed.add(start);
-      const limit = Math.round(4 + (LONGEST - 4) * rng.value() ** 1.6);
+      const longest = packed ? Math.min(reach, count / 2) : LONGEST;
+      const limit = Math.round(4 + Math.max(0, longest - 4) * rng.value() ** (packed ? 1 : 1.6));
       bodies.push({ start, cells: 1, limit, alive: true });
       return true;
     };
 
-    const goal = Math.min(count - 1, Math.max(1, Math.round(count * fill)));
-    while (fill > 0 && claimed.size < goal) {
+    const goal = packed ? count : Math.min(count - 1, Math.max(1, Math.round(count * fill)));
+    while (goal > 0 && (packed || fill > 0) && claimed.size < goal) {
       const alive = bodies.filter((body) => body.alive);
       if (alive.length === 0) {
         if (!spawn()) break;
@@ -553,7 +633,7 @@ export function makeRides(tracks: Track[], options: RideOptions): Ride[] {
       for (const body of alive) {
         const next = body.start + body.cells;
         // The cell beyond has to be free too, which keeps a gap. Its own tail counts.
-        if (body.cells >= body.limit || !isFree(next) || !isFree(next + 1)) body.alive = false;
+        if (body.cells >= body.limit || !isFree(next) || !(packed || isFree(next + 1))) body.alive = false;
         else if (claimed.size < goal) {
           claimed.add(at(next));
           body.cells++;
@@ -561,11 +641,38 @@ export function makeRides(tracks: Track[], options: RideOptions): Ride[] {
       }
     }
 
+    const direction = rng.boolean() ? 1 : -1;
+    if (packed) {
+      // Walkers that were boxed in hand their cells to the one behind, which then reaches the next.
+      const order = bodies.sort((a, b) => a.start - b.start);
+      for (let i = 0; i < order.length && order.length > 2; ) {
+        if (order[i].cells >= PACKED_SHORTEST) i++;
+        else {
+          order[(i + order.length - 1) % order.length].cells += order[i].cells;
+          order.splice(i, 1);
+          if (i > 0) i--;
+        }
+      }
+      const borders = order.map(({ cells }, i): Border => {
+        const next = order[(i + 1) % order.length].cells;
+        return { lean: Math.min(cells, next) * cell * rng.range(0.1, 0.35), phase: rng.value() };
+      });
+      const walkers = order.map(({ start, cells }, i) => ({
+        tail: start * cell,
+        head: (start + cells) * cell,
+        draw: 0,
+        phase: 0,
+        borders: { head: borders[i], tail: borders[(i + order.length - 1) % order.length] },
+        ink: 0,
+      }));
+      return { track, period, travel, direction, walkers };
+    }
+
     return {
       track,
       period,
       travel,
-      direction: rng.boolean() ? 1 : -1,
+      direction,
       walkers: bodies.filter((body) => body.cells >= Math.min(SHORTEST, count - 1)).map(({ start, cells }) => ({
         tail: start * cell,
         head: (start + cells) * cell,
@@ -575,6 +682,115 @@ export function makeRides(tracks: Track[], options: RideOptions): Ride[] {
       })),
     };
   });
+  if (packed) tint(rides, inks, rng);
+  return rides;
+}
+
+/**
+ * Hands out colours to packed walkers. Lanes slide past each other, so who touches whom keeps
+ * changing. This adds up, over the whole loop, how long each pair of walkers shares a border,
+ * and then lets every walker in turn take the colour it touches least.
+ */
+function tint(rides: Ride[], inks: number, rng: Rng) {
+  const gap = 0.5;
+  type Spot = { ride: number; at: number; point: Point; faces: Point[] };
+  const spots = rides.flatMap(({ track }, ride) =>
+    track.legs.flatMap(({ segment, start }) => {
+      const count = Math.max(1, Math.round(segment.length / gap));
+      return Array.from({ length: count }, (_, i): Spot => {
+        const along = (segment.length * (i + 0.5)) / count;
+        const { point, heading } = poseAt(slice(segment, 0, along), true);
+        const side = (d: number): Point => [point[0] - heading[1] * d, point[1] + heading[0] * d];
+        return { ride, at: start + along, point, faces: [side(1), side(-1)] };
+      });
+    })
+  );
+  const grid = new Map<string, Spot[]>();
+  const cellOf = (x: number, y: number) => `${Math.floor(x)},${Math.floor(y)}`;
+  spots.forEach((spot) => {
+    const at = cellOf(...spot.point);
+    grid.set(at, [...(grid.get(at) ?? []), spot]);
+  });
+  const nearest = ([x, y]: Point) => {
+    let found: { spot: Spot; d: number } | undefined;
+    for (const dx of [-1, 0, 1]) {
+      for (const dy of [-1, 0, 1]) {
+        for (const spot of grid.get(cellOf(x + dx, y + dy)) ?? []) {
+          const d = Math.hypot(spot.point[0] - x, spot.point[1] - y);
+          if (d < 0.45 && (!found || d < found.d)) found = { spot, d };
+        }
+      }
+    }
+    return found?.spot;
+  };
+  type Place = { ride: number; at: number };
+  const pairs: [Place, Place][] = spots.flatMap((spot) =>
+    spot.faces.flatMap((face): [Place, Place][] => {
+      const other = nearest(face);
+      return other ? [[spot, other]] : [];
+    })
+  );
+  // Across the holes, lanes meet where their shares do.
+  const rims = rides.flatMap(({ track }, ride) =>
+    track.rims.flatMap((rim, id) =>
+      rim
+        .filter(({ edge, out }, i) => i % 6 === 0 && Math.hypot(edge[0] - out[0], edge[1] - out[1]) > 0.2)
+        .map(({ at, out }) => ({ ride, at, out, id: `${ride}/${id}` }))
+    )
+  );
+  rims.forEach((a) =>
+    rims.forEach((b) => {
+      if (a.id < b.id && Math.hypot(a.out[0] - b.out[0], a.out[1] - b.out[1]) < 0.35) {
+        pairs.push([a, b]);
+      }
+    })
+  );
+
+  const walkers = rides.flatMap((ride) => ride.walkers);
+  const index = new Map(walkers.map((walker, i) => [walker, i]));
+  const touch = walkers.map(() => new Float64Array(walkers.length));
+  const add = (a: number, b: number, weight: number) => {
+    if (a === b) return;
+    touch[a][b] += weight;
+    touch[b][a] += weight;
+  };
+  const moments = 24;
+  for (let m = 0; m < moments; m++) {
+    const bodies = rides.map((ride) => placeWalkers([ride], m / moments));
+    const whoAt = ({ ride, at }: Place) => {
+      const { length } = rides[ride].track;
+      const body = bodies[ride].find(
+        ({ from, to }) => (at >= from && at <= to) || (at + length >= from && at + length <= to)
+      );
+      return body ? index.get(body.walker)! : -1;
+    };
+    pairs.forEach(([a, b]) => {
+      const [p, q] = [whoAt(a), whoAt(b)];
+      if (p >= 0 && q >= 0) add(p, q, 1 / moments);
+    });
+  }
+  // Nose to tail is the border that shows the motion, so it must never vanish.
+  rides.forEach(({ walkers: row }) =>
+    row.forEach((walker, i) =>
+      add(index.get(walker)!, index.get(row[(i + 1) % row.length])!, 1000)
+    )
+  );
+
+  const used = Array(inks).fill(0);
+  walkers.forEach((walker) => {
+    walker.ink = rng.rangeFloor(0, inks);
+    used[walker.ink]++;
+  });
+  for (let round = 0; round < 40; round++) {
+    for (const i of rng.shuffle([...walkers.keys()]) as number[]) {
+      used[walkers[i].ink]--;
+      // A light pull towards even shares, so no colour is left out.
+      const cost = used.map((count) => count * 0.3);
+      touch[i].forEach((weight, j) => (cost[walkers[j].ink] += weight));
+      walkers[i].ink = cost.indexOf(Math.min(...cost));
+      used[walkers[i].ink]++;
+    }
+  }
 }
 
 /** A walker as it lies now: a run of `size` lanes along the track, head first if `ahead`. */
@@ -588,8 +804,11 @@ export function placeWalkers(rides: Ride[], playhead: number): Body[] {
     return walkers.flatMap((walker) => {
       // Draw in from the tail, then let out again behind: it only ever gives ground back.
       const pull = walker.draw * (0.5 - 0.5 * Math.cos((playhead + walker.phase) * Math.PI * 2));
-      const size = (walker.head - walker.tail) * (1 - pull);
-      const head = walker.head + travel * playhead;
+      const lean = (border?: Border) =>
+        border ? border.lean * Math.sin((playhead + border.phase) * Math.PI * 2) : 0;
+      const [nudge, behind] = [lean(walker.borders?.head), lean(walker.borders?.tail)];
+      const size = (walker.head - walker.tail) * (1 - pull) + nudge - behind;
+      const head = walker.head + nudge + travel * playhead;
       // Counting the track backwards turns the walker round.
       const base = ahead ? head - size : -head;
       const first = ((base % period) + period) % period;
@@ -655,4 +874,29 @@ export function poseAt(segment: Segment, end: boolean): { point: Point; heading:
   const angle = start + (end ? (turn * length) / r : 0);
   const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
   return { point: [centre[0] + r * cos, centre[1] + r * sin], heading: [-sin * turn, cos * turn] };
+}
+
+/** What a walker between two distances covers of the holes its track borders, as polygons. */
+export function rimsBetween({ rims, length }: Track, from: number, to: number): Point[][] {
+  const mix = (p: Point, q: Point, t: number): Point => [
+    p[0] + (q[0] - p[0]) * t,
+    p[1] + (q[1] - p[1]) * t,
+  ];
+  const out: Point[][] = [];
+  for (let lap = Math.floor(from / length) * length; lap < to; lap += length) {
+    for (const rim of rims) {
+      const a = Math.max(from - lap, rim[0].at);
+      const b = Math.min(to - lap, rim[rim.length - 1].at);
+      if (b - a < 1e-6) continue;
+      const cutAt = (at: number): Rim => {
+        const k = Math.max(1, rim.findIndex((r) => r.at >= at - 1e-9));
+        const [p, q] = [rim[k - 1], rim[k]];
+        const t = (at - p.at) / (q.at - p.at);
+        return { at, edge: mix(p.edge, q.edge, t), out: mix(p.out, q.out, t) };
+      };
+      const part = [cutAt(a), ...rim.filter((r) => r.at > a && r.at < b), cutAt(b)];
+      out.push([...part.map((r) => r.edge), ...part.map((r) => r.out).reverse()]);
+    }
+  }
+  return out;
 }
