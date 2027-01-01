@@ -533,6 +533,25 @@ export function makePattern(options: PatternOptions): Pattern {
   };
 }
 
+const SEEDS = 999;
+/**
+ * A new seed, drawn at random, for a pattern where every lane winds from one spiral into another.
+ * Most seeds leave a few closed rings, so this tries until one has none. For settings where that is
+ * rare it gives up after a while and takes the pattern with the least of its lanes in rings.
+ */
+export function newSeed(options: PatternOptions, random: () => number = Math.random): number {
+  let best = { seed: options.seed, rings: Infinity };
+  for (let n = 0; n < 40 && best.rings > 0; n++) {
+    const seed = 1 + Math.floor(random() * SEEDS);
+    if (seed === options.seed) continue;
+    if (!options.spiral) return seed;
+    const { tracks } = makePattern({ ...options, seed });
+    const rings = tracks.reduce((sum, { closed, length }) => sum + (closed ? length : 0), 0);
+    if (rings < best.rings) best = { seed, rings };
+  }
+  return best.seed;
+}
+
 /* ---------------------------------------------------------------------------------------------- */
 
 export type Walker = {
@@ -928,6 +947,78 @@ export function ribbonOf(track: Track, { place }: Shape, half: number, eyes: Eye
   middle.at.forEach((at, i) => add(at, middle.left[i], middle.right[i], middle.joined[i]));
   head.forEach((p) => add(p.at, p.left, p.right, 0));
   return ribbon;
+}
+
+/**
+ * A lane can also end inside the bend of another one, away from the middle of a spiral. That bend
+ * has a square inner edge, which would leave two empty corners beside the round tip. This moves the
+ * edge onto the tip. Ends on the rim of the cluster, with a lane on one side only, stay as they are.
+ */
+export function closeBends(ribbons: Ribbon[], { place }: Shape): Ribbon[] {
+  const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const bends = ribbons
+    .filter(({ track }) => !track.closed)
+    .flatMap(({ track }) => {
+      const [first, last] = [track.legs[0].segment, track.legs[track.legs.length - 1].segment];
+      return [
+        { track, segment: first, foot: TIP, end: 0 },
+        { track, segment: last, foot: last.length - TIP, end: last.length },
+      ];
+    })
+    .filter(({ segment }) => !(segment.kind === 'arc' && segment.r === 0.5))
+    .map(({ track, segment, foot, end }) => {
+      const corners = [0.5, -0.5].map((off) => place(segment, foot, off));
+      const centre: Point = [(corners[0][0] + corners[1][0]) / 2, (corners[0][1] + corners[1][1]) / 2];
+      const tip = place(segment, end, 0);
+      const reach = dist(tip, centre);
+      const ahead: Point = [(tip[0] - centre[0]) / reach, (tip[1] - centre[1]) / reach];
+      /** Whether a stretch of lane is the end itself. */
+      const own = (ribbon: Ribbon, at: number) => ribbon.track === track && Math.abs(at - (end ? track.length : 0)) < 2;
+      return { corners, centre, ahead, reach, radius: dist(corners[0], corners[1]) / 2, own };
+    })
+    .filter(({ corners, own }) =>
+      corners.every((corner) =>
+        ribbons.some((ribbon) =>
+          [ribbon.left, ribbon.right].some((side) =>
+            side.some((point, i) => dist(point, corner) < 0.15 && !own(ribbon, ribbon.at[i]))
+          )
+        )
+      )
+    );
+
+  return ribbons.map((ribbon) => {
+    const tucked: Ribbon = { ...ribbon, at: [], left: [], right: [], joined: [] };
+    const tuck = (point: Point, at: number): Point => {
+      for (const { centre, ahead, reach, radius, own } of bends) {
+        const [x, y] = [point[0] - centre[0], point[1] - centre[1]];
+        const [along, across] = [x * ahead[0] + y * ahead[1], x * ahead[1] - y * ahead[0]];
+        if (along <= 0 || along > reach + 0.35 || Math.abs(across) > radius + 0.35 || own(ribbon, at)) continue;
+        const away = Math.hypot(x, y);
+        // Eased in from the foot, because next to a hole the edge starts out a little way off the tip.
+        const ease = Math.min(1, along / 0.3);
+        const scale = 1 + (radius / away - 1) * ease * ease * (3 - 2 * ease);
+        return [centre[0] + x * scale, centre[1] + y * scale];
+      }
+      return point;
+    };
+    const mix = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    ribbon.at.forEach((at, i) => {
+      const from = Math.max(0, i - 1);
+      const points = [ribbon.left, ribbon.right].map((side) => [side[from], side[i]] as const);
+      // Only near a bend: the square edge can be one long step, and the tip needs points all round.
+      const near = bends.some(({ centre }) => points.some(([, point]) => dist(point, centre) < 2));
+      const steps = near ? Math.max(1, Math.ceil(Math.max(...points.map(([a, b]) => dist(a, b))) / 0.04)) : 1;
+      for (let n = i ? 1 : steps; n <= steps; n++) {
+        const t = n / steps;
+        const here = ribbon.at[from] + (at - ribbon.at[from]) * t;
+        tucked.at.push(here);
+        tucked.left.push(tuck(mix(...points[0], t), here));
+        tucked.right.push(tuck(mix(...points[1], t), here));
+        tucked.joined.push(ribbon.joined[i]);
+      }
+    });
+    return tucked;
+  });
 }
 
 /** A half circle on the left and right ends of a cut across a lane, `way` along the track. */

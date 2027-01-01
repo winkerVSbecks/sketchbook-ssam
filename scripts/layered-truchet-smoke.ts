@@ -4,13 +4,19 @@
  */
 import assert from 'node:assert/strict';
 
+import Random from 'canvas-sketch-util/random';
+import { wcagContrast } from 'culori';
+
+import { FEWEST, randomInks } from '../src/sketches/layered-truchet/inks';
 import { relax } from '../src/sketches/layered-truchet/relax';
 import {
   TIP,
+  closeBends,
   cutRibbon,
   findEyes,
   makePattern,
   makeRides,
+  newSeed,
   placeWalkers,
   poseAt,
   ribbonOf,
@@ -132,6 +138,38 @@ const byTrack = (bodies: Body[]) => {
   map.forEach((list) => list.sort((a, b) => a.from - b.from));
   return map;
 };
+
+test('a new seed gives a pattern without closed rings, and not the one before', () => {
+  const rng = Random.createRandom('new seeds');
+  for (const shape of SHAPES) {
+    let seed = 21;
+    for (let i = 0; i < 6; i++) {
+      const next = newSeed({ ...shape, seed, spiral: true }, () => rng.value());
+      assert.notEqual(next, seed);
+      assert.ok(
+        makePattern({ ...shape, seed: next, spiral: true }).tracks.every(({ closed }) => !closed),
+      );
+      seed = next;
+    }
+  }
+});
+
+test('random colours are enough, apart, and readable under the outlines', () => {
+  const palettes = new Set<string>();
+  for (let seed = 1; seed <= 999; seed++) {
+    for (const ground of ['#000000', '#ffffff']) {
+      const inks = randomInks(seed, ground);
+      assert.ok(inks.length >= FEWEST);
+      assert.deepEqual(inks, randomInks(seed, ground));
+      inks.forEach((ink) =>
+        assert.ok(wcagContrast(ink, '#000000') >= 2 && wcagContrast(ink, ground) > 1.1),
+      );
+      palettes.add(String(inks));
+    }
+  }
+  console.log(`    ${palettes.size} palettes, counting both grounds`);
+  assert.ok(palettes.size > 20);
+});
 
 test('walkers never overlap, and never leave a track that has ends', () => {
   for (const { tracks } of patterns) {
@@ -256,7 +294,10 @@ test('a track with ends stops in a half circle, clear of the outline beside it',
   const close: number[] = [];
   for (const { tracks, shape } of settled) {
     const eyes = findEyes(tracks);
-    const ribbons = tracks.map((track) => ribbonOf(track, shape, 0.5, eyes));
+    const ribbons = closeBends(
+      tracks.map((track) => ribbonOf(track, shape, 0.5, eyes)),
+      shape,
+    );
     const { place } = shape;
     // Every point that is drawn as an outline.
     const outline = ribbons.flatMap((ribbon) =>
@@ -319,6 +360,36 @@ test('a track with ends stops in a half circle, clear of the outline beside it',
   assert.ok(clear.length > 20);
 });
 
+test('a bend round the end of a lane closes up against its round tip', () => {
+  // Both seeds have one such end: the last lane of a large corner, with another lane round it.
+  for (const seed of [403, 830]) {
+    const pattern = makePattern({ size: 4, lanes: 6, maxTile: 2, seed, spiral: true });
+    const { tracks } = pattern;
+    const shape = relax(pattern);
+    const loose = tracks.map((track) => ribbonOf(track, shape, 0.5, findEyes(tracks)));
+    /** From each tip that is not in the middle of a spiral to the nearest edge of any lane. */
+    const room = (ribbons: typeof loose) =>
+      tracks.flatMap((track) =>
+        [0, track.length].flatMap((end) => {
+          const { segment } = track.legs[end ? track.legs.length - 1 : 0];
+          if (track.closed || (segment.kind === 'arc' && segment.r === 0.5)) return [];
+          const tip = cutRibbon(loose[tracks.indexOf(track)], Math.max(0, end - 1e-6), end || 1e-6)
+            .left[0];
+          const edges = ribbons.flatMap((ribbon) =>
+            [ribbon.left, ribbon.right].flatMap((side) =>
+              side.filter((_, i) => ribbon.track !== track || Math.abs(ribbon.at[i] - end) > 2),
+            ),
+          );
+          return [Math.min(...edges.map((point) => gapOf(point, tip)))];
+        }),
+      );
+    const [before, after] = [loose, closeBends(loose, shape)].map((list) =>
+      Math.min(...room(list)),
+    );
+    assert.ok(before > 0.1 && after < 0.03, `${before} then ${after}`);
+  }
+});
+
 test('a cut runs over the join of a closed track', () => {
   const { tracks, shape } = settled[0];
   for (const track of tracks) {
@@ -353,8 +424,8 @@ test('the lanes leave no gap but the holes', () => {
     };
     const eyes = findEyes(tracks);
     const tips = new Set<Point[]>();
-    tracks.forEach((track) => {
-      const { left, right, at } = ribbonOf(track, shape, 0.5, eyes);
+    const ribbons = tracks.map((track) => ribbonOf(track, shape, 0.5, eyes));
+    closeBends(ribbons, shape).forEach(({ track, left, right, at }) => {
       for (let i = 1; i < left.length; i++) {
         const piece = [left[i - 1], left[i], right[i], right[i - 1]];
         file(piece);

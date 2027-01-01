@@ -5,8 +5,9 @@ import { wcagContrast } from 'culori';
 import { Pane } from 'tweakpane';
 import { cuspPalette } from '../../colors/cusphanger';
 import { bilbao, ellsworthKelly, kaleidoscopic, warm } from '../../colors/found';
+import { ON_GROUND, randomInks } from './inks';
 import { relax } from './relax';
-import { TIP, cutRibbon, findEyes, makePattern, makeRides, placeWalkers, ribbonOf } from './tracks-system';
+import { TIP, closeBends, cutRibbon, findEyes, makePattern, makeRides, newSeed, placeWalkers, ribbonOf } from './tracks-system';
 import type { Shape } from './relax';
 import type { Body, Pattern, Point, Ribbon } from './tracks-system';
 
@@ -19,14 +20,15 @@ import type { Body, Pattern, Point, Ribbon } from './tracks-system';
  * Two looks: `loose` leaves open track between the walkers, `packed` covers everything with them,
  * in colours. The star-shaped holes between the layers stay empty, so the ground shows there.
  *
- * `?look=` loose or packed, `?palette=` and `?ground=` for packed.
+ * `?look=` loose or packed, `?palette=` and `?ground=` for packed. `?palette=random` draws a palette
+ * from the sketchbook's collections, and `?colourSeed=` picks which.
  * `?outlines=false` hides the lane edges in the packed look. `?geometry=true` shows only
  * the edges, with the holes between them in pink.
  * `?seed=` picks the pattern and the walkers, `?style=` solid or sleepers, `?colours=` mono or cusp.
  */
 
-/** For the packed look. `cusp` is made from the hue instead. */
-const PALETTES = { kelly: ellsworthKelly, kaleidoscopic, bilbao, warm, cusp: null };
+/** For the packed look. `random` is drawn by seed and `cusp` is made from the hue instead. */
+const PALETTES = { kelly: ellsworthKelly, random: null, kaleidoscopic, bilbao, warm, cusp: null };
 type PaletteName = keyof typeof PALETTES;
 
 const query = new URLSearchParams(window.location.search);
@@ -34,6 +36,7 @@ const config = {
   // loose: walkers with open track between them. packed: no gaps, every walker a colour.
   look: query.get('look') ?? 'packed',
   palette: (query.get('palette') ?? 'kelly') as PaletteName,
+  colourSeed: Number(query.get('colourSeed') ?? 1),
   ground: (query.get('ground') ?? 'black') as 'black' | 'white',
   longest: Number(query.get('longest') ?? 12),
   seed: Number(query.get('seed') ?? 21),
@@ -68,10 +71,13 @@ const cuspPaints = (hue: number): Paints => {
 
 const packedPaints = (): Paints => {
   const ground = config.ground === 'white' ? '#ffffff' : '#000000';
+  if (config.palette === 'random') {
+    return { ground, rail: ground, inks: randomInks(config.colourSeed, ground) };
+  }
   const palette = PALETTES[config.palette];
   // A colour that matches the ground would eat into the outline.
   if (palette) {
-    const inks = palette.filter((ink) => wcagContrast(ink, ground) > 1.1);
+    const inks = palette.filter((ink) => wcagContrast(ink, ground) > ON_GROUND);
     return { ground, rail: ground, inks };
   }
   Random.setSeed(1);
@@ -122,7 +128,7 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     // The shapes never change, so they are worked out once: both edges of every lane. Packed lanes
     // leave no room free beside the round ends, and loose ones do.
     const eyes = findEyes(pattern.tracks);
-    const edges = pattern.tracks.map((track) => ribbonOf(track, shape, 0.5, eyes));
+    const edges = closeBends(pattern.tracks.map((track) => ribbonOf(track, shape, 0.5, eyes)), shape);
     const ribbons = new Map(
       edges.map((edge) => [edge.track, packed ? edge : ribbonOf(edge.track, shape, config.band / 2, eyes)])
     );
@@ -133,6 +139,7 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
 
   pane.addBinding(config, 'look', { options: { loose: 'loose', packed: 'packed' } });
   pane.addBinding(config, 'seed', { min: 1, max: 999, step: 1 });
+  pane.addButton({ title: 'New random seed' }).on('click', () => set({ seed: newSeed(config) }));
   pane.addBinding(config, 'size', { min: 2, max: 6, step: 1 });
   pane.addBinding(config, 'lanes', { options: { 4: 4, 6: 6, 8: 8 } });
   pane.addBinding(config, 'maxTile', { min: 1, max: 3, step: 1, label: 'largest tile' });
@@ -147,18 +154,28 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
   looseFolder.addBinding(config, 'colours', { options: { mono: 'mono', 'cusp hanger': 'cusp' } });
 
   const packedFolder = pane.addFolder({ title: 'Packed' });
-  packedFolder.addBinding(config, 'outlines');
-  packedFolder.addBinding(config, 'line', { min: 1, max: 10, step: 0.5, label: 'outline width' });
-  packedFolder.addBinding(config, 'longest', { min: 6, max: 40, step: 1, label: 'longest walker' });
   packedFolder.addBinding(config, 'palette', {
     options: {
       'Ellsworth Kelly': 'kelly',
+      random: 'random',
       kaleidoscopic: 'kaleidoscopic',
       bilbao: 'bilbao',
       warm: 'warm',
       'cusp hanger': 'cusp',
     },
   });
+  const colourSeed = packedFolder.addBinding(config, 'colourSeed', { min: 1, max: 999, step: 1, label: 'colour seed' });
+  packedFolder.addButton({ title: 'New random colours' }).on('click', () => {
+    const now = String(packedPaints().inks);
+    let next = config.colourSeed;
+    // Several seeds draw the same palette.
+    do next = 1 + Math.floor(Math.random() * 999);
+    while (String(randomInks(next, packedPaints().ground)) === now);
+    set({ palette: 'random', colourSeed: next });
+  });
+  packedFolder.addBinding(config, 'outlines');
+  packedFolder.addBinding(config, 'line', { min: 1, max: 10, step: 0.5, label: 'outline width' });
+  packedFolder.addBinding(config, 'longest', { min: 6, max: 40, step: 1, label: 'longest walker' });
   packedFolder.addBinding(config, 'ground', { options: { black: 'black', white: 'white' } });
 
   const hue = pane.addBinding(config, 'hue', { min: 0, max: 359, step: 1, label: 'cusp hue' });
@@ -166,13 +183,24 @@ export const sketch = ({ wrap, context, ...props }: SketchProps) => {
     const packed = config.look === 'packed';
     looseFolder.hidden = packed;
     packedFolder.hidden = !packed;
+    colourSeed.hidden = config.palette !== 'random';
     hue.hidden = packed ? config.palette !== 'cusp' : config.colours !== 'cusp';
   };
   showControls();
-  pane.on('change', () => {
+  const update = () => {
     ({ pattern, paints, rides, ribbons, holes, edges } = build());
     showControls();
-  });
+  };
+  let setting = false;
+  pane.on('change', () => !setting && update());
+  /** For the buttons: changes settings, shows them in the panel, and builds once. */
+  const set = (changes: Partial<typeof config>) => {
+    Object.assign(config, changes);
+    setting = true;
+    pane.refresh();
+    setting = false;
+    update();
+  };
 
   const trace = (points: Point[], close = false) => {
     context.beginPath();
