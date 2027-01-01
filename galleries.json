@@ -46,7 +46,8 @@
         { "path": "sketches/nalee-one-line/yellow-to-violet" },
         { "path": "sketches/airport-carpets/delhi-handheld" },
         { "path": "sketches/boids/gradient-hunt" },
-        { "path": "sketches/construction-w/slipped" }
+        { "path": "sketches/construction-w/slipped" },
+        { "path": "sketches/layered-truchet/tracks" }
       ]
     }
   ]
